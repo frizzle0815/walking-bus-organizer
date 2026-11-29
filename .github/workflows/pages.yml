@@ -1,0 +1,61 @@
+name: Deploy project site
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        id: pages
+
+      - name: Set site URLs
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+          REPOSITORY_URL: https://github.com/${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          site_url = os.environ["SITE_URL"].rstrip("/") + "/"
+          repository_url = os.environ["REPOSITORY_URL"]
+          for name in ("index.html", "robots.txt", "sitemap.xml"):
+              path = Path("site") / name
+              content = path.read_text(encoding="utf-8")
+              content = content.replace("__SITE_URL__", site_url)
+              content = content.replace("__REPOSITORY_URL__", repository_url)
+              path.write_text(content, encoding="utf-8")
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
