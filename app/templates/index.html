@@ -2441,16 +2441,6 @@ function updateTimeIcons(dailyStatus) {
 async function renderCalendar(calendarData) {
     console.log('[CALENDAR] Starting calendar render');
     
-    // Parallel API calls for better performance
-    const [selectedDateStatus, todayStatus] = await Promise.all([
-        axios.post('/api/initialize-daily-status', {
-            date: document.querySelector('.selected-day')?.dataset.date || new Date().toISOString().split('T')[0]
-        }),
-        axios.post('/api/initialize-daily-status', {
-            date: new Date().toISOString().split('T')[0]
-        })
-    ]);
-
     if (!calendarData?.length) {
         console.error('[CALENDAR] No calendar data available');
         return;
@@ -2459,11 +2449,6 @@ async function renderCalendar(calendarData) {
     const calendar = document.getElementById('calendar');
     calendar.innerHTML = '';
 
-    // Pre-calculate frequently used values
-    const today = new Date().toISOString().split('T')[0];
-    const currentTime = new Date();
-    currentTime.setHours(0, 0, 0, 0);
-
     // Build calendar structure
     calendar_renderHeader(calendar);
     
@@ -2471,9 +2456,6 @@ async function renderCalendar(calendarData) {
     
     calendar_renderContent(calendar, calendarBounds, {
         calendarData,
-        todayStatus: todayStatus.data,
-        currentTime,
-        today,
         currentParticipantId
     });
 }
@@ -2499,7 +2481,7 @@ function calendar_calculateBounds(firstDate) {
 }
 
 function calendar_renderContent(calendar, startOfWeek, config) {
-    const { calendarData, todayStatus, currentTime, today, currentParticipantId } = config;
+
 
     for (let weekIndex = 0; weekIndex < 4; weekIndex++) {
         const weekDiv = document.createElement('div');
@@ -2511,7 +2493,7 @@ function calendar_renderContent(calendar, startOfWeek, config) {
 }
 
 function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
-    const { calendarData, todayStatus, currentTime, today, currentParticipantId } = config;
+    const { calendarData, currentParticipantId } = config;
 
     for (let dayIndex = 0; dayIndex < 7; dayIndex++) {
         const currentDate = new Date(startOfWeek);
@@ -2522,7 +2504,6 @@ function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
             dateStr,
             currentDate,
             calendarData,
-            todayStatus,
             currentParticipantId
         );
 
@@ -2530,7 +2511,7 @@ function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
     }
 }
 
-function calendar_createDayElement(dateStr, currentDate, calendarData, todayStatus, currentParticipantId) {
+function calendar_createDayElement(dateStr, currentDate, calendarData, currentParticipantId) {
     const dayDiv = document.createElement('div');
     dayDiv.className = 'calendar-day';
     dayDiv.textContent = currentDate.getDate();
@@ -2540,18 +2521,15 @@ function calendar_createDayElement(dateStr, currentDate, calendarData, todayStat
         status: false,
         is_schedule_day: currentDate.getDay() !== 0 && currentDate.getDay() !== 6,
         is_past: currentDate < new Date(new Date().setHours(0,0,0,0)),
-        is_today: dateStr === todayStatus.currentDate
+        is_today: false
     };
 
-    calendar_applyDayStyles(dayDiv, dayData, dateStr, todayStatus, currentParticipantId);
+    calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId);
     return dayDiv;
 }
 
-function calendar_applyDayStyles(dayDiv, dayData, dateStr, todayStatus, currentParticipantId) {
-    const isToday = dateStr === todayStatus.currentDate;
-    const shouldDisableDay = !dayData.is_schedule_day || 
-                           dayData.is_past || 
-                           (isToday && todayStatus.reason_type === "TIME_PASSED");
+function calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId) {
+    const shouldDisableDay = !dayData.is_schedule_day || dayData.is_past;
 
     if (shouldDisableDay) {
         dayDiv.classList.add('day-gray');
@@ -2578,19 +2556,13 @@ async function toggleParticipationCalendar(participantId, dateString, dayDiv, se
     calendar_updateDayVisualState(dayDiv, !wasGreen, true);
 
     try {
-        // Get daily status for the currently displayed date
-        const [statusResponse, calendarResponse] = await Promise.all([
-            axios.post('/api/initialize-daily-status', {
-                date: currentlyDisplayedDate
-            }),
-            axios.post('/api/calendar-status', {
-                participant_id: participantId,
-                date: dateString,
-                status: !wasGreen
-            }, {
-                timeout: 4000
-            })
-        ]);
+        const calendarResponse = await axios.post('/api/calendar-status', {
+            participant_id: participantId,
+            date: dateString,
+            status: !wasGreen
+        }, {
+            timeout: 4000
+        });
 
         if (calendarResponse.data && calendarResponse.status === 200) {
             dayDiv.textContent = originalContent;
@@ -2611,17 +2583,6 @@ async function toggleParticipationCalendar(participantId, dateString, dayDiv, se
             
             // Update main view if needed
             if (dateString === currentlyDisplayedDate) {
-                const dailyStatus = {
-                    ...statusResponse.data,
-                    participantStates: {
-                        ...statusResponse.data.participantStates,
-                        [participantId]: !wasGreen
-                    }
-                };
-
-                // Update all participant states based on new status
-                // updateAllParticipantStates(dailyStatus);
-                
                 // Update statistics
                 const stationId = window.appState.participants.get(participantId).stationId;
                 updateStationStats(stationId);
