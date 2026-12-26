@@ -920,22 +920,32 @@ def save_participant_status(participant_id, *, attendance=False):
     bus_id = get_current_walking_bus_id()
     # Serialize even the first write to an as yet missing calendar entry.
     bus = WalkingBus.query.filter_by(id=bus_id).populate_existing().with_for_update().first_or_404()
-    participant = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
+    # Read the entry *after* obtaining the bus lock so concurrent first
+    # writes see each other's result. Fetch the day's rules in the same trip.
+    participant, entry, schedule, override, holiday = (
+        db.session.query(Participant, CalendarStatus, WalkingBusSchedule, WalkingBusOverride, SchoolHoliday)
+        .select_from(Participant)
+        .filter(Participant.id == participant_id, Participant.walking_bus_id == bus_id)
+        .outerjoin(CalendarStatus, db.and_(
+            CalendarStatus.participant_id == Participant.id,
+            CalendarStatus.walking_bus_id == bus_id, CalendarStatus.date == date))
+        .outerjoin(WalkingBusSchedule, WalkingBusSchedule.walking_bus_id == bus_id)
+        .outerjoin(WalkingBusOverride, db.and_(
+            WalkingBusOverride.walking_bus_id == bus_id, WalkingBusOverride.date == date))
+        .outerjoin(SchoolHoliday, db.and_(SchoolHoliday.start_date <= date, SchoolHoliday.end_date >= date))
+        .order_by(CalendarStatus.id).first_or_404()
+    )
     today = get_current_date()
     # Existing notification actions can also be used before a schedule is set.
-    active, _, reason = check_walking_bus_day(date, include_reason=True, walking_bus_id=bus_id)
+    active, _, reason = day_status(date, schedule, override, holiday)
     legacy_action = not attendance and 'version' not in data and reason == 'NO_SCHEDULE'
     if date < today or (attendance and date != today) or not (active or legacy_action):
         return jsonify(error="Tag nicht verfügbar"), 409
     if date == today:
-        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
         end = getattr(schedule, f"{WEEKDAY_MAPPING[date.weekday()]}_end", None)
         if end and get_current_time().time() > end:
             return jsonify(error="Fahrt beendet"), 409
 
-    entry = CalendarStatus.query.filter_by(
-        participant_id=participant_id, date=date, walking_bus_id=bus_id
-    ).order_by(CalendarStatus.id).first()
     status = entry.status if entry else getattr(participant, WEEKDAY_MAPPING[date.weekday()])
     present = bool(entry and entry.attendance)
     version = entry.revision if entry else 0
@@ -1043,10 +1053,7 @@ def build_days(bus_id, dates, now):
         end = getattr(schedule, f'{weekday}_end', None)
         holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
         override = overrides.get(date)
-        if override:
-            active, reason, kind = override.is_active, override.reason, 'MANUAL_OVERRIDE'
-        else:
-            active, reason, kind = base_day_status(date, schedule, holiday, True)
+        active, reason, kind = day_status(date, schedule, override, holiday)
 
         states, attendance, versions = {}, {}, {}
         for person in participants:
@@ -2434,6 +2441,12 @@ def check_walking_bus_day_base(date, include_reason=False, walking_bus_id=None):
 
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
     return base_day_status(date, schedule, holiday, include_reason)
+
+
+def day_status(date, schedule, override, holiday):
+    if override:
+        return override.is_active, override.reason, 'MANUAL_OVERRIDE'
+    return base_day_status(date, schedule, holiday, True)
 
 
 def base_day_status(date, schedule, holiday, include_reason):

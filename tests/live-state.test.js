@@ -45,7 +45,7 @@ test('Both snapshot and Redis confirmation are required, including after resume'
     listeners.visibilitychange();
     streams[1].emit(ready);
     assert.equal(live.writable(1), false);
-    await live.save(1, '/api/attendance/1', {});
+    await live.save(1, 'attendance', {});
     assert.equal(requests.length, 2);
     requests[1].resolve(snapshot);
     await new Promise(setImmediate);
@@ -78,8 +78,8 @@ test('Double tap is blocked per row and a failed save is never queued', async ()
     streams[0].emit(ready);
     requests[0].resolve(snapshot);
     await connected;
-    const save = live.save('1', '/api/attendance/1', {attendance:true});
-    await live.save(1, '/api/attendance/1', {attendance:true});
+    const save = live.save('1', 'attendance', {attendance:true});
+    await live.save(1, 'attendance', {attendance:true});
     assert.equal(states.at(-1), 'saving');
     assert.equal(live.writable(2), true);
     assert.equal(requests.length, 2);
@@ -97,7 +97,7 @@ test('A delayed save response cannot undo a newer change from another device', a
     streams[0].emit(ready);
     requests[0].resolve(snapshot);
     await connected;
-    const save = live.save(1, '/api/attendance/1', {attendance:true});
+    const save = live.save(1, 'attendance', {attendance:true});
     const result = {type:'change', participant_id:1, version:2, revision:2,
         attendance:true, status_today:true, date:snapshot.today};
     streams[0].emit(result);
@@ -106,4 +106,39 @@ test('A delayed save response cannot undo a newer change from another device', a
     await save;
     assert.equal(snapshot.days[snapshot.today].participantAttendance[1], false);
     assert.equal(snapshot.revision, 3);
+});
+
+test('Saving tracks each participant, control and date until its own confirmation', async () => {
+    const {live, streams, requests, snapshot, ready} = setup();
+    const connected = live.connect();
+    streams[0].emit(ready);
+    requests[0].resolve(snapshot);
+    await connected;
+    const date = snapshot.today;
+    const mark = live.save('1', 'attendance', {date, attendance:true, version:0});
+    const cancel = live.save(2, 'participation', {date, status:false, version:0});
+    assert.equal(live.pending.get(1).action, 'attendance');
+    assert.equal(live.pending.get(2).action, 'participation');
+    assert.equal(live.pending.get(2).date, date);
+    assert.equal(requests[1].url, '/api/attendance/1');
+    assert.equal(requests[2].url, '/api/participation/2');
+    assert.equal(requests[2].options.method, 'PATCH');
+    requests[2].resolve({type:'change', participant_id:2, date, revision:2, version:2,
+        status_today:false, attendance:false});
+    await cancel;
+    assert.equal(live.writable(2), true);
+    assert.equal(live.writable(1), false);
+    requests[1].resolve({type:'change', participant_id:1, date, revision:3, version:3,
+        status_today:true, attendance:true});
+    await mark;
+    assert.equal(live.pending.size, 0);
+    const calendar = live.save(1, 'calendar', {date, status:false, version:3});
+    assert.equal(requests[3].url, '/api/calendar-status');
+    assert.equal(requests[3].options.method, 'POST');
+    assert.deepEqual(JSON.parse(requests[3].options.body), {date, status:false, version:3, participant_id:1});
+    live.stop();
+    assert.equal(live.pending.size, 0);
+    requests[3].reject(new Error('offline'));
+    await calendar;
+    assert.equal(live.state, 'disconnected');
 });

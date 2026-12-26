@@ -11,8 +11,8 @@ from requests import HTTPError
 from sqlalchemy import event
 
 from app import auth, db, TIMEZONE, WEEKDAY_MAPPING
-from app.models import (CalendarStatus, Participant, Station, WalkingBus, WalkingBusSchedule,
-                        Weather, WeatherCalculation)
+from app.models import (CalendarStatus, Participant, SchoolHoliday, Station, WalkingBus, WalkingBusOverride,
+                        WalkingBusSchedule, Weather, WeatherCalculation)
 from app.services.weather_service import WeatherService
 
 
@@ -93,6 +93,34 @@ class LiveTests(unittest.TestCase):
             date=self.date, participant_id=101, status=False, version=current['versions']['101']))
         self.assertFalse(result.json['attendance'])
         self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
+
+    def test_status_uses_current_schedule_and_override(self):
+        day = self.now.date() + timedelta(days=3)
+        payload = dict(date=day.isoformat(), version=0, status=False)
+        url = '/api/participation/105'
+        holiday = SchoolHoliday(start_date=day, end_date=day, name='Test', last_update=self.now.date())
+        override = WalkingBusOverride(walking_bus_id=73, date=day, is_active=True, reason='Extra')
+        db.session.add(holiday)
+        db.session.commit()
+        try:
+            self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
+            db.session.add(override)
+            db.session.commit()
+            result = self.client.patch(url, json=payload)
+            self.assertEqual(result.status_code, 200)
+            self.assertFalse(result.json['status_today'])
+            self.redis.publish.assert_called_once()
+        finally:
+            WalkingBusOverride.query.filter_by(walking_bus_id=73, date=day).delete()
+            db.session.delete(holiday)
+            db.session.commit()
+
+    def test_status_after_end_time(self):
+        with patch('app.routes.get_current_time', return_value=self.now.replace(hour=9)):
+            result = self.client.patch('/api/attendance/104',
+                                       json=dict(date=self.date, version=0, attendance=True))
+        self.assertEqual(result.status_code, 409)
+        self.redis.publish.assert_not_called()
 
     def test_note_invalidates_snapshot(self):
         before = self.client.get('/api/live-state').json['revision']

@@ -3,14 +3,14 @@
 class LiveState {
     constructor(view) {
         this.view = view;
-        this.pending = new Set();
+        this.pending = new Map();
         this.retryDelay = 750;
         this.state = 'disconnected';
     }
 
-    display(state) {
+    display(state, participantId) {
         this.state = state;
-        this.view.indicate(state === 'connected' && this.pending.size ? 'saving' : state, this.pending);
+        this.view.indicate(state === 'connected' && this.pending.size ? 'saving' : state, participantId);
     }
 
     writable(id) {
@@ -164,15 +164,19 @@ class LiveState {
         this.reconcile(connection);
     }
 
-    async save(id, url, data, method = 'PATCH') {
+    async save(id, action, data) {
         id = Number(id);
         if (!this.writable(id)) return;
         const connection = this.connection;
-        this.pending.add(id);
-        this.display('connected');
+        this.pending.set(id, {action, date: data.date});
+        this.display('connected', id);
         try {
+            const calendar = action === 'calendar';
+            const url = calendar ? '/api/calendar-status' : `/api/${action}/${id}`;
             const result = await this.request(url, {
-                method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+                method: calendar ? 'POST' : 'PATCH',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(calendar ? {...data, participant_id: id} : data)
             });
             if (this.connection === connection) this.receive(connection, result);
         } catch (error) {
@@ -181,7 +185,7 @@ class LiveState {
         } finally {
             if (this.connection === connection) {
                 this.pending.delete(id);
-                this.display(this.state);
+                this.display(this.state, id);
             }
         }
     }
