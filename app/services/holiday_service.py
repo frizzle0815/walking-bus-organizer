@@ -7,7 +7,7 @@ import os
 
 class HolidayService:
     def __init__(self):
-        self.base_url = "https://openholidaysapi.org/"
+        self.base_url = "https://openholidaysapi.org"
         self.country = os.getenv('HOLIDAY_COUNTRY', 'DE')
         self.subdivision = os.getenv('HOLIDAY_SUBDIVISION', 'NW')
 
@@ -57,7 +57,7 @@ class HolidayService:
         current_app.logger.info(f"Requesting school holidays with params: {params}")
         
         try:
-            response = requests.get(url, params=params)
+            response = requests.get(url, params=params, timeout=(3, 5))
             response.raise_for_status()
             holidays = response.json()
             current_app.logger.info(f"Retrieved {len(holidays)} school holidays")
@@ -81,7 +81,7 @@ class HolidayService:
             url = f"{self.base_url}/PublicHolidays"
             current_app.logger.info(f"Requesting public holidays with params: {params}")
             
-            response = requests.get(url, params=params)
+            response = requests.get(url, params=params, timeout=(3, 5))
             response.raise_for_status()
             public_holidays = response.json()
             current_app.logger.info(f"Retrieved {len(public_holidays)} public holidays")

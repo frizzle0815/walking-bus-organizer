@@ -1953,8 +1953,7 @@ def initialize_daily_status():
         current_app.logger.info(f"Initializing daily status for {target_date} at {current_time}")
 
         # Update holiday cache
-        holiday_service = HolidayService()
-        holiday_service.update_holiday_cache()
+        refresh_calendar_holidays()
 
         # Clean up past entries for current date only
         if not requested_date:
@@ -2371,6 +2370,14 @@ def get_calendar_status(participant_id):
 
 
 
+def refresh_calendar_holidays():
+    try:
+        HolidayService().update_holiday_cache()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Holiday refresh failed, using stored holidays")
+
+
 @bp.route("/api/calendar-data/<int:participant_id>", methods=["GET"])
 @require_auth
 def get_calendar_data(participant_id):
@@ -2386,7 +2393,12 @@ def get_calendar_data(participant_id):
             walking_bus_id=walking_bus_id
         ).first_or_404()
         
+        refresh_calendar_holidays()
         today = get_current_date()
+        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
+        end_time = getattr(schedule, f"{WEEKDAY_MAPPING[today.weekday()]}_end", None)
+        time_passed = end_time is not None and get_current_time().time() > end_time
+
         
         # Calculate dates for next 28 days starting from beginning of current week
         week_start = today - timedelta(days=today.weekday())
@@ -2417,11 +2429,17 @@ def get_calendar_data(participant_id):
             # Get walking bus status from central function
             is_active, reason, reason_type = check_walking_bus_day(date, include_reason=True)
             
+            if date == today and is_active and time_passed:
+                is_active = False
+                reason = "Der Walking Bus hat heute bereits stattgefunden."
+                reason_type = "TIME_PASSED"
+
             entry_data = {
                 'date': date.isoformat(),
                 'weekday': weekday,
                 'is_schedule_day': is_active,
                 'reason': reason,
+                'reason_type': reason_type,
                 'is_past': date < today,
                 'status': calendar_entry.status if calendar_entry else default_status,
                 'is_today': date == today
