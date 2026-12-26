@@ -1025,16 +1025,40 @@ def get_participant_current_status(participant_id):
 #################################
 #################################
 
+def companion_plans(bus_id, start, end):
+    companions = Companion.query.filter_by(walking_bus_id=bus_id).all()
+    custom = {}
+    plans = CompanionCustomSchedule.query.filter_by(walking_bus_id=bus_id, is_active=True)
+    for plan in plans.order_by(CompanionCustomSchedule.created_at.desc()):
+        custom.setdefault(plan.companion_id, []).append(plan)
+    entries = CompanionSchedule.query.filter_by(walking_bus_id=bus_id).filter(
+        CompanionSchedule.date.between(start, end))
+    return companions, custom, {(a.date, a.companion_id): a for a in entries}
+
+
+def scheduled_companions(date, companions, custom, assignments):
+    weekday = WEEKDAY_MAPPING[date.weekday()]
+    scheduled = []
+    for person in companions:
+        assignment = assignments.get((date, person.id))
+        if assignment:
+            include = assignment.is_scheduled
+        else:
+            include = (getattr(person, weekday) and not person.is_substitute) or any(
+                plan.is_date_scheduled(date) for plan in custom.get(person.id, ()))
+        if include:
+            scheduled.append(dict(id=person.id, name=person.name, is_substitute=person.is_substitute,
+                                  is_manual=bool(assignment and assignment.is_manual_override)))
+    return scheduled
+
+
 def build_days(bus_id, dates, now):
     """Load a single day or the mobile six-day view with a fixed set of queries."""
     today = now.date()
     bus = db.session.get(WalkingBus, bus_id)
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
     participants = Participant.query.filter_by(walking_bus_id=bus_id).all()
-    companions = Companion.query.filter_by(walking_bus_id=bus_id).all()
-    custom = {}
-    for plan in CompanionCustomSchedule.query.filter_by(walking_bus_id=bus_id, is_active=True):
-        custom.setdefault(plan.companion_id, []).append(plan)
+    companions, custom, assignments = companion_plans(bus_id, min(dates), max(dates))
 
     def for_dates(model):
         return model.query.filter_by(walking_bus_id=bus_id).filter(model.date.in_(dates))
@@ -1043,7 +1067,6 @@ def build_days(bus_id, dates, now):
                                           SchoolHoliday.end_date >= min(dates)).all()
     overrides = {o.date: o for o in for_dates(WalkingBusOverride)}
     notes = {n.date: n.note for n in for_dates(DailyNote)}
-    assignments = {(a.date, a.companion_id): a for a in for_dates(CompanionSchedule)}
     entries = {(e.date, e.participant_id): e for e in for_dates(CalendarStatus).order_by(CalendarStatus.id.desc())}
     days, week = {}, []
     for date in dates:
@@ -1063,18 +1086,7 @@ def build_days(bus_id, dates, now):
             if date == today:
                 attendance[person.id] = bool(entry and entry.attendance)
 
-        scheduled = []
-        for person in companions:
-            assignment = assignments.get((date, person.id))
-            if assignment:
-                include = assignment.is_scheduled
-            else:
-                include = (getattr(person, weekday) and not person.is_substitute) or any(
-                    plan.is_date_scheduled(date) for plan in custom.get(person.id, ()))
-            if include:
-                scheduled.append(dict(id=person.id, name=person.name, is_substitute=person.is_substitute,
-                                      is_manual=bool(assignment and assignment.is_manual_override)))
-
+        scheduled = scheduled_companions(date, companions, custom, assignments)
         minimum = bus.min_companions or 0
         days[key] = dict(
             currentDate=key, isWalkingBusDay=active, stateReason=kind, reason=reason,
@@ -2852,6 +2864,12 @@ def logout():
 # COMPANION API ROUTES
 # ========================================
 
+def companion_data(person):
+    return dict(id=person.id, name=person.name, position=person.position,
+                is_substitute=person.is_substitute,
+                **{day: getattr(person, day) for day in WEEKDAY_MAPPING.values()})
+
+
 @bp.route("/api/companions")
 @require_auth
 def get_companions():
@@ -2860,19 +2878,7 @@ def get_companions():
     companions = Companion.query.filter_by(walking_bus_id=walking_bus_id)\
                                .order_by(Companion.position).all()
     
-    return jsonify([{
-        'id': c.id,
-        'name': c.name,
-        'position': c.position,
-        'monday': c.monday,
-        'tuesday': c.tuesday,
-        'wednesday': c.wednesday,
-        'thursday': c.thursday,
-        'friday': c.friday,
-        'saturday': c.saturday,
-        'sunday': c.sunday,
-        'is_substitute': c.is_substitute
-    } for c in companions])
+    return jsonify([companion_data(c) for c in companions])
 
 
 @bp.route("/api/companions", methods=["POST"])
@@ -2904,19 +2910,7 @@ def create_companion():
     db.session.add(companion)
     commit_bus_change(walking_bus_id)
     
-    return jsonify({
-        'id': companion.id,
-        'name': companion.name,
-        'position': companion.position,
-        'monday': companion.monday,
-        'tuesday': companion.tuesday,
-        'wednesday': companion.wednesday,
-        'thursday': companion.thursday,
-        'friday': companion.friday,
-        'saturday': companion.saturday,
-        'sunday': companion.sunday,
-        'is_substitute': companion.is_substitute
-    })
+    return jsonify(companion_data(companion))
 
 
 @bp.route("/api/companions/<int:companion_id>", methods=["PUT"])
@@ -2943,19 +2937,7 @@ def update_companion(companion_id):
     
     commit_bus_change(walking_bus_id)
     
-    return jsonify({
-        'id': companion.id,
-        'name': companion.name,
-        'position': companion.position,
-        'monday': companion.monday,
-        'tuesday': companion.tuesday,
-        'wednesday': companion.wednesday,
-        'thursday': companion.thursday,
-        'friday': companion.friday,
-        'saturday': companion.saturday,
-        'sunday': companion.sunday,
-        'is_substitute': companion.is_substitute
-    })
+    return jsonify(companion_data(companion))
 
 
 @bp.route("/api/companions/<int:companion_id>", methods=["DELETE"])
@@ -3052,115 +3034,71 @@ def get_companion_schedule(year, month):
     return jsonify(schedule_data)
 
 
+def companion_schedule_days(bus_id, start, weeks):
+    """Read the entire interval in batches, including exceptional bus days."""
+    end = start + timedelta(days=7 * weeks - 1)
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
+    companions, custom, assignments = companion_plans(bus_id, start, end)
+    overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
+                 .filter(WalkingBusOverride.date.between(start, end))}
+    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date <= end,
+                                          SchoolHoliday.end_date >= start).all()
+    days = []
+    for offset in range(7 * weeks):
+        date = start + timedelta(days=offset)
+        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
+        active, reason, kind = day_status(date, schedule, overrides.get(date), holiday)
+        reason = {'NO_SCHEDULE': 'Keine Planung', 'INACTIVE_WEEKDAY': 'Kein Bus',
+                  'WEEKEND': 'Wochenende'}.get(kind, reason)
+        days.append(dict(
+            date=date.isoformat(), weekday=date.strftime('%A'), isActive=active, reasonType=kind,
+            reasonInfo=None if active else dict(reason=reason, reasonType=kind),
+            companions=scheduled_companions(date, companions, custom, assignments) if active else []
+        ))
+    return days, schedule, companions, custom
+
+
 @bp.route("/api/companions/schedule/overview")
 @require_auth
 def get_companion_schedule_overview():
-    """Get companion schedule for the next 4 weeks"""
-    from datetime import date, timedelta
-    
-    walking_bus_id = get_current_walking_bus_id()
+    """Preserve the list response for older clients."""
     today = get_current_date()
-    
-    # Berechne Wochenstart (Montag) der aktuellen Woche
-    days_since_monday = today.weekday()
-    week_start = today - timedelta(days=days_since_monday)
-    
-    # Ende der 4. Woche (Sonntag)
-    week_end = week_start + timedelta(days=27)  # 4 Wochen = 28 Tage, -1 für Ende
-    
-    # Get schedule and walking bus schedule
-    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
+    start = today - timedelta(days=today.weekday())
+    days, schedule, _, _ = companion_schedule_days(get_current_walking_bus_id(), start, 4)
     if not schedule:
-        return jsonify({"error": "Keine Walking Bus Planung gefunden"}), 404
-    
-    companions = Companion.query.filter_by(walking_bus_id=walking_bus_id).all()
-    
-    # Generate schedule data for the 4 weeks
-    schedule_data = []
-    current_date = week_start
-    
-    while current_date <= week_end:
-        # Check if walking bus is active on this day
-        is_active, reason, reason_type = check_walking_bus_day(
-            current_date, 
-            include_reason=True,
-            walking_bus_id=walking_bus_id
+        return jsonify(error="Keine Walking Bus Planung gefunden"), 404
+    return jsonify(days)
+
+
+@bp.route("/api/companions/roster")
+@require_auth
+def get_companion_roster():
+    bus_id = get_current_walking_bus_id()
+    today = get_current_date()
+    start = today - timedelta(days=today.weekday())
+    try:
+        weeks = int(request.args.get('weeks', 4))
+        if 'start' in request.args:
+            start = datetime.strptime(request.args['start'], '%Y-%m-%d').date()
+        if not 1 <= weeks <= 12 or start.weekday() != 0:
+            raise ValueError
+        next_start = start + timedelta(weeks=weeks)
+    except (ValueError, OverflowError):
+        return jsonify(error="Bitte einen Montag und 1 bis 12 Wochen pro Abruf angeben."), 400
+
+    days, schedule, companions, custom = companion_schedule_days(bus_id, start, weeks)
+    result = dict(days=days, nextStart=next_start.isoformat(), today=today.isoformat())
+    if 'start' not in request.args:
+        # Only the initial page needs the settings and management cards.
+        result.update(
+            activeWeekdays=[name for name in WEEKDAY_MAPPING.values() if getattr(schedule, name, False)],
+            minCompanions=db.session.get(WalkingBus, bus_id).min_companions or 0,
+            companions=[dict(companion_data(c), customSchedules=[
+                dict(id=p.id, weekday=p.weekday, interval_weeks=p.interval_weeks)
+                for p in custom.get(c.id, ())
+            ]) for c in companions]
         )
-        
-        scheduled_companions = []
-        reason_info = None
-        
-        if is_active:
-            weekday = current_date.weekday()
-            weekday_attr = WEEKDAY_MAPPING[weekday]
-            
-            # Get companions scheduled for this weekday
-            for companion in companions:
-                # Check if companion is normally scheduled for this day
-                # Springer are not automatically scheduled - only manually
-                is_normally_scheduled = getattr(companion, weekday_attr, False) and not companion.is_substitute
-                
-                # Check custom schedules
-                custom_schedules = CompanionCustomSchedule.query.filter_by(
-                    companion_id=companion.id,
-                    walking_bus_id=walking_bus_id,
-                    is_active=True
-                ).all()
-                
-                for custom_schedule in custom_schedules:
-                    if custom_schedule.is_date_scheduled(current_date):
-                        is_normally_scheduled = True
-                        break
-                
-                # Check for manual overrides
-                schedule_entry = CompanionSchedule.query.filter_by(
-                    companion_id=companion.id,
-                    date=current_date
-                ).first()
-                
-                is_scheduled = is_normally_scheduled
-                is_manual = False
-                
-                if schedule_entry:
-                    is_scheduled = schedule_entry.is_scheduled
-                    is_manual = schedule_entry.is_manual_override
-                
-                if is_scheduled:
-                    scheduled_companions.append({
-                        'id': companion.id,
-                        'name': companion.name,
-                        'is_substitute': companion.is_substitute,
-                        'is_manual': is_manual
-                    })
-        else:
-            # For inactive days, show the reason
-            display_reason = {
-                "NO_SCHEDULE": "Keine Planung",
-                "INACTIVE_WEEKDAY": "Kein Bus",
-                "WEEKEND": "Wochenende",
-                "HOLIDAY": reason,
-                "VACATION_BREAK": reason,
-                "WEATHER": reason,
-                "CUSTOM_NOTE": reason,
-                "NORMAL": None
-            }.get(reason_type, reason)
-            
-            reason_info = {
-                'reason': display_reason,
-                'reasonType': reason_type
-            }
-        
-        schedule_data.append({
-            'date': current_date.isoformat(),
-            'weekday': current_date.strftime('%A'),
-            'companions': scheduled_companions,
-            'isActive': is_active,
-            'reasonInfo': reason_info
-        })
-        
-        current_date += timedelta(days=1)
-    
-    return jsonify(schedule_data)
+    return jsonify(result)
 
 
 @bp.route("/api/companions/schedule", methods=["POST"])

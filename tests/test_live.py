@@ -11,7 +11,8 @@ from requests import HTTPError
 from sqlalchemy import event
 
 from app import auth, db, TIMEZONE, WEEKDAY_MAPPING
-from app.models import (CalendarStatus, Participant, SchoolHoliday, Station, WalkingBus, WalkingBusOverride,
+from app.models import (CalendarStatus, Companion, CompanionCustomSchedule, CompanionSchedule,
+                        Participant, SchoolHoliday, Station, WalkingBus, WalkingBusOverride,
                         WalkingBusSchedule, Weather, WeatherCalculation)
 from app.services.weather_service import WeatherService
 
@@ -93,6 +94,77 @@ class LiveTests(unittest.TestCase):
             date=self.date, participant_id=101, status=False, version=current['versions']['101']))
         self.assertFalse(result.json['attendance'])
         self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
+
+    def test_companion_roster(self):
+        monday = datetime(2026, 12, 28).date()
+        people = [Companion(walking_bus_id=73, name=str(i), monday=i == 0, is_substitute=i == 1)
+                  for i in range(20)]
+        db.session.add_all(people)
+        db.session.flush()
+        holiday = SchoolHoliday(start_date=monday + timedelta(weeks=4),
+                                end_date=monday + timedelta(weeks=4, days=1),
+                                name='Ferien', last_update=monday)
+        db.session.add_all([
+            holiday,
+            WalkingBusOverride(walking_bus_id=73, date=holiday.end_date, is_active=True, reason='Extra'),
+            CompanionCustomSchedule(walking_bus_id=73, companion=people[2], pattern_type='custom',
+                                    weekday=2, interval_weeks=2, start_date=monday),
+            CompanionSchedule(walking_bus_id=73, companion=people[0], date=monday,
+                              is_scheduled=False, is_manual_override=True),
+            CompanionSchedule(walking_bus_id=73, companion=people[1], date=monday,
+                              is_scheduled=True, is_manual_override=True),
+        ])
+        db.session.commit()
+
+        def cleanup():
+            for model in (CompanionSchedule, CompanionCustomSchedule, Companion, WalkingBusOverride):
+                model.query.filter_by(walking_bus_id=73).delete()
+            db.session.delete(holiday)
+            db.session.commit()
+        self.addCleanup(cleanup)
+
+        queries = []
+        def count(conn, cursor, statement, *args):
+            if statement.startswith('SELECT'):
+                queries.append(statement)
+
+        url = '/api/companions/roster'
+        with patch('app.routes.get_current_date', return_value=monday + timedelta(days=2)):
+            event.listen(db.engine, 'before_cursor_execute', count)
+            try:
+                first = self.client.get(url).json
+            finally:
+                event.remove(db.engine, 'before_cursor_execute', count)
+            self.assertLessEqual(len(queries), 10)
+            days = first['days']
+            self.assertEqual(len(days), 28)
+            self.assertEqual(days[0]['date'], '2026-12-28')
+            self.assertEqual(first['nextStart'], '2027-01-25')
+            self.assertEqual(len(first['companions']), 20)
+            custom = next(c for c in first['companions'] if c['name'] == '2')['customSchedules']
+            self.assertEqual(custom[0]['interval_weeks'], 2)
+            self.assertEqual([c['name'] for c in days[0]['companions']], ['1'])
+            self.assertTrue(days[0]['companions'][0]['is_manual'])
+            self.assertEqual(days[7]['companions'][0]['name'], '0')
+            self.assertEqual(days[2]['companions'][0]['name'], '2')
+            self.assertEqual(days[9]['companions'], [])
+            self.assertEqual(self.client.get('/api/companions/schedule/overview').json, days)
+
+        extra = self.client.get(url, query_string=dict(weeks=1, start=first['nextStart'])).json
+        self.assertNotIn('companions', extra)
+        self.assertEqual(len(extra['days']), 7)
+        self.assertEqual(extra['days'][0]['date'], first['nextStart'])
+        self.assertEqual(extra['days'][0]['reasonType'], 'HOLIDAY')
+        self.assertEqual(extra['days'][0]['companions'], [])
+        self.assertTrue(extra['days'][1]['isActive'])
+        self.assertEqual(extra['days'][1]['reasonType'], 'MANUAL_OVERRIDE')
+        self.assertEqual(extra['days'][2]['companions'][0]['name'], '2')
+        self.assertEqual(extra['nextStart'], '2027-02-01')
+
+    def test_invalid_roster_range(self):
+        for params in ('weeks=0', 'weeks=13', 'weeks=x', 'start=invalid', 'start=2027-01-26'):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get('/api/companions/roster?' + params).status_code, 400)
 
     def test_status_uses_current_schedule_and_override(self):
         day = self.now.date() + timedelta(days=3)
