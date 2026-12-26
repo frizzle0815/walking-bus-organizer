@@ -2,8 +2,43 @@
 
 {% block content %}
 <div class="container-fluid px-2 py-2">
-    <div id="calendar-container">
-        <!-- Calendar will be rendered here -->
+    <div id="calendarLoading" class="text-center py-3" role="status">
+        <span class="spinner-border" aria-hidden="true"></span>
+        <span class="visually-hidden">Kalender wird geladen</span>
+    </div>
+    <div id="calendarError" class="alert alert-danger" role="alert" hidden>
+        Der Kalender konnte nicht geladen werden.
+        <button type="button" class="btn btn-link p-0" id="retryCalendar">Erneut versuchen</button>
+    </div>
+    <div id="calendar-container"></div>
+</div>
+
+<div class="modal fade" id="reasonModal" tabindex="-1" aria-labelledby="modalTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalTitle">Tag bearbeiten</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+            </div>
+            <div class="modal-body">
+                <h6>Walking Bus Status</h6>
+                <div class="mb-2 text-break" id="currentReason"></div>
+                <input type="text" class="form-control mb-2" id="reasonInput" maxlength="200"
+                       placeholder="Grund eingeben" aria-label="Grund">
+                <button type="button" class="btn btn-primary" id="toggleWalkingBus"></button>
+                <h6 class="mt-4">Tagesanmerkung</h6>
+                <input type="text" class="form-control mb-2" id="noteInput" maxlength="200"
+                       placeholder="Anmerkung für diesen Tag" aria-label="Tagesanmerkung">
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-warning" id="saveNote">Anmerkung speichern</button>
+                    <button type="button" class="btn btn-outline-danger" id="deleteNote">Anmerkung löschen</button>
+                </div>
+                <div id="saveError" role="alert" class="text-danger mt-2" hidden></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Schließen</button>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -60,7 +95,9 @@
     border-radius: 4px;
     font-size: 0.9rem;
     position: relative;
-    padding: 4px !important; /* Force consistent padding */
+    padding: 4px;
+    color: inherit;
+    width: 100%;
     min-width: 0;
     min-height: 40px;
     height: 100%;
@@ -148,8 +185,9 @@
     }
 
     .calendar-day {
-        padding: 1px;
-        padding: 1px;
+        aspect-ratio: auto;
+        min-height: clamp(56px, 15vw, 86px);
+        padding: 2px;
         cursor: pointer;
         transition: all 0.2s ease;
     }
@@ -174,8 +212,9 @@
 
     .day-reason, .day-note {
         font-size: 0.55rem;
-        line-height: 1;
+        line-height: 1.15;
         padding: 1px;
+        flex-shrink: 0;
     }
 
     .weekday-header {
@@ -261,413 +300,167 @@
 </style>
 
 <script>
-async function showReasonPrompt(isCurrentlyActive, isOverride, day, dayElement) {
-    return new Promise((resolve) => {
-        const modal = document.createElement('div');
-        
-        // Einfache Logik: Schaue nur auf den aktuellen Zustand des Tages
-        let buttonText;
-        let needsReason = false;
-        
-        if (day.is_active) {
-            // Tag ist grün (Bus findet statt) -> Button zum Absagen
-            buttonText = "Walking Bus absagen";
-            needsReason = !isOverride; // Nur bei neuem Override Grund nötig
-        } else {
-            // Tag ist rot/grau (Bus findet nicht statt) -> Button zum Aktivieren  
-            buttonText = "Walking Bus findet doch statt";
-            needsReason = !isOverride; // Nur bei neuem Override Grund nötig
-        }
+document.addEventListener('DOMContentLoaded', () => {
+    const container = document.getElementById('calendar-container');
+    const loading = document.getElementById('calendarLoading');
+    const error = document.getElementById('calendarError');
+    const monthFormat = new Intl.DateTimeFormat('de-DE', {month: 'long', year: 'numeric', timeZone: 'UTC'});
+    const modal = document.getElementById('reasonModal');
+    const editor = new bootstrap.Modal(modal);
+    const reasonInput = document.getElementById('reasonInput');
+    const noteInput = document.getElementById('noteInput');
+    const toggle = document.getElementById('toggleWalkingBus');
+    const saveNote = document.getElementById('saveNote');
+    const deleteNote = document.getElementById('deleteNote');
+    const saveError = document.getElementById('saveError');
+    let selected;
+    let saving = false;
 
-        modal.innerHTML = `
-            <div class="modal fade" id="reasonModal" role="dialog" aria-labelledby="modalTitle" aria-modal="true">
-                <div class="modal-dialog">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h5 class="modal-title" id="modalTitle">Tag bearbeiten</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                        </div>
-                        <div class="modal-body">
-                            <div class="mb-3">
-                                <h6>Walking Bus Status</h6>
-                                ${needsReason ? `
-                                    <input type="text" class="form-control mb-2" id="reasonInput" 
-                                           placeholder="Grund eingeben" required>
-                                ` : ''}
-                                <button type="button" class="btn btn-primary" id="toggleWalkingBus">
-                                    ${buttonText}
-                                </button>
-                            </div>
-                            <div class="mt-4">
-                                <h6>Tagesanmerkung</h6>
-                                <input type="text" class="form-control mb-2" id="noteInput" 
-                                       placeholder="Anmerkung für diesen Tag"
-                                       value="${day.note || ''}">
-                                <button type="button" class="btn btn-warning" id="saveNote">
-                                    Anmerkung speichern
-                                </button>
-                                ${day.note ? `
-                                    <button type="button" class="btn btn-outline-danger ms-2" id="deleteNote">
-                                        Anmerkung löschen
-                                    </button>
-                                ` : ''}
-                            </div>
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Schließen</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-        
-        document.body.appendChild(modal);
-        
-        const modalElement = new bootstrap.Modal(document.getElementById('reasonModal'));
-        const reasonInput = document.getElementById('reasonInput');
-        const modalDom = document.getElementById('reasonModal');
-        
-        document.getElementById('toggleWalkingBus').addEventListener('click', async () => {
-            if (needsReason) {
-                const reason = reasonInput.value.trim();
-                if (!reason) {
-                    reasonInput.classList.add('is-invalid');
-                    return;
-                }
-            }
-            modalElement.hide();
-            setInert(false);
-            resolve(reasonInput ? reasonInput.value.trim() : '');
-        });
-
-        document.getElementById('saveNote').addEventListener('click', async () => {
-            const noteText = document.getElementById('noteInput').value.trim();
-            try {
-                const response = await fetchWithAuth('/api/daily-note', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        date: day.date.toISOString().split('T')[0],
-                        note: noteText
-                    })
-                });
-                
-                if (!response.ok) throw new Error('Network response was not ok');
-                
-                const result = await response.json();
-                day.note = result.note;
-                
-                // Update visual representation
-                updateDayDisplay(dayElement, day);
-                
-            } catch (error) {
-                console.error('Error saving note:', error);
-                alert('Fehler beim Speichern der Anmerkung');
-            }
-        });
-
-        if (document.getElementById('deleteNote')) {
-            document.getElementById('deleteNote').addEventListener('click', async () => {
-                try {
-                    const response = await fetchWithAuth('/api/daily-note', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({
-                            date: day.date.toISOString().split('T')[0],
-                            note: ''
-                        })
-                    });
-                    
-                    if (!response.ok) throw new Error('Network response was not ok');
-                    
-                    day.note = null;
-                    document.getElementById('noteInput').value = '';
-                    
-                    // Update visual representation
-                    updateDayDisplay(dayElement, day);
-                    
-                } catch (error) {
-                    console.error('Error deleting note:', error);
-                    alert('Fehler beim Löschen der Anmerkung');
-                }
-            });
-        }
-
-        // Set up focus trap
-        const focusableElements = modalDom.querySelectorAll(
-            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        );
-        const firstFocusable = focusableElements[0];
-        const lastFocusable = focusableElements[focusableElements.length - 1];
-
-        // Handle focus trap
-        modalDom.addEventListener('keydown', (e) => {
-            if (e.key === 'Tab') {
-                if (e.shiftKey) {
-                    if (document.activeElement === firstFocusable) {
-                        lastFocusable.focus();
-                        e.preventDefault();
-                    }
-                } else {
-                    if (document.activeElement === lastFocusable) {
-                        firstFocusable.focus();
-                        e.preventDefault();
-                    }
-                }
-            }
-        });
-
-        // Handle inert attribute
-        const setInert = (value) => {
-            document.querySelectorAll('body > *:not(#reasonModal)').forEach(element => {
-                if (!element.contains(document.getElementById('reasonModal'))) {
-                    element.inert = value;
-                }
-            });
-        };
-
-        modalElement.show();
-        setInert(true);
-        
-        // Focus first input or button
-        if (reasonInput) {
-            reasonInput.focus();
-        } else {
-            firstFocusable.focus();
-        }
-        
-        document.getElementById('reasonModal').addEventListener('hidden.bs.modal', () => {
-            setInert(false);
-            resolve(null);
-            modal.remove();
-        });
-    });
-}
-
-
-async function loadMonthSequentially(year, month) {
-    try {
-        const response = await fetchWithAuth(`/api/calendar/months/${year}/${month}/1`);
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-        const data = await response.json();
-        return data;
-    } catch (error) {
-        console.error('Error loading month:', error);
-        // Optionally show user feedback
-        return []; // Return empty array to continue rendering
+    function reasonText(day) {
+        return day.original_reason ? `${day.original_reason} → ${day.reason}` : day.reason;
     }
-}
 
+    function updateDay(cell, day) {
+        cell.classList.toggle('day-active', day.is_active);
+        cell.classList.toggle('day-inactive', !day.is_active);
+        cell.classList.toggle('manual-override', day.reason_type === 'MANUAL_OVERRIDE');
+        // Keep the new reason visible even when the previous label is long.
+        cell.querySelector('.day-reason').textContent = day.reason;
+        cell.title = reasonText(day);
+        const note = cell.querySelector('.day-note');
+        note.hidden = !day.note;
+        note.textContent = day.note || '';
+    }
 
-function renderMonths(calendarData, container) {
-    // Group by months
-    const months = {};
-    calendarData.forEach(day => {
-        const date = new Date(day.date);
-        const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
-        if (!months[monthKey]) {
-            months[monthKey] = [];
-        }
-        months[monthKey].push({...day, date: new Date(day.date)});
+    function openDay(cell, day) {
+        selected = {cell, day};
+        saveError.hidden = true;
+        document.getElementById('currentReason').textContent = reasonText(day);
+        reasonInput.hidden = day.reason_type === 'MANUAL_OVERRIDE';
+        reasonInput.value = '';
+        reasonInput.classList.remove('is-invalid');
+        toggle.textContent = day.is_active ? 'Walking Bus absagen' : 'Walking Bus findet doch statt';
+        noteInput.value = day.note || '';
+        deleteNote.hidden = !day.note;
+        editor.show();
+    }
+
+    modal.addEventListener('shown.bs.modal', () => (reasonInput.hidden ? toggle : reasonInput).focus());
+    modal.addEventListener('hide.bs.modal', event => {
+        if (saving) event.preventDefault();
     });
+    modal.addEventListener('hidden.bs.modal', () => selected.cell.focus({preventScroll: true}));
 
-    // Render each month
-    Object.entries(months).forEach(([monthKey, days]) => {
-        // Skip if month is already rendered
-        const existingMonth = document.querySelector(`[data-month-key="${monthKey}"]`);
-        if (existingMonth) return;
+    async function saveDay(button) {
+        if (saving) return;
+        const {cell, day} = selected;
+        const changeStatus = button === toggle;
+        const reason = reasonInput.value.trim();
+        if (changeStatus && !reasonInput.hidden && !reason) {
+            reasonInput.classList.add('is-invalid');
+            reasonInput.focus();
+            return;
+        }
+        const note = button === deleteNote ? '' : noteInput.value.trim();
+        saving = true;
+        saveError.hidden = true;
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner-border spinner-border-sm me-1';
+        button.prepend(spinner);
+        const controls = modal.querySelectorAll('input, button');
+        controls.forEach(control => control.disabled = true);
+        try {
+            const response = await fetchWithAuth(changeStatus ? '/api/walking-bus-override' : '/api/daily-note', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(changeStatus ? {date: day.date, reason} : {date: day.date, note})
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            Object.assign(day, await response.json());
+            updateDay(cell, day);
+            noteInput.value = day.note || '';
+            deleteNote.hidden = !day.note;
+        } catch (err) {
+            console.error('Kalenderänderung fehlgeschlagen', err);
+            saveError.textContent = changeStatus ? 'Fehler beim Ändern des Status.' : 'Fehler beim Speichern der Anmerkung.';
+            saveError.hidden = false;
+            return;
+        } finally {
+            saving = false;
+            spinner.remove();
+            controls.forEach(control => control.disabled = false);
+        }
+        if (changeStatus) editor.hide();
+    }
 
-        const monthContainer = document.createElement('div');
-        monthContainer.className = 'month-container';
-        monthContainer.setAttribute('data-month-key', monthKey);
-        
-        // Add month header
-        const monthHeader = document.createElement('div');
-        monthHeader.className = 'month-header';
-        monthHeader.textContent = days[0].date.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
-        monthContainer.appendChild(monthHeader);
-        
-        // Create calendar grid
+    for (const button of [toggle, saveNote, deleteNote]) {
+        button.addEventListener('click', () => saveDay(button));
+    }
+
+    function createMonth(firstDay) {
+        const month = document.createElement('div');
+        month.className = 'month-container';
+        const header = document.createElement('div');
+        header.className = 'month-header';
+        header.textContent = monthFormat.format(firstDay);
         const grid = document.createElement('div');
         grid.className = 'calendar-grid';
-        
-        // Add weekday headers
-        ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].forEach(day => {
-            const dayHeader = document.createElement('div');
-            dayHeader.className = 'weekday-header';
-            dayHeader.textContent = day;
-            grid.appendChild(dayHeader);
-        });
-        
-        // Add empty cells for days before first of month
-        const firstDay = days[0].date;
-        const firstDayOfWeek = (firstDay.getDay() + 6) % 7; // Monday is 0
-        for (let i = 0; i < firstDayOfWeek; i++) {
-            grid.appendChild(document.createElement('div'));
+        month.append(header, grid);
+        for (const label of ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']) {
+            const weekday = document.createElement('div');
+            weekday.className = 'weekday-header';
+            weekday.textContent = label;
+            grid.append(weekday);
         }
-        
-        // Add days
-        days.forEach(day => {
-            const dayElement = document.createElement('div');
-            const isToday = day.date.toDateString() === new Date().toDateString();
+        const offset = (firstDay.getUTCDay() + 6) % 7;
+        for (let i = 0; i < offset; i++) grid.append(document.createElement('div'));
+        return {month, grid};
+    }
 
-            // Build class list - this is the correct way to handle multiple classes
-            const classList = ['calendar-day'];
-            if (day.is_active) {
-                classList.push('day-active');
-            } else {
-                classList.push('day-inactive');
+    function renderCalendar(days, today) {
+        const fragment = document.createDocumentFragment();
+        let grid;
+        for (const day of days) {
+            if (day.date.endsWith('-01')) {
+                const section = createMonth(new Date(day.date));
+                grid = section.grid;
+                fragment.append(section.month);
             }
-            if (day.reason_type === 'MANUAL_OVERRIDE') {
-                classList.push('manual-override');
-            }
-            if (isToday) {
-                classList.push('today');
-            }
-            dayElement.className = classList.join(' ');
+            const cell = document.createElement('button');
+            cell.type = 'button';
+            cell.className = 'calendar-day';
+            cell.dataset.date = day.date;
+            cell.classList.toggle('today', day.date === today);
+            cell.innerHTML = '<span class="day-number"></span><span class="day-reason"></span><span class="day-note"></span>';
+            cell.firstElementChild.textContent = Number(day.date.slice(-2));
+            updateDay(cell, day);
+            cell.addEventListener('click', () => openDay(cell, day));
+            grid.append(cell);
+        }
+        container.replaceChildren(fragment);
+    }
 
-            // Click handler for day interactions
-            dayElement.addEventListener('click', async () => {
-                try {
-                    const isOverride = day.reason_type === 'MANUAL_OVERRIDE';
-                    const reason = await showReasonPrompt(day.is_active, isOverride, day, dayElement);
-                    
-                    if (reason === null) {
-                        return; // User cancelled
-                    }
-                    
-                    const response = await fetchWithAuth('/api/walking-bus-override', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({
-                            date: day.date.toISOString().split('T')[0],
-                            reason: reason
-                        })
-                    });
-                    
-                    if (!response.ok) {
-                        throw new Error('Network response was not ok');
-                    }
-                    
-                    const result = await response.json();
-                    
-                    // Update visual state with all necessary classes
-                    const newClassList = ['calendar-day'];
-                    if (result.is_active) {
-                        newClassList.push('day-active');
-                    } else {
-                        newClassList.push('day-inactive');
-                    }
-                    if (result.reason_type === 'MANUAL_OVERRIDE') {
-                        newClassList.push('manual-override');
-                    }
-                    if (isToday) {
-                        newClassList.push('today');
-                    }
-                    dayElement.className = newClassList.join(' ');
-                    
-                    // Update reason display
-                    const reasonElement = dayElement.querySelector('.day-reason');
-                    if (result.reason_type === 'MANUAL_OVERRIDE' && result.original_reason) {
-                        reasonElement.textContent = `${result.original_reason} → ${result.reason}`;
-                    } else {
-                        reasonElement.textContent = result.reason || '';
-                    }
-                    
-                    // Update local data
-                    day.is_active = result.is_active;
-                    day.reason = result.reason;
-                    day.reason_type = result.reason_type;
-                    day.original_reason = result.original_reason;
-                    
-                } catch (error) {
-                    console.error('Error toggling walking bus state:', error);
-                    alert('Fehler beim Ändern des Status');
-                }
-            });
-
-            // Create day number element
-            const dayNumber = document.createElement('div');
-            dayNumber.className = 'day-number';
-            dayNumber.textContent = day.date.getDate();
-            
-            // Create reason display element
-            const dayReason = document.createElement('div');
-            dayReason.className = 'day-reason';
-            if (day.is_active && day.reason_type === 'MANUAL_OVERRIDE' && day.original_reason) {
-                dayReason.textContent = `${day.original_reason} → ${day.reason}`;
-            } else if (!day.is_active && day.reason_type === 'MANUAL_OVERRIDE' && day.original_reason) {
-                dayReason.textContent = `${day.original_reason} → ${day.reason}`;
-            } else if (!day.is_active) {
-                dayReason.textContent = day.reason;
-            }
-                        
-            // Assemble the day element
-            dayElement.appendChild(dayNumber);
-            dayElement.appendChild(dayReason);
-
-            if (day.note) {
-                const dayNote = document.createElement('div');
-                dayNote.className = 'day-note';
-                dayNote.textContent = day.note;
-                dayElement.appendChild(dayNote);
-            }
-
-            grid.appendChild(dayElement);
-        });
-        
-        monthContainer.appendChild(grid);
-        container.appendChild(monthContainer);
-    });
-}
-
-async function loadMonthSequentially(year, month) {
-    const response = await fetchWithAuth(`/api/calendar/months/${year}/${month}/1`);
-    return await response.json();
-}
-
-document.addEventListener('DOMContentLoaded', async () => {
-    const container = document.getElementById('calendar-container');
-    const currentDate = new Date();
-    let currentYear = currentDate.getFullYear();
-    let currentMonth = currentDate.getMonth();
-    
-    // Lade 12 Monate sequentiell
-    for (let i = 0; i < 12; i++) {
-        const monthData = await loadMonthSequentially(currentYear, currentMonth);
-        renderMonths(monthData, container);
-        
-        // Berechne nächsten Monat
-        currentMonth++;
-        if (currentMonth > 11) {
-            currentMonth = 0;
-            currentYear++;
+    async function loadCalendar() {
+        loading.hidden = false;
+        error.hidden = true;
+        try {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = now.getMonth();
+            const today = [year, month + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+            const response = await fetchWithAuth(`/api/calendar/months/${year}/${month}/12`, {cache: 'no-store'});
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            renderCalendar(await response.json(), today);
+        } catch (err) {
+            console.error('Kalender konnte nicht geladen werden', err);
+            error.hidden = false;
+        } finally {
+            loading.hidden = true;
         }
     }
+
+    document.getElementById('retryCalendar').addEventListener('click', loadCalendar);
+    loadCalendar();
 });
-
-
-function updateDayDisplay(dayElement, dayData) {
-    // Update note display
-    let noteDiv = dayElement.querySelector('.day-note');
-    if (dayData.note) {
-        if (!noteDiv) {
-            noteDiv = document.createElement('div');
-            noteDiv.className = 'day-note';
-            dayElement.appendChild(noteDiv);
-        }
-        noteDiv.textContent = dayData.note;
-    } else if (noteDiv) {
-        noteDiv.remove();
-    }
-}
 </script>
 {% endblock %}

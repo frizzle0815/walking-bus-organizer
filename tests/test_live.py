@@ -12,7 +12,7 @@ from sqlalchemy import event
 
 from app import auth, db, TIMEZONE, WEEKDAY_MAPPING
 from app.models import (CalendarStatus, Companion, CompanionCustomSchedule, CompanionSchedule,
-                        Participant, SchoolHoliday, Station, WalkingBus, WalkingBusOverride,
+                        DailyNote, Participant, SchoolHoliday, Station, WalkingBus, WalkingBusOverride,
                         WalkingBusSchedule, Weather, WeatherCalculation)
 from app.services.weather_service import WeatherService
 
@@ -94,6 +94,63 @@ class LiveTests(unittest.TestCase):
             date=self.date, participant_id=101, status=False, version=current['versions']['101']))
         self.assertFalse(result.json['attendance'])
         self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
+
+    def test_calendar_year_and_overrides(self):
+        start = datetime(2027, 12, 1).date()
+        holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start,
+                                name='Ferien', last_update=start)
+        note = DailyNote(walking_bus_id=73, date=start, note='Bitte "Licht" mitbringen')
+        db.session.add_all([holiday, note])
+        db.session.commit()
+
+        def cleanup():
+            WalkingBusOverride.query.filter_by(walking_bus_id=73).filter(
+                WalkingBusOverride.date.in_([start, start + timedelta(days=1)])).delete()
+            db.session.delete(note)
+            db.session.delete(holiday)
+            db.session.commit()
+        self.addCleanup(cleanup)
+
+        queries = []
+        def count(conn, cursor, statement, *args):
+            if statement.startswith('SELECT'):
+                queries.append(statement)
+
+        url = '/api/calendar/months/2027/11/'
+        event.listen(db.engine, 'before_cursor_execute', count)
+        try:
+            days = self.client.get(url + '12').json
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', count)
+        self.assertLessEqual(len(queries), 7)
+        self.assertEqual(len(days), 366)
+        self.assertEqual(days[0]['date'], '2027-12-01')
+        self.assertEqual(days[90]['date'], '2028-02-29')
+        self.assertEqual(days[-1]['date'], '2028-11-30')
+        self.assertEqual(days[0]['note'], note.note)
+        self.assertEqual(days[0]['reason'], 'Ferien')
+        self.assertEqual(days[1]['reason'], '')
+        self.assertEqual(self.client.get(url + '1').json, days[:31])
+
+        for index, reason in [(0, 'Sonderfahrt'), (1, 'Sturm')]:
+            day = days[index]
+            for change in (reason, ''):
+                response = self.client.post('/api/walking-bus-override',
+                                            json=dict(date=day['date'], reason=change))
+                self.assertEqual(response.status_code, 200)
+                after = self.client.get(url + '1').json[index]
+                self.assertEqual({**day, **response.json}, after)
+                if change:
+                    self.assertEqual(after['reason'], reason)
+                    self.assertEqual(after['original_reason'], day['reason'])
+                    self.assertNotEqual(after['is_active'], day['is_active'])
+                else:
+                    self.assertEqual(after, day)
+
+    def test_invalid_calendar_range(self):
+        for path in ('2027/12/1', '2027/0/0', '2027/0/13', '9999/11/1'):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get('/api/calendar/months/' + path).status_code, 400)
 
     def test_companion_roster(self):
         monday = datetime(2026, 12, 28).date()

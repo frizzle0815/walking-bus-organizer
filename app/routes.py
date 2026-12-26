@@ -2570,71 +2570,51 @@ def get_schedule_overview():
     
     return jsonify(calendar_data)
 
+def calendar_status(base, override):
+    """Use the same short labels when loading and editing a calendar day."""
+    active, reason, kind = base
+    if kind == 'HOLIDAY':
+        reason = reason['short_reason']
+    else:
+        reason = {'NO_SCHEDULE': 'Keine Planung', 'INACTIVE_WEEKDAY': 'Kein Bus',
+                  'WEEKEND': 'Wochenende', 'ACTIVE': ''}.get(kind, reason)
+
+    if override:
+        return dict(is_active=override.is_active, reason=override.reason,
+                    reason_type='MANUAL_OVERRIDE', original_reason=reason)
+    return dict(is_active=active, reason=reason, reason_type=kind, original_reason=None)
+
+
 @bp.route('/api/calendar/months/<int:year>/<int:month>/<int:count>')
 @require_auth
 def get_calendar_months(year, month, count):
-    walking_bus_id = get_current_walking_bus_id()
-    
-    # Calculate start and end date for exactly one month
-    start_date = datetime(year, month + 1, 1).date()
-    
-    if month == 11:  # December
-        end_date = datetime(year + 1, 1, 1).date() - timedelta(days=1)
-    else:
-        end_date = datetime(year, month + 2, 1).date() - timedelta(days=1)
-    
-    calendar_data = []
-    current_date = start_date
-    
-    while current_date <= end_date:
-        is_active, reason, reason_type = check_walking_bus_day(
-            current_date, 
-            include_reason=True,
-            walking_bus_id=walking_bus_id
-        )
-        daily_note = DailyNote.query.filter_by(
-            date=current_date,
-            walking_bus_id=walking_bus_id
-        ).first()
-        
-        # For overrides, get original reason
-        original_reason = None
-        if reason_type == "MANUAL_OVERRIDE":
-            _, orig_reason, orig_type = check_walking_bus_day_base(
-                current_date,
-                include_reason=True,
-                walking_bus_id=walking_bus_id
-            )
-            # Map original reason to display text
-            original_reason = {
-                "NO_SCHEDULE": "Keine Planung",
-                "INACTIVE_WEEKDAY": "Kein Bus",
-                "WEEKEND": "Wochenende",
-                "HOLIDAY": orig_reason["short_reason"] if orig_type == "HOLIDAY" else orig_reason,
-                "ACTIVE": ""
-            }.get(orig_type, orig_reason)
-        
-        # Map reason types to display text - keeping the original mapping
-        display_reason = {
-            "NO_SCHEDULE": "Keine Planung",
-            "INACTIVE_WEEKDAY": "Kein Bus",
-            "WEEKEND": "Wochenende",
-            "HOLIDAY": reason["short_reason"] if reason_type == "HOLIDAY" else reason,
-            "MANUAL_OVERRIDE": reason,
-            "ACTIVE": ""
-        }.get(reason_type, "")
-        
-        calendar_data.append({
-            'date': current_date.isoformat(),
-            'is_active': is_active,
-            'reason': display_reason,
-            'reason_type': reason_type,
-            'original_reason': original_reason,
-            'note': daily_note.note if daily_note else None
-        })
-        current_date += timedelta(days=1)
-    
-    return jsonify(calendar_data)
+    # The browser uses zero-based months. Stop at the first day after the requested range.
+    if not 0 <= month < 12 or not 1 <= count <= 12:
+        return jsonify(error="Ungültiger Kalenderzeitraum"), 400
+    try:
+        start = datetime(year, month + 1, 1).date()
+        years, next_month = divmod(month + count, 12)
+        end = datetime(year + years, next_month + 1, 1).date()
+    except (ValueError, OverflowError):
+        return jsonify(error="Ungültiger Kalenderzeitraum"), 400
+
+    bus_id = get_current_walking_bus_id()
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
+    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date < end,
+                                          SchoolHoliday.end_date >= start).all()
+    overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
+                 .filter(WalkingBusOverride.date >= start, WalkingBusOverride.date < end)}
+    notes = {n.date: n.note for n in DailyNote.query.filter_by(walking_bus_id=bus_id)
+             .filter(DailyNote.date >= start, DailyNote.date < end)}
+
+    days = []
+    for offset in range((end - start).days):
+        date = start + timedelta(days=offset)
+        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
+        base = base_day_status(date, schedule, holiday, True)
+        days.append(dict(date=date.isoformat(), note=notes.get(date),
+                         **calendar_status(base, overrides.get(date))))
+    return jsonify(days)
 
 
 @bp.route("/api/walking-bus-override", methods=["POST"])
@@ -2643,51 +2623,22 @@ def toggle_walking_bus_override():
     walking_bus_id = get_current_walking_bus_id()
     data = request.get_json()
     date = datetime.strptime(data['date'], '%Y-%m-%d').date()
-    reason = data.get('reason')
-    
-    # Get original state with walking bus context (without overrides)
-    original_state, original_reason, original_type = check_walking_bus_day_base(
-        date, 
-        include_reason=True,
-        walking_bus_id=walking_bus_id
-    )
-    
-    # Check for existing override within walking bus context
-    override = WalkingBusOverride.query.filter_by(
-        date=date,
-        walking_bus_id=walking_bus_id
-    ).first()
-    
+    base = check_walking_bus_day_base(date, include_reason=True, walking_bus_id=walking_bus_id)
+    override = WalkingBusOverride.query.filter_by(date=date, walking_bus_id=walking_bus_id).first()
     if override:
-        # Removing override - restore original state
         db.session.delete(override)
-        new_state = original_state
-        display_reason = original_reason
-        reason_type = original_type
+        override = None
     else:
-        # Creating new override
-        if not reason:
+        reason = data.get('reason')
+        if not isinstance(reason, str) or not reason.strip():
             return jsonify({"error": "Begründung angeben"}), 400
-            
-        override = WalkingBusOverride(
-            date=date,
-            is_active=not original_state,
-            reason=reason,
-            walking_bus_id=walking_bus_id
-        )
+        override = WalkingBusOverride(date=date, is_active=not base[0], reason=reason.strip(),
+                                      walking_bus_id=walking_bus_id)
         db.session.add(override)
-        new_state = not original_state
-        display_reason = reason
-        reason_type = "MANUAL_OVERRIDE"
-    
+
+    result = calendar_status(base, override)
     commit_bus_change(walking_bus_id)
-    
-    return jsonify({
-        "is_active": new_state,
-        "reason": display_reason,
-        "original_reason": original_reason,
-        "reason_type": reason_type
-    })
+    return jsonify(result)
 
 
 @bp.route("/api/daily-note", methods=["POST"])
