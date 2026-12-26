@@ -29,8 +29,8 @@ from .auth import (
     MAX_ATTEMPTS, LOCKOUT_TIME, generate_temp_token, 
     temp_login, get_active_temp_tokens, create_auth_token,
     TOKEN_VALIDITY_MINUTES,
-    renew_auth_token, generate_pwa_temp_token,
-    check_and_renew_token, cleanup_expired_tokens,
+    token_usable, valid_until, generate_pwa_temp_token,
+    record_activity, cleanup_expired_tokens,
     cleanup_expired_auth_tokens, cleanup_old_tokens
 )
 import jwt
@@ -381,6 +381,12 @@ def delete_temp_token(token):
         return jsonify({"error": str(e)}), 500
 
 
+@bp.route("/api/auth-activity", methods=["POST"])
+@require_auth
+def auth_activity():
+    return record_activity(session["auth_token"])
+
+
 @bp.route("/auth-tokens")
 def list_auth_tokens():
     tokens = AuthToken.query.order_by(AuthToken.last_used.desc()).all()
@@ -412,10 +418,10 @@ def list_auth_tokens():
             'platform': get_platform(token.client_info),
             'created_at': token.created_at,
             'last_used': token.last_used,
-            'expires_at': token.expires_at,
-            'is_active': token.is_active,
-            'invalidated_at': token.invalidated_at,
-            'invalidation_reason': token.invalidation_reason,
+            'expires_at': valid_until(token),
+            'is_active': token_usable(token),
+            'invalidated_at': token.invalidated_at if not token.is_active else valid_until(token),
+            'invalidation_reason': token.invalidation_reason or 'Expired or inactive',
             'walking_bus_id': token.walking_bus_id,
             'is_pwa_installed': token.is_pwa_installed,
             'pwa_status_updated_at': token.pwa_status_updated_at,
@@ -1110,12 +1116,7 @@ def get_participant_current_status(participant_id):
 @bp.route("/api/daily-status", methods=["GET", "POST"])
 @require_auth
 def get_daily_status():
-    # Get token from cookie and check for renewal
-    token = request.cookies.get('auth_token')
-    auth_result = check_and_renew_token(token) if token else None
-    
     walking_bus_id = get_current_walking_bus_id()
-
     # Handle both GET and POST parameters
     if request.method == "POST":
         data = request.get_json()
@@ -1242,12 +1243,7 @@ def get_daily_status():
         "companions": scheduled_companions,
         "minCompanions": min_companions,
         "companionsWarning": len(scheduled_companions) < min_companions and is_active and (reason_type == 'ACTIVE' or reason_type == 'MANUAL_OVERRIDE'),
-        "new_auth_token": auth_result['token'] if auth_result else None
     })
-
-    # Set new cookie if token was renewed
-    if auth_result:
-        response.set_cookie(**auth_result['cookie_settings'])
 
     return response
 
@@ -1942,10 +1938,6 @@ def initialize_daily_status():
             except ValueError:
                 return jsonify({"error": "Invalid date format. Use YYYY-MM-DD"}), 400
 
-        # Token handling
-        token = request.cookies.get('auth_token')
-        auth_result = check_and_renew_token(token) if token else None
-
         walking_bus_id = get_current_walking_bus_id()
         target_date = requested_date if requested_date else get_current_date()
         current_time = get_current_time().time()
@@ -2021,12 +2013,7 @@ def initialize_daily_status():
             "reason_type": reason_type,
             "note": daily_note.note if daily_note else None,
             "schedule": schedule_data,
-            "new_auth_token": auth_result['token'] if auth_result else None
         })
-
-        # Set new cookie if token was renewed
-        if auth_result:
-            response.set_cookie(**auth_result['cookie_settings'])
 
         return response
 
@@ -2932,7 +2919,7 @@ def pwa_login_route(token):
                 temp_token.walking_bus_name,
                 temp_token.bus_password_hash,
                 client_info=client_info,
-                token_identifier=temp_token.token_identifier
+                existing_token_identifier=temp_token.token_identifier, commit=False
             )
             
             # Set up token renewal relationships
@@ -2978,7 +2965,7 @@ def check_auth():
         payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
         token_record = AuthToken.query.get(token)
         
-        if not token_record or not token_record.is_active:
+        if not token_usable(token_record):
             return jsonify({"authenticated": False})
         
         return jsonify({
@@ -3002,7 +2989,7 @@ def validate_token():
         payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
         token_record = AuthToken.query.get(token)
         
-        if not token_record or not token_record.is_active:
+        if not token_usable(token_record):
             return jsonify({"success": False})
         
         response = jsonify({

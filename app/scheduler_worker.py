@@ -29,6 +29,14 @@ redis_client = Redis.from_url(redis_url)
 scheduler = None
 
 
+def cleanup_tokens(app):
+    from app.auth import cleanup_expired_auth_tokens, cleanup_old_tokens
+    with app.app_context():
+        disabled = cleanup_expired_auth_tokens()
+        deleted = cleanup_old_tokens()
+        logger.info("Auth-Tokens deaktiviert: %d, gelöscht: %d", disabled, deleted)
+
+
 def init_scheduler(app):
     """Initialize the APScheduler with database job store"""
     global scheduler
@@ -58,6 +66,15 @@ def init_scheduler(app):
             }
         )
     
+        # Lokaler Job ohne serialisierte Flask-Instanz im persistenten Jobstore.
+        scheduler.add_jobstore('memory', alias='maintenance')
+        scheduler.add_executor('threadpool', alias='maintenance', max_workers=1)
+        scheduler.add_job(
+            cleanup_tokens, 'cron', hour=3, minute=0, id='auth-token-cleanup',
+            args=[app], jobstore='maintenance', executor='maintenance',
+            next_run_time=datetime.now(pytz.utc), coalesce=True
+        )
+
     return scheduler
 
 

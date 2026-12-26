@@ -1,0 +1,102 @@
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+from flask import Flask
+from sqlalchemy import text
+
+from app import db
+from app import auth
+from app.models import AuthToken, WalkingBus
+
+
+class TokenLifecycle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, WALKING_BUSES='', VAPID_KEY_STORAGE=tmp.name + '/keys.json')
+        env.start()
+        cls.addClassCleanup(env.stop)
+        from app.routes import bp
+        cls.app = Flask('test')
+        cls.app.config.update(TESTING=True, SECRET_KEY=auth.SECRET_KEY,
+                              SQLALCHEMY_DATABASE_URI=os.getenv('TEST_TOKEN_DB', 'sqlite://'))
+        db.init_app(cls.app)
+        cls.app.register_blueprint(bp)
+        with cls.app.app_context():
+            if db.engine.dialect.name == 'sqlite':
+                db.session.execute(text('PRAGMA foreign_keys=ON'))
+            db.create_all()
+            db.session.add(WalkingBus(id=1, name='Default Bus', password='pw'))
+            db.session.commit()
+
+    def setUp(self):
+        ctx = self.app.app_context()
+        ctx.push()
+        self.addCleanup(ctx.pop)
+        self.client = self.app.test_client()
+        self.token = auth.create_auth_token(1, 'test', 'hash')['token']
+        self.client.set_cookie('auth_token', self.token)
+        self.record = db.session.get(AuthToken, self.token)
+
+    def test_inactivity(self):
+        self.record.last_used = datetime.now() - auth.INACTIVITY + timedelta(days=1)
+        db.session.commit()
+        previous = self.record.last_used
+        self.assertTrue(self.client.get('/api/check-auth-cookie').json['authenticated'])
+        self.assertEqual(self.record.last_used, previous)
+        self.assertEqual(self.client.post('/api/auth-activity').status_code, 200)
+        self.assertGreater(self.record.last_used, previous)
+        self.assertIsNone(self.record.invalidated_at)
+        self.record.last_used = datetime.now() - auth.INACTIVITY
+        db.session.commit()
+        self.assertEqual(self.client.post('/api/auth-activity').status_code, 401)
+        self.assertFalse(self.client.post('/api/check-auth-localstorage',
+                                         json={'token': self.token}).json['success'])
+        auth.cleanup_expired_auth_tokens()
+        self.assertFalse(self.record.is_active)
+        self.assertIsNotNone(self.record.invalidated_at)
+
+    def test_renewal_and_cleanup(self):
+        self.record.expires_at = datetime.now() + auth.INACTIVITY / 2
+        self.record.is_pwa_installed = True
+        db.session.commit()
+        new_id = self.client.post('/api/auth-activity').json['new_auth_token']
+        new = db.session.get(AuthToken, new_id)
+        self.assertTrue(new.is_pwa_installed)
+        self.assertEqual(new.renewed_from, self.token)
+        self.assertEqual(new.token_identifier, self.record.token_identifier)
+        self.assertFalse(self.record.is_active)
+        self.record.invalidated_at = datetime.now() - auth.RETENTION + timedelta(hours=1)
+        db.session.commit()
+        self.assertEqual(auth.cleanup_old_tokens(), 0)
+        self.record.invalidated_at = datetime.now() - auth.RETENTION
+        db.session.commit()
+        self.assertEqual(auth.cleanup_old_tokens(), 1)
+        self.assertIsNone(db.session.get(AuthToken, self.token))
+        self.assertIsNone(new.renewed_from)
+        self.assertTrue(auth.token_usable(new))
+
+    def test_pwa(self):
+        browser = 'testpwa'
+        response = self.client.post('/api/pwa-setup', json={'browser_token': browser})
+        self.assertEqual(response.status_code, 200)
+        result = self.client.get('/pwa-login/' + browser, headers={'Accept': 'application/json'})
+        self.assertTrue(result.json['success'])
+        self.assertFalse(self.record.is_active)
+        self.assertTrue(db.session.get(AuthToken, result.json['auth_token']).is_pwa_installed)
+
+    def test_expired_jwt(self):
+        expired = auth.jwt.encode({'exp': 1}, auth.SECRET_KEY, algorithm='HS256')
+        self.client.set_cookie('auth_token', expired)
+        self.assertEqual(self.client.post('/api/auth-activity').status_code, 401)
+
+    def test_background_request(self):
+        yesterday = datetime.now() - timedelta(hours=12)
+        self.record.last_used = yesterday
+        db.session.commit()
+        self.assertEqual(self.client.get('/api/daily-status').status_code, 200)
+        self.assertEqual(self.record.last_used, yesterday)

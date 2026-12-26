@@ -8,6 +8,8 @@ services:
       db:
         condition: service_healthy
     environment:
+      - AUTH_TOKEN_INACTIVITY_DAYS=${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+      - AUTH_TOKEN_RETENTION_DAYS=${AUTH_TOKEN_RETENTION_DAYS:-90}
       - DATABASE_URL=postgresql://walkingbus:password@db:5432/walkingbus
       - REDIS_URL=redis://redis:6379
       - SECRET_KEY=${SECRET_KEY}
@@ -61,6 +63,8 @@ services:
       web:
         condition: service_started
     environment:
+      - AUTH_TOKEN_INACTIVITY_DAYS=${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+      - AUTH_TOKEN_RETENTION_DAYS=${AUTH_TOKEN_RETENTION_DAYS:-90}
       - DATABASE_URL=postgresql://walkingbus:password@db:5432/walkingbus
       - REDIS_URL=redis://redis:6379
       - SECRET_KEY=${SECRET_KEY}

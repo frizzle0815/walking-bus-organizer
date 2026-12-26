@@ -37,6 +37,8 @@ services:
       db:
         condition: service_healthy
     environment:
+      AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+      AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
       FLASK_ENV: production
       DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
       REDIS_URL: redis://redis:6379
@@ -67,6 +69,8 @@ services:
       web:
         condition: service_started
     environment:
+      AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+      AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
       DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
       REDIS_URL: redis://redis:6379
       FLASK_ENV: production
@@ -170,6 +174,8 @@ Unter **Environment variables** im Stack-Editor legst du die Variablen an. Die W
 | `OPENWEATHER_API_KEY` | Eigener API-Schlüssel; leer lassen, wenn kein Wetterdienst genutzt wird. |
 | `WEATHER_LAT`, `WEATHER_LON` | Breitengrad und Längengrad des eigenen Standorts. |
 | `VAPID_EMAIL` | Kontaktadresse für Web-Push, z. B. `admin@example.org`. |
+| `AUTH_TOKEN_INACTIVITY_DAYS` | Tage ohne sichtbare Nutzung bis zur erneuten Anmeldung (Standard 45). |
+| `AUTH_TOKEN_RETENTION_DAYS` | Aufbewahrung ab Deaktivierung (Standard 90 Tage). Der Scheduler bereinigt beim Start und täglich um 03:00 Uhr deutscher Zeit. Beide Werte in web und scheduler gleich setzen. |
 | `LOGIN_LINK_VALIDITY_MINUTES` | Zum Beispiel `60`. |
 | `ADMIN_PASSWORD` | Ein eigenes, starkes Administrationspasswort. |
 | `SCHOOL_COORDINATES` | Koordinaten der Schule, z. B. `52.5200,13.4050`. |

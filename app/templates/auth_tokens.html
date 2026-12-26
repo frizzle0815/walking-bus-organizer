@@ -165,7 +165,7 @@
                                     {% endif %}
                                 </td>
                                 <td>{{ token.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
-                                <td>{{ token.invalidated_at.strftime('%d.%m.%Y %H:%M') }}</td>
+                                <td>{{ token.invalidated_at.strftime('%d.%m.%Y %H:%M') if token.invalidated_at else '–' }}</td>
                                 <td>{{ token.invalidation_reason }}</td>
                             </tr>
                             {% else %}

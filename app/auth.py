@@ -14,6 +14,7 @@ import base64
 import secrets
 import string
 from . import get_current_time
+from sqlalchemy import func, or_
 
 # JWT Configuration
 SECRET_KEY = os.getenv('SECRET_KEY', 'dev-secret-key')
@@ -83,10 +84,30 @@ def get_consistent_hash(text):
     return sha256(str(text).encode()).hexdigest()
 
 
-def create_auth_token(walking_bus_id, walking_bus_name, bus_password_hash, client_info=None, existing_token_identifier=None):
+def positive_days(key, default):
+    days = int(os.getenv(key, default))
+    if days < 1:
+        raise ValueError(f"{key} must be a positive number of days")
+    return timedelta(days=days)
+
+
+INACTIVITY = positive_days("AUTH_TOKEN_INACTIVITY_DAYS", 45)
+RETENTION = positive_days("AUTH_TOKEN_RETENTION_DAYS", 90)
+TOKEN_LIFETIME = max(timedelta(days=60), INACTIVITY + timedelta(days=30))
+
+
+def valid_until(record):
+    return min(record.expires_at, (record.last_used or record.created_at) + INACTIVITY)
+
+
+def token_usable(record):
+    return record and record.is_active and valid_until(record) > datetime.now()
+
+
+def create_auth_token(walking_bus_id, walking_bus_name, bus_password_hash, client_info=None, existing_token_identifier=None, *, commit=True):
     token_identifier = existing_token_identifier or secrets.token_hex(32)
     current_time = get_current_time()
-    exp_time = current_time + timedelta(days=60)
+    exp_time = current_time + TOKEN_LIFETIME
     token_payload = {
         'exp': exp_time,
         'walking_bus_id': walking_bus_id,
@@ -103,21 +124,24 @@ def create_auth_token(walking_bus_id, walking_bus_name, bus_password_hash, clien
         id=auth_token,
         walking_bus_id=walking_bus_id,
         token_identifier=token_identifier,
-        expires_at=exp_time,
+        expires_at=datetime.fromtimestamp(exp_time.timestamp()),
         is_active=True,
         client_info=client_info
     )
 
     try:
         db.session.add(token_record)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         current_app.logger.info(f"Token created successfully: {token_identifier}")
         return {
             'token': auth_token,
             'cookie_settings': {
                 'key': 'auth_token',
                 'value': auth_token,
-                'max_age': 60 * 24 * 60 * 60,  # 60 days
+                'max_age': int(TOKEN_LIFETIME.total_seconds()),
                 'secure': True,
                 'httponly': True,
                 'samesite': 'Strict'
@@ -129,35 +153,25 @@ def create_auth_token(walking_bus_id, walking_bus_name, bus_password_hash, clien
         raise
 
 
-def check_and_renew_token(token):
-    """
-    Checks if token needs renewal and returns new token if necessary
-    Returns:
-        dict with new_token and cookie_settings if renewed, None otherwise
-    """
-    try:
-        # Initial payload check without verification
-        payload = jwt.decode(token, options={"verify_signature": False})
-        exp_date = datetime.fromtimestamp(payload['exp'])
-        remaining_days = (exp_date - datetime.utcnow()).days
+def record_activity(token):
+    # Serialize simultaneous foreground events from multiple tabs.
+    record = AuthToken.query.filter_by(id=token).populate_existing().with_for_update().first()
+    if not token_usable(record):
+        return jsonify({"error": "Token expired", "redirect": True}), 401
 
-        current_app.logger.info(f"[AUTH-TOKEN] Checking token expiration: {remaining_days} days remaining")
+    now = datetime.now()
+    if record.expires_at > now + INACTIVITY:
+        record.last_used = now
+        db.session.commit()
+        return jsonify(success=True)
 
-        if remaining_days < 30:
-            # Verify token before renewal
-            verified_payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-            auth_result = renew_auth_token(token, verified_payload)
-            current_app.logger.info(f"[AUTH-TOKEN] Renewed token with {remaining_days} days remaining")
-            return auth_result
+    payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+    result = renew_auth_token(token, payload)
+    session['auth_token'] = result['token']
+    response = jsonify(success=True, new_auth_token=result['token'])
+    response.set_cookie(**result['cookie_settings'])
+    return response
 
-        return None
-        
-    except jwt.InvalidTokenError:
-        current_app.logger.error("[AUTH-TOKEN] Invalid token during renewal check")
-        return None
-    except Exception as e:
-        current_app.logger.error(f"[AUTH-TOKEN] Error during renewal check: {str(e)}")
-        return None
 
 def renew_auth_token(old_token, verified_payload):
     """
@@ -174,12 +188,14 @@ def renew_auth_token(old_token, verified_payload):
         verified_payload['walking_bus_name'],
         verified_payload['bus_password_hash'],
         client_info=old_token_record.client_info if old_token_record else None,
-        existing_token_identifier=verified_payload['token_identifier']
+        existing_token_identifier=verified_payload['token_identifier'], commit=False
     )
     
     # Update token chain
     new_token_record = AuthToken.query.get(auth_result['token'])
     
+    new_token_record.is_pwa_installed = old_token_record.is_pwa_installed
+    new_token_record.pwa_status_updated_at = old_token_record.pwa_status_updated_at
     old_token_record.renewed_to = auth_result['token']
     new_token_record.renewed_from = old_token
     
@@ -233,7 +249,7 @@ def require_auth(f):
 
             # Database verification
             token_record = AuthToken.query.get(token)
-            if not token_record or not token_record.is_active:
+            if not token_usable(token_record):
                 current_app.logger.warning(f"[AUTH] Token invalid or inactive. Record exists: {bool(token_record)}")
                 return jsonify({"error": "Token invalid or revoked", "redirect": True}), 401
 
@@ -272,9 +288,8 @@ def require_auth(f):
                     db.session.commit()
                     return jsonify({"error": "Invalid token", "redirect": True}), 401
 
-            # Update session and token usage
+            # Only explicit foreground activity updates last_used.
             current_app.logger.info("[AUTH] Updating session and token information")
-            token_record.last_used = datetime.now()
             session.update({
                 'auth_token': token,
                 'walking_bus_id': walking_bus_id,
@@ -289,16 +304,10 @@ def require_auth(f):
 
         except jwt.ExpiredSignatureError:
             current_app.logger.warning("[AUTH] Token expired")
-            if token_record:
-                token_record.invalidate("Token expired")
-                db.session.commit()
             return jsonify({"error": "Token expired", "redirect": True}), 401
 
         except jwt.InvalidTokenError:
             current_app.logger.warning("[AUTH] Invalid token structure or signature")
-            if token_record:
-                token_record.invalidate("Invalid token")
-                db.session.commit()
             return jsonify({"error": "Invalid token", "redirect": True}), 401
 
         except Exception as e:
@@ -469,29 +478,36 @@ def cleanup_expired_tokens():
 
 # Permanent Token 
 def cleanup_old_tokens():
-    """Remove inactive tokens older than one month"""
-    month_ago = datetime.now() - timedelta(days=90)
-    AuthToken.query.filter(
-        AuthToken.is_active == False,
-        AuthToken.invalidated_at < month_ago
-    ).delete()
+    now = datetime.now()
+    # Legacy rows without an invalidation date get the full retention period.
+    AuthToken.query.filter_by(is_active=False, invalidated_at=None).update(
+        {AuthToken.invalidated_at: now}, synchronize_session=False
+    )
+    cutoff = now - RETENTION
+    stale = AuthToken.query.filter(
+        AuthToken.is_active.is_(False), AuthToken.invalidated_at <= cutoff
+    )
+    ids = stale.with_entities(AuthToken.id).statement
+    # Both links are foreign keys. Keep surviving sessions intact.
+    for link in (AuthToken.renewed_from, AuthToken.renewed_to):
+        AuthToken.query.filter(link.in_(ids)).update({link: None}, synchronize_session=False)
+    deleted = stale.delete(synchronize_session=False)
     db.session.commit()
+    return deleted
 
 
 def cleanup_expired_auth_tokens():
-    """Mark expired auth tokens as inactive"""
     now = datetime.now()
-    expired_tokens = AuthToken.query.filter(
-        AuthToken.expires_at < now,
-        AuthToken.is_active.is_(True)
-    ).all()
-    
-    for token in expired_tokens:
-        token.is_active = False
-        token.invalidated_at = now
-        
+    inactive = func.coalesce(AuthToken.last_used, AuthToken.created_at) <= now - INACTIVITY
+    count = AuthToken.query.filter(
+        AuthToken.is_active.is_(True), or_(AuthToken.expires_at <= now, inactive)
+    ).update({
+        AuthToken.is_active: False,
+        AuthToken.invalidated_at: now,
+        AuthToken.invalidation_reason: "Expired or inactive",
+    }, synchronize_session=False)
     db.session.commit()
-    return len(expired_tokens)
+    return count
 
 
 def generate_pwa_temp_token(auth_token):
