@@ -420,7 +420,13 @@
         visibility: hidden;
     }
 
-    .participant-item [aria-busy="true"]::after {
+    #calendar .calendar-day[aria-busy="true"] {
+        position: relative;
+        color: transparent;
+    }
+
+    .participant-item [aria-busy="true"]::after,
+    #calendar .calendar-day[aria-busy="true"]::after {
         content: "";
         position: absolute;
         inset: 0;
@@ -982,7 +988,17 @@ function updateLocks(participantId) {
         const row = document.querySelector(`.participant-item[data-participant-id="${participantId}"]`);
         if (row) updateRowLock(row);
     }
-    document.getElementById('calendar').classList.toggle('read-only', !live.writable(currentParticipantId));
+    if (participantId === undefined || participantId === currentParticipantId) updateCalendarLock();
+}
+
+function updateCalendarLock() {
+    const calendar = document.getElementById('calendar');
+    calendar.classList.toggle('read-only', !live.writable(currentParticipantId));
+    const pending = live.pending.get(currentParticipantId);
+    const savingDate = pending?.action === 'calendar' ? pending.date : null;
+    calendar.querySelectorAll('.calendar-day').forEach(day => {
+        day.setAttribute('aria-busy', day.dataset.date === savingDate);
+    });
 }
 
 function showDay(date) {
@@ -1438,7 +1454,6 @@ async function openCalendar(participantId) {
         // Replace loading spinner with calendar content
         openDays = calendarData;
         renderCalendar(calendarData);
-        updateLocks();
         
         console.log('[CALENDAR] Calendar loaded successfully');
     } catch (error) {
@@ -1874,6 +1889,7 @@ function renderCalendar(calendarData) {
         calendarData,
         currentParticipantId
     });
+    updateCalendarLock();
 }
 
 function calendar_renderHeader(calendar) {
@@ -1924,6 +1940,7 @@ function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
 function calendar_createDayElement(dateStr, currentDate, calendarData, currentParticipantId) {
     const dayDiv = document.createElement('div');
     dayDiv.className = 'calendar-day';
+    dayDiv.dataset.date = dateStr;
     dayDiv.textContent = currentDate.getUTCDate();
 
     const dayData = calendarData.find(d => d.date === dateStr);
