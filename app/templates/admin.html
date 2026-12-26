@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 
 {% block content %}
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer" />
 
 <div class="container-fluid px-2">
     <h1 class="h3 text-center my-3">Walking Bus Administration</h1>
@@ -205,36 +204,7 @@
                        </button>
                    </div>
                </div>
-               <div class="days-container d-flex justify-content-between mt-2">
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input monday" id="mon-{id}">
-                       <label class="form-check-label" for="mon-{id}">Mo</label>
-                   </div>
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input tuesday" id="tue-{id}">
-                       <label class="form-check-label" for="tue-{id}">Di</label>
-                   </div>
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input wednesday" id="wed-{id}">
-                       <label class="form-check-label" for="wed-{id}">Mi</label>
-                   </div>
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input thursday" id="thu-{id}">
-                       <label class="form-check-label" for="thu-{id}">Do</label>
-                   </div>
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input friday" id="fri-{id}">
-                       <label class="form-check-label" for="fri-{id}">Fr</label>
-                   </div>
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input saturday" id="sat-{id}">
-                       <label class="form-check-label" for="sat-{id}">Sa</label>
-                   </div>
-                   <div class="form-check">
-                       <input type="checkbox" class="form-check-input sunday" id="sun-{id}">
-                       <label class="form-check-label" for="sun-{id}">So</label>
-                   </div>
-               </div>
+               <div class="days-container d-flex justify-content-between mt-2"></div>
            </div>
        </div>
            
@@ -470,53 +440,24 @@ input[type="time"]::-webkit-inner-spin-button {
 
 }
 
-.order-mode .station-card,
-.order-mode .participant-card {
-    cursor: move;
-    background-color: #f8f9fa;
-    transition: all 0.2s;
+.reordering .participants-container {
+    min-height: 3rem;
 }
 
-.order-mode .station-card:hover,
-.order-mode .participant-card:hover {
-    transform: scale(1.01);
-    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-}
-
-.order-mode .station-name,
-.order-mode .participant-name {
-    pointer-events: none;
-    border: none;
-    background: none !important;
+.reordering .drag-handle {
     color: inherit;
+    padding: 0 0.5rem;
 }
 
-.order-mode #stationsContainer .participants-container .days-container {
-    visibility: hidden !important;
-    opacity: 0 !important;
-    height: 0 !important;
-    overflow: hidden !important;
-    margin: 0 !important;
-    padding: 0 !important;
+.reordering .station-header, .reordering .participant-card {
+    cursor: move;
 }
 
-.order-mode #stationsContainer .station-time,
-.order-mode #stationsContainer .delete-station,
-.order-mode #stationsContainer .delete-participant,
-.order-mode #stationsContainer .drag-handle,
-.order-mode #stationsContainer .participants-container,
-.order-mode #stationsContainer .add-participant {
-    visibility: hidden !important;
-    opacity: 0 !important;
-    height: 0 !important;
-    overflow: hidden !important;
-    margin: 0 !important;
-    padding: 0 !important;
+.reordering .station-name {
+    background: none;
+    border: none;
 }
 
-.container-fluid.order-mode #stationsContainer .station-card .card .card-body .participant-card .days-container {
-    display: none !important;
-}
 </style>
 <!-- Include necessary scripts -->
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
@@ -529,140 +470,143 @@ input[type="time"]::-webkit-inner-spin-button {
      const stationTemplate = document.querySelector('.station-template');
      const participantTemplate = document.querySelector('.participant-template');
     
-     // Add a passive touchstart event listener to improve scrolling performance
-     document.addEventListener('touchstart', function() {}, { passive: true });
+    const addStationBtn = document.getElementById('addStationBtn');
+    let orderMode = false;
+    let pendingEdits = Promise.resolve();
 
-     // Load initial stations
-     await initializeSchedule();
-     await loadStations();
-
-     // Station container event delegation for clicks
-     stationsContainer.addEventListener('click', async (e) => {
-         // Handle station deletion
-         if (e.target.closest('.delete-station')) {
-             const stationElement = e.target.closest('.station-card');
-             const stationId = stationElement.dataset.stationId;
-             const stationName = stationElement.querySelector('.station-name').value;
-             if (confirm(`Station "${stationName}" wirklich löschen?`)) {
-                 await deleteStation(stationId, stationElement);
-             }
-         }
-         
-         // Handle add participant
-         if (e.target.closest('.add-participant')) {
-             const stationElement = e.target.closest('.station-card');
-             const stationId = stationElement.dataset.stationId;
-             await createNewParticipant(stationId, stationElement);
-         }
-         
-         // Handle participant deletion
-         if (e.target.closest('.delete-participant')) {
-             const participantElement = e.target.closest('.participant-card');
-             // Get participantId and validate it exists
-             const participantId = participantElement?.dataset?.participantId;
-             
-             if (!participantId) {
-                 console.error('No participant ID found:', participantElement);
-                 return;
-             }
-             
-             const participantName = participantElement.querySelector('.participant-name').value;
-             if (confirm(`Teilnehmer "${participantName}" wirklich löschen?`)) {
-                 await deleteParticipant(participantId, participantElement);
-             }
-         }
-     });
-
-     // Station container event delegation for input changes
-     stationsContainer.addEventListener('change', async (e) => {
-         // Handle station name changes
-         if (e.target.classList.contains('station-name')) {
-             const stationElement = e.target.closest('.station-card');
-             const stationId = stationElement.dataset.stationId;
-             await updateStation(stationId, { name: e.target.value });
-         }
-
-        // Handle station time changes
-        // Prevent double-firing for time inputs
-        if (e.target.type === 'time' && e._timeHandled) {
-            return;
+    async function request(url, method = 'GET', data) {
+        const response = await fetchWithAuth(url, {
+            method, cache: 'no-store',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(data)
+        });
+        if (!response.ok) {
+            const error = new Error('HTTP ' + response.status);
+            error.status = response.status;
+            throw error;
         }
+        return response.json();
+    }
 
-        if (e.target.classList.contains('station-time')) {
-            e._timeHandled = true;
-            const stationElement = e.target.closest('.station-card');
-            const stationId = stationElement.dataset.stationId;
-            console.log('Sending time update:', e.target.value); // Debug log
-            await updateStation(stationId, { arrival_time: e.target.value });
+    // Only switch views or accept another drag once the previous change is saved.
+    async function changeRoster(action, indicator = toggleOrderModeBtn) {
+        if (toggleOrderModeBtn.disabled) return;
+        toggleOrderModeBtn.disabled = addStationBtn.disabled = true;
+        stationsContainer.inert = true;
+        stationsContainer.setAttribute('aria-busy', 'true');
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner-border spinner-border-sm me-2';
+        spinner.setAttribute('role', 'status');
+        spinner.setAttribute('aria-label', 'Bitte warten');
+        indicator.prepend(spinner);
+        try {
+            await pendingEdits;
+            await action();
+        } catch (error) {
+            console.error('Teilnehmerverwaltung', error);
+            alert(error.status === 409
+                ? 'Die Reihenfolge wurde zwischenzeitlich geändert. Die aktuelle Liste wird geladen.'
+                : 'Die Änderung konnte nicht bestätigt werden. Die Liste wird neu geladen.');
+            try {
+                await loadStations(orderMode);
+            } catch {
+                location.reload();
+            }
+        } finally {
+            spinner.remove();
+            stationsContainer.inert = false;
+            stationsContainer.removeAttribute('aria-busy');
+            toggleOrderModeBtn.disabled = addStationBtn.disabled = false;
         }
-         
-         // Handle participant name changes
-         if (e.target.classList.contains('participant-name')) {
-             const participantElement = e.target.closest('.participant-card');
-             const participantId = participantElement.dataset.participantId;
-             const stationId = participantElement.closest('.station-card').dataset.stationId;
-             await updateParticipant(participantId, {
-                 name: e.target.value,
-                 station_id: stationId
-             });
-         }
-         
-         // Handle participant day checkboxes
-         if (e.target.classList.contains('form-check-input')) {
-             const participantElement = e.target.closest('.participant-card');
-             if (participantElement) {
-                 const participantId = participantElement.dataset.participantId;
-                 const day = Array.from(e.target.classList).find(cls => 
-                     ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].includes(cls)
-                 );
-                 if (day) {
-                     await updateParticipant(participantId, { [day]: e.target.checked });
-                     
-                     // Update future entries
-                     await fetchWithAuth('/api/update-future-entries', {
-                         method: 'PUT',
-                         headers: { 'Content-Type': 'application/json' },
-                         body: JSON.stringify({
-                             participant_id: participantId,
-                             day: day,
-                             status: e.target.checked
-                         })
-                     });
-                 }
-             }
-         }
-     });
+    }
 
-     // Add new station button handler
-     document.getElementById('addStationBtn').addEventListener('click', createNewStation);
+    stationsContainer.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const station = button.closest('.station-card');
+        if (!station) return;
+        const stationId = Number(station.dataset.stationId);
+        if (button.classList.contains('add-participant')) {
+            changeRoster(async () => {
+                const person = await request('/api/participants', 'POST', {
+                    name: 'Neuer Teilnehmer', station_id: stationId
+                });
+                station.querySelector('.participants-container').append(createParticipantCard(person));
+            }, button);
+        } else if (button.classList.contains('delete-participant')) {
+            const person = button.closest('.participant-card');
+            if (!confirm(`Teilnehmer "${person.querySelector('.participant-name').value}" wirklich löschen?`)) return;
+            changeRoster(async () => {
+                await request(`/api/participants/${person.dataset.participantId}`, 'DELETE');
+                person.remove();
+                if (station.classList.contains('unassigned-section') && !station.querySelector('.participant-card')) {
+                    station.remove();
+                }
+            }, button);
+        } else if (button.classList.contains('delete-station')) {
+            if (!confirm(`Station "${station.querySelector('.station-name').value}" wirklich löschen?`)) return;
+            changeRoster(async () => {
+                await request(`/api/stations/${stationId}`, 'DELETE');
+                await loadStations(false);
+            }, button);
+        }
+    });
 
-     // Load schedule
-     const response = await fetchWithAuth('/api/walking-bus-schedule');
-     const schedule = await response.json();
+    // A name or weekday edit must never move a participant back to an old station.
+    stationsContainer.addEventListener('change', event => {
+        const input = event.target;
+        if (!input.matches('input')) return; // Sortable also emits change events on the lists.
+        const person = input.closest('.participant-card');
+        const station = input.closest('.station-card');
+        const field = person
+            ? (input.matches('.participant-name') ? 'name' : Object.keys(globalSchedule).find(day => input.classList.contains(day)))
+            : (input.matches('.station-name') ? 'name' : 'arrival_time');
+        if (!field) return;
+        const value = input.type === 'checkbox' ? input.checked : input.value;
+        const id = person ? person.dataset.participantId : station.dataset.stationId;
+        pendingEdits = pendingEdits.then(async () => {
+            if (person && input.type === 'checkbox') {
+                await request('/api/update-future-entries', 'PUT', {participant_id: Number(id), day: field, status: value});
+            } else {
+                await request(person ? `/api/participants/${id}` : `/api/stations/${id}`, 'PUT', {[field]: value});
+            }
+        }).catch(error => {
+            console.error('Speichern fehlgeschlagen', error);
+            alert('Die Änderung konnte nicht gespeichert werden. Bitte die Liste neu laden.');
+        });
+    });
 
-     // Set initial checkbox and time input states
-     Object.entries(schedule).forEach(([day, dayData]) => {
-         // Set checkbox state
-         const checkbox = document.getElementById(`schedule-${day}`);
-         checkbox.checked = dayData.active;
-         
-         // Set time input values and states
-         const startInput = document.getElementById(`${day}-start`);
-         const endInput = document.getElementById(`${day}-end`);
-         
-         if (startInput && endInput) {
-             // Only set values if the day is active
-             if (dayData.active) {
-                 startInput.value = dayData.start || '';
-                 endInput.value = dayData.end || '';
-             } else {
-                 startInput.value = '';
-                 endInput.value = '';
-             }
-             startInput.disabled = !dayData.active;
-             endInput.disabled = !dayData.active;
-         }
-     });
+    addStationBtn.addEventListener('click', () => changeRoster(async () => {
+        const station = await request('/api/stations', 'POST', {name: 'Neue Station'});
+        const first = stationsContainer.querySelector('.station-card:not(.unassigned-section)');
+        stationsContainer.insertBefore(createStationCard(station), first);
+    }, addStationBtn));
+
+    toggleOrderModeBtn.addEventListener('click', () => changeRoster(() => loadStations(!orderMode)));
+
+    try {
+        toggleOrderModeBtn.disabled = addStationBtn.disabled = true;
+        const [schedule, stations] = await Promise.all([
+            request('/api/walking-bus-schedule'), request('/api/stations?admin=1')
+        ]);
+        globalSchedule = schedule;
+        Object.entries(schedule).forEach(([day, settings]) => {
+            document.getElementById(`schedule-${day}`).checked = settings.active;
+            for (const key of ['start', 'end']) {
+                const input = document.getElementById(`${day}-${key}`);
+                input.dataset.savedValue = settings[key] || '';
+                input.value = settings.active ? settings[key] : '';
+                input.disabled = !settings.active;
+            }
+        });
+        renderStations(stations, false);
+        toggleOrderModeBtn.disabled = addStationBtn.disabled = false;
+    } catch (error) {
+        console.error('Laden fehlgeschlagen', error);
+        stationsContainer.innerHTML = '<button type="button" class="btn btn-outline-primary">Liste erneut laden</button>';
+        stationsContainer.firstElementChild.onclick = () => location.reload();
+        return;
+    }
 
      // Add event listeners to schedule checkboxes
      document.querySelectorAll('.schedule-day').forEach(checkbox => {
@@ -774,7 +718,7 @@ input[type="time"]::-webkit-inner-spin-button {
      });
 
 
-    async function createStationCard(station) {
+    function createStationCard(station) {
         const newStation = stationTemplate.cloneNode(true);
         newStation.classList.remove('d-none', 'station-template');
         newStation.dataset.stationId = station.id;
@@ -783,7 +727,7 @@ input[type="time"]::-webkit-inner-spin-button {
         if (station.id === "unassigned") {
             const header = newStation.querySelector('.card-header');
             header.querySelector('.delete-station').remove();
-            header.querySelector('.drag-handle').remove();
+            newStation.querySelector('.card-footer').remove();
             
             const nameField = header.querySelector('.station-name');
             nameField.value = station.name;
@@ -807,7 +751,7 @@ input[type="time"]::-webkit-inner-spin-button {
         if (station.participants) {
             const fragment = document.createDocumentFragment();
             for (const participant of station.participants) {
-                const participantCard = await createParticipantCard(participant);
+                const participantCard = createParticipantCard(participant);
                 fragment.appendChild(participantCard);
             }
             participantsContainer.appendChild(fragment);
@@ -817,37 +761,12 @@ input[type="time"]::-webkit-inner-spin-button {
     }
 
 
-     async function loadStations() {
-         try {
-             // Add admin=1 parameter to get full participant data including schedule
-             const response = await fetchWithAuth('/api/stations?admin=1&include=participants');
-             const stations = await response.json();
-             
-             const fragment = document.createDocumentFragment();
-             for (const station of stations) {
-                 const card = await createStationCard(station);
-                 fragment.appendChild(card);
-             }
-             stationsContainer.appendChild(fragment);
-             //initializeSortable();
-         } catch (error) {
-             console.error('Failed to load stations:', error);
-         }
-     }
-
-
-     async function createParticipantCard(participant) {
+    function createParticipantCard(participant) {
          const schedule = globalSchedule;
-         const newParticipant = participantTemplate.cloneNode(true);
-         newParticipant.classList.remove('d-none', 'participant-template');
-         
-         const participantCard = newParticipant.querySelector('.participant-card');
-         participantCard.dataset.participantId = participant.id;
-         
+         const newParticipant = participantTemplate.querySelector('.participant-card').cloneNode(true);
+         newParticipant.dataset.participantId = participant.id;
          newParticipant.querySelector('.participant-name').value = participant.name;
-
          const daysContainer = newParticipant.querySelector('.days-container');
-         daysContainer.innerHTML = '';
 
          const days = [
              { key: 'monday', label: 'Mo' },
@@ -883,454 +802,99 @@ input[type="time"]::-webkit-inner-spin-button {
 
 
 
-       // fetchWithAuth schedule once at startup
-       async function initializeSchedule() {
-           try {
-               const response = await fetchWithAuth('/api/walking-bus-schedule');
-               const schedule = await response.json();
-               globalSchedule = schedule;
-               
-               Object.entries(schedule).forEach(([day, dayData]) => {
-                   const checkbox = document.getElementById(`schedule-${day}`);
-                   const startInput = document.getElementById(`${day}-start`);
-                   const endInput = document.getElementById(`${day}-end`);
-                   
-                   checkbox.checked = dayData.active;
-                   
-                   // Store the actual values as data attributes
-                   startInput.dataset.savedValue = dayData.start;
-                   endInput.dataset.savedValue = dayData.end;
-                   
-                   if (dayData.active) {
-                       startInput.value = dayData.start;
-                       endInput.value = dayData.end;
-                   } else {
-                       // Clear visible value but keep the saved value
-                       startInput.value = '';
-                       endInput.value = '';
-                       startInput.disabled = true;
-                       endInput.disabled = true;
-                   }
-               });
-           } catch (error) {
-               console.error('Failed to load schedule:', error);
-           }
-       }
+    async function loadStations(reorder) {
+        const stations = await request('/api/stations?admin=1');
+        renderStations(stations, reorder);
+    }
 
-        function initializeSortable() {
-            // Initialize sortable for stations
-            new Sortable(stationsContainer, {
-                animation: 150,
-                handle: '.drag-handle',
-                draggable: '.station-card',
-                delayOnTouchOnly: true,
-                delay: 30,
-                touchStartThreshold: 10,
-                scrollSpeed: 80,
-                scrollSensitivity: 150,
-                onEnd: updateStationOrder
-            });
+    function renderStations(stations, reorder) {
+        if (reorder && typeof Sortable === 'undefined') throw new Error('Sortable nicht verfügbar');
+        const cards = stations.map(reorder ? createOrderCard : createStationCard);
+        sortableInstances.forEach(instance => instance.destroy());
+        sortableInstances = [];
+        stationsContainer.replaceChildren(...cards);
+        orderMode = reorder;
+        stationsContainer.classList.toggle('reordering', reorder);
+        addStationBtn.hidden = reorder;
+        toggleOrderModeBtn.classList.toggle('btn-success', reorder);
+        toggleOrderModeBtn.innerHTML = reorder
+            ? '<i class="fas fa-check"></i> Fertig'
+            : '<i class="fas fa-arrows-alt"></i> Reihenfolge ändern';
+        if (reorder) initializeOrder(stations);
+    }
 
-            // Initialize sortable for participants within each station
-            document.querySelectorAll('.participants-container').forEach(container => {
-                new Sortable(container, {
-                    animation: 150,
-                    handle: '.drag-handle',
-                    group: 'participants',
-                    delayOnTouchOnly: true,
-                    delay: 30,
-                    touchStartThreshold: 10,
-                    scrollSpeed: 80,
-                    scrollSensitivity: 150,
-                    onEnd: updateParticipantOrder
-                });
-            });
+    function createOrderCard(station) {
+        const card = document.createElement('div');
+        card.className = 'station-card card mb-3';
+        card.dataset.stationId = station.id;
+        card.innerHTML = `
+            <div class="card-header d-flex align-items-center">
+                <span class="drag-handle">⋮⋮</span><span class="station-name"></span>
+            </div>
+            <div class="card-body participants-container"></div>`;
+        card.querySelector('.station-name').textContent = station.name;
+        if (station.id === 'unassigned') {
+            card.classList.add('unassigned-section');
+            card.querySelector('.drag-handle').remove();
+        } else {
+            card.querySelector('.card-header').classList.add('station-header');
         }
-
-        // API Functions
-        function createNewStation() {
-            const newStation = {
-                name: 'Neue Station',
-                position: 0,
-                arrival_time: null
-            };
-
-            fetchWithAuth('/api/stations', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(newStation)
-            })
-            .then(response => response.json())
-            .then(station => {
-                createStationCard(station).then(card => {
-                    // Insert at the beginning of the container
-                    stationsContainer.insertBefore(card, stationsContainer.firstChild);
-                    
-                    // Update positions of all stations
-                    updateStationOrder();
-                    
-                    // Reinitialize sortable
-                    //initializeSortable();
-                });
-            });
+        const list = card.querySelector('.participants-container');
+        for (const participant of station.participants) {
+            const row = document.createElement('div');
+            row.className = 'participant-card border rounded d-flex align-items-center';
+            row.dataset.participantId = participant.id;
+            row.innerHTML = '<span class="drag-handle">⋮⋮</span><span class="participant-name"></span>';
+            row.querySelector('.participant-name').textContent = participant.name;
+            list.append(row);
         }
+        return card;
+    }
 
+    function initializeOrder(stations) {
+        const options = {animation: 150, delayOnTouchOnly: true, delay: 250, touchStartThreshold: 5};
+        const lists = new Map();
+        const stationCards = '.station-card:not(.unassigned-section)';
+        let stationIds = stations.filter(s => s.id !== 'unassigned').map(s => s.id);
 
-        function updateStation(stationId, data) {
-            // Get both name and arrival time
-            const stationElement = document.querySelector(`[data-station-id="${stationId}"]`);
-            const arrivalTime = stationElement.querySelector('.station-time').value;
-            
-            // Combine existing data with arrival time
-            const updateData = {
-                ...data,
-                arrival_time: arrivalTime
-            };
-
-            fetchWithAuth(`/api/stations/${stationId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(updateData)
-            });
-        }
-
-        function deleteStation(stationId, element) {
-            fetchWithAuth(`/api/stations/${stationId}`, {
-                method: 'DELETE'
-            }).then(async () => {
-                element.remove();
-                
-                // Reload stations to show unassigned section if needed
-                await loadStations();
-            });
-        }
-
-        function createNewParticipant(stationId, stationElement) {
-            // First get the current schedule
-            fetchWithAuth('/api/walking-bus-schedule')
-                .then(r => r.json())
-                .then(schedule => {
-                    const newParticipant = {
-                        name: 'Neuer Teilnehmer',
-                        station_id: stationId,
-                        position: stationElement.querySelectorAll('.participant-card').length,
-                        monday: schedule.monday,
-                        tuesday: schedule.tuesday,
-                        wednesday: schedule.wednesday,
-                        thursday: schedule.thursday,
-                        friday: schedule.friday,
-                        saturday: schedule.saturday,
-                        sunday: schedule.sunday
-                    };
-
-                    fetchWithAuth('/api/participants', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(newParticipant)
-                    })
-                    .then(response => response.json())
-                    .then(async participant => {
-                        const participantCard = await createParticipantCard(participant);
-                        stationElement.querySelector('.participants-container').appendChild(participantCard);
-                    });
-                });
-        }
-
-        function updateParticipant(participantId, data) {
-            // First try to get stationId from data
-            let stationId = data.station_id;
-
-            // If not in data, try to get from DOM
-            if (!stationId) {
-                const participantElement = document.querySelector(`[data-participant-id="${participantId}"]`);
-                if (participantElement) {
-                    const stationCard = participantElement.closest('.station-card');
-                    if (stationCard) {
-                        stationId = stationCard.dataset.stationId;
-                    }
-                }
-            }
-
-            // If we still don't have a stationId, get it from the server
-            if (!stationId) {
-                console.log('Updating participant without station context:', { participantId, data });
-                fetchWithAuth(`/api/stations/${stationId}/participants/${participantId}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(data)
-                })
-                .then(response => {
-                    if (!response.ok) {
-                        throw new Error(`HTTP error! status: ${response.status}`);
-                    }
-                    return response.json();
-                })
-                .catch(error => console.error('Update failed:', error));
-            } else {
-                console.log('Updating participant:', { participantId, stationId, data });
-                fetchWithAuth(`/api/stations/${stationId}/participants/${participantId}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(data)
-                })
-                .then(response => {
-                    if (!response.ok) {
-                        throw new Error(`HTTP error! status: ${response.status}`);
-                    }
-                    return response.json();
-                })
-                .catch(error => console.error('Update failed:', error));
-            }
-        }
-
-        function deleteParticipant(participantId, element) {
-            // Early validation of participantId
-            if (!participantId) {
-                console.error('Invalid participant ID');
-                return;
-            }
-
-            console.log('Deleting participant:', participantId);
-
-            fetchWithAuth(`/api/participants/${participantId}`, {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json'
-                }
-            })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                // Remove the participant card from UI
-                element.remove();
-                console.log('Participant successfully deleted');
-            })
-            .catch(error => {
-                console.error('Delete failed:', error);
-                alert('Could not delete participant. Please try again.');
-            });
-        }
-
-
-        function updateStationOrder() {
-            const stations = Array.from(document.querySelectorAll('.station-card')).map((card, index) => {
-                console.log('Station card:', card);
-                console.log('Station ID:', card.dataset.stationId);
-                console.log('Position:', index);
-                return {
-                    id: parseInt(card.dataset.stationId),
-                    position: index
-                };
-            });
-
-            console.log('Sending station order update:', stations);
-
-            fetchWithAuth('/api/stations/order', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(stations)
-            })
-            .then(response => {
-                if (!response.ok) {
-                    return response.json().then(data => {
-                        throw new Error(data.error || 'Unknown error occurred');
-                    });
-                }
-                return response.json();
-            })
-            .then(data => console.log('Update successful:', data))
-            .catch(error => console.error('Update failed:', error));
-        }
-
-        function updateParticipantOrder(evt) {
-            console.log('Update participant order triggered', evt);
-            
-            // Get station IDs with null checks
-            const newStationId = evt.to?.closest('.station-card')?.dataset?.stationId;
-            const oldStationId = evt.from?.closest('.station-card')?.dataset?.stationId;
-            
-            console.log('Station IDs:', { newStationId, oldStationId });
-            
-            if (!newStationId) {
-                console.error('No target station found');
-                return;
-            }
-            
-            // Update all positions in destination container
-            const destinationContainer = evt.to;
-            const destinationUpdates = Array.from(destinationContainer.children)
-                .map((participantElement, index) => {
-                    const participantId = participantElement?.dataset?.participantId;
-                    if (!participantId) {
-                        console.log('Skipping participant without ID', participantElement);
-                        return null;
-                    }
-                    
-                    return fetchWithAuth(`/api/stations/${newStationId}/participants/${participantId}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            station_id: newStationId,
-                            position: index
-                        })
-                    });
-                })
-                .filter(Boolean); // Remove null entries
-
-            // Update source container if different from destination
-            let sourceUpdates = [];
-            if (oldStationId && oldStationId !== newStationId) {
-                const sourceContainer = evt.from;
-                sourceUpdates = Array.from(sourceContainer.children)
-                    .map((participantElement, index) => {
-                        const participantId = participantElement?.dataset?.participantId;
-                        if (!participantId) return null;
-                        
-                        return fetchWithAuth(`/api/stations/${oldStationId}/participants/${participantId}`, {
-                            method: 'PUT',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                position: index
-                            })
-                        });
-                    })
-                    .filter(Boolean);
-            }
-
-            // Execute all updates
-            Promise.all([...destinationUpdates, ...sourceUpdates])
-                .then(() => {
-                    console.log('All participant updates completed');
-                })
-                .catch(error => {
-                    console.error('Participant update failed:', error);
-                    alert('Fehler beim Aktualisieren der Teilnehmer. Bitte laden Sie die Seite neu.');
-                    location.reload();
-                });
-        }
-
-
-        async function loadStationsOrderMode() {
-            try {
-                const response = await fetchWithAuth('/api/stations?admin=1&include=participants');
-                const stations = await response.json();
-                
-                stationsContainer.innerHTML = '';
-                sortableInstances = []; // Reset instances array
-                
-                const fragment = document.createDocumentFragment();
-                for (const station of stations) {
-                    const card = document.createElement('div');
-                    card.className = 'station-card';
-                    card.dataset.stationId = station.id;
-                    // Add cursor style to indicate draggability
-                    card.style.cursor = 'move';
-                    
-                    card.innerHTML = `
-                        <div class="card mb-3">
-                            <div class="card-header d-flex align-items-center bg-light py-2">
-                                <div class="d-flex align-items-center w-100">
-                                    <div class="drag-handle me-2">⋮⋮</div>
-                                    <div class="station-name">${station.name}</div>
-                                </div>
-                            </div>
-                            <div class="card-body p-2 participants-container">
-                                ${station.participants.map(participant => `
-                                    <div class="participant-card mb-2 border rounded p-2" 
-                                        data-participant-id="${participant.id}">
-                                        <div class="d-flex align-items-center">
-                                            <div class="drag-handle me-2">⋮⋮</div>
-                                            <div class="participant-name">${participant.name}</div>
-                                        </div>
-                                    </div>
-                                `).join('')}
-                            </div>
-                        </div>
-                    `;
-                    
-                    fragment.appendChild(card);
-                }
-        
-                stationsContainer.appendChild(fragment);
-
-                // Store station sortable instance
-                sortableInstances.push(new Sortable(stationsContainer, {
-                    animation: 150,
-                    draggable: '.station-card',
-                    delayOnTouchOnly: true,  // Only add delay for touch devices
-                    delay: 250,              // 250ms delay before drag starts
-                    touchStartThreshold: 5,  // Allow small movement before drag
-                    onEnd: updateStationOrder
-                }));
-
-                // Store participant sortable instances
-                document.querySelectorAll('.participants-container').forEach(container => {
-                    sortableInstances.push(new Sortable(container, {
-                        animation: 150,
-                        group: 'participants',
-                        draggable: '.participant-card',
-                        delayOnTouchOnly: true,
-                        delay: 250,
-                        touchStartThreshold: 5,
-                        onEnd: updateParticipantOrder
-                    }));
-                });
-                
-            } catch (error) {
-                console.error('Failed to load stations in order mode:', error);
-            }
-        }
-
-
-        toggleOrderModeBtn.addEventListener('click', () => {
-            const isOrderMode = toggleOrderModeBtn.classList.toggle('btn-success');
-            
-            if (isOrderMode) {
-                loadStationsOrderMode();
-                toggleOrderModeBtn.innerHTML = '<i class="fas fa-check"></i> Fertig';
-            } else {
-                destroySortable();
-                stationsContainer.innerHTML = ''; // Clear order mode view
-                loadStations();                   // Load full featured view
-                toggleOrderModeBtn.innerHTML = '<i class="fas fa-arrows-alt"></i> Reihenfolge ändern';
-            }
-        });
-
-    function initializeSortableOrderMode() {
-        // Only initialize if we're in order mode
-        if (!document.querySelector('.container-fluid').classList.contains('order-mode')) {
-            return;
-        }
-
-        // Initialize station sorting
         sortableInstances.push(new Sortable(stationsContainer, {
-            animation: 150,
-            draggable: '.station-card',
-            onEnd: updateStationOrder
+            ...options, draggable: stationCards, handle: '.station-header',
+            onMove: event => !event.related.classList.contains('unassigned-section'),
+            onEnd(event) {
+                if (event.oldIndex === event.newIndex) return;
+                const after = Array.from(stationsContainer.querySelectorAll(stationCards), card => Number(card.dataset.stationId));
+                changeRoster(async () => {
+                    await request('/api/stations/order', 'PUT', {before: stationIds, after});
+                    stationIds = after;
+                }, event.item.querySelector('.station-header'));
+            }
         }));
-        
-        // Initialize participant sorting for each station
-        document.querySelectorAll('.participants-container').forEach(container => {
+
+        function participantMoved(event) {
+            if (event.from === event.to && event.oldIndex === event.newIndex) return;
+            const affected = [...new Set([event.from, event.to])];
+            const changes = affected.map(container => ({
+                id: lists.get(container).id,
+                before: lists.get(container).ids,
+                after: Array.from(container.children, row => Number(row.dataset.participantId))
+            }));
+            changeRoster(async () => {
+                await request('/api/participants/order', 'PUT', changes);
+                affected.forEach((container, i) => lists.get(container).ids = changes[i].after);
+            }, event.item);
+        }
+
+        stationsContainer.querySelectorAll('.participants-container').forEach((container, i) => {
+            const station = stations[i];
+            lists.set(container, {
+                id: station.id === 'unassigned' ? null : station.id,
+                ids: station.participants.map(p => p.id)
+            });
             sortableInstances.push(new Sortable(container, {
-                animation: 150,
-                group: 'participants',
-                onEnd: updateParticipantOrder
+                ...options, group: 'participants', draggable: '.participant-card', onEnd: participantMoved
             }));
         });
     }
-    
-    function destroySortable() {
-        // Destroy all sortable instances
-        sortableInstances.forEach(instance => {
-            if (instance && instance.destroy) {
-                instance.destroy();
-            }
-        });
-        // Clear the instances array
-        sortableInstances = [];
-    }
-
-    });
+});
 </script>
 {% endblock %}

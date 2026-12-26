@@ -95,6 +95,120 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(result.json['attendance'])
         self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
 
+    def setup_order_stations(self):
+        db.session.add_all([Station(id=i, walking_bus_id=73, name=str(i), position=i)
+                            for i in (74, 75)])
+        db.session.flush()
+        db.session.add_all([
+            Participant(id=201, station_id=74, walking_bus_id=73, name='Zoe', position=0),
+            Participant(id=202, station_id=74, walking_bus_id=73, name='Bert', position=5),
+            Participant(id=203, station_id=74, walking_bus_id=73, name='Anton', position=5),
+            Participant(id=204, station_id=75, walking_bus_id=73, name='Karl', position=1),
+            Participant(id=205, station_id=None, walking_bus_id=73, name='Mia', position=0),
+        ])
+        db.session.commit()
+
+        def cleanup():
+            db.session.rollback()
+            people = Participant.query.filter(Participant.walking_bus_id == 73,
+                                              ~Participant.id.between(100, 129))
+            CalendarStatus.query.filter(CalendarStatus.participant_id.in_(
+                people.with_entities(Participant.id).statement)).delete(synchronize_session=False)
+            people.delete()
+            Station.query.filter(Station.id.in_([74, 75])).delete()
+            db.session.commit()
+        self.addCleanup(cleanup)
+
+    def test_participant_order(self):
+        self.setup_order_stations()
+        def ids(stations):
+            return {s['id']: [p['id'] for p in s['participants']] for s in stations}
+
+        queries = []
+        def count(conn, cursor, statement, *args):
+            if statement.startswith('SELECT'):
+                queries.append(statement)
+
+        event.listen(db.engine, 'before_cursor_execute', count)
+        try:
+            initial = ids(self.client.get('/api/stations?admin=1').json)
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', count)
+        self.assertLessEqual(len(queries), 6)
+        self.assertEqual(initial[74], [201, 202, 203])
+        self.assertEqual(initial['unassigned'], [205])
+        self.assertEqual(self.client.delete('/api/participants/202').status_code, 200)
+        created = self.client.post('/api/participants', json=dict(name='Anna', station_id=74, position=0)).json
+        self.assertEqual(created['position'], 6)
+        before = [201, 203, created['id']]
+        self.assertEqual(ids(self.client.get('/api/stations').json)[74], before)
+
+        self.redis.reset_mock()
+        url = '/api/participants/order'
+        move = [dict(id=74, before=before, after=[created['id'], 201]),
+                dict(id=75, before=[204], after=[203, 204])]
+        self.assertEqual(self.client.put(url, json=move).status_code, 200)
+        self.redis.publish.assert_called_once()
+        self.assertEqual(self.client.put(url, json=move).status_code, 409)
+        self.assertEqual(self.client.put(url, json=[dict(id=75, before=[203, 204], after=[204])]).status_code, 400)
+        self.assertEqual(self.client.put(url, json=[dict(id=75, before=[203, 204], after=[203, 203])]).status_code, 400)
+        self.assertEqual(self.client.put(url, json=[dict(id=9999, before=[], after=[])]).status_code, 404)
+        self.redis.publish.assert_called_once()
+
+        self.assertEqual(self.client.put(url, json=[
+            dict(id=None, before=[205], after=[]),
+            dict(id=75, before=[203, 204], after=[204, 205, 203])
+        ]).status_code, 200)
+        self.assertEqual(self.client.put('/api/participants/205', json=dict(name='Zara')).status_code, 200)
+        admin = self.client.get('/api/stations?admin=1').json
+        self.assertEqual(ids(admin)[74], [created['id'], 201])
+        self.assertEqual(ids(admin)[75], [204, 205, 203])
+        self.assertEqual(ids(admin), ids(self.client.get('/api/live-state').json['stations']))
+        for station in admin:
+            if station['id'] in (74, 75):
+                self.assertEqual([p['position'] for p in station['participants']],
+                                 list(range(len(station['participants']))))
+
+    def test_concurrent_participant_order(self):
+        if db.engine.dialect.name != 'postgresql':
+            self.skipTest('Requires PostgreSQL row locks')
+        self.setup_order_stations()
+        barrier = Barrier(2)
+        def append(name):
+            client = self.make_client()
+            barrier.wait(timeout=5)
+            return client.post('/api/participants', json=dict(name=name, station_id=74)).json['position']
+
+        def reorder(after):
+            client = self.make_client()
+            barrier.wait(timeout=5)
+            return client.put('/api/participants/order',
+                              json=[dict(id=75, before=[204, 205], after=after)]).status_code
+
+        self.client.put('/api/participants/order', json=[
+            dict(id=None, before=[205], after=[]), dict(id=75, before=[204], after=[204, 205])])
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(append, ['Ben', 'Ada'])), [6, 7])
+            self.assertEqual(sorted(pool.map(reorder, [[205, 204], [205, 204]])), [200, 409])
+
+    def test_participant_weekday_respects_manual_changes(self):
+        self.setup_order_stations()
+        today = self.now.date()
+        db.session.add(CalendarStatus(walking_bus_id=73, participant_id=201, date=today,
+                                      status=True, is_manual_override=True))
+        db.session.commit()
+        day = WEEKDAY_MAPPING[today.weekday()]
+        with patch('app.routes.get_current_date', return_value=today):
+            result = self.client.put('/api/update-future-entries',
+                                     json=dict(participant_id=201, day=day, status=False))
+        self.assertEqual(result.status_code, 200)
+        self.redis.publish.assert_called_once()
+        self.assertFalse(getattr(db.session.get(Participant, 201), day))
+        entries = CalendarStatus.query.filter_by(participant_id=201).order_by(CalendarStatus.date).all()
+        self.assertEqual(len(entries), 13)
+        self.assertTrue(entries[0].status)
+        self.assertFalse(any(e.status for e in entries[1:]))
+
     def test_calendar_year_and_overrides(self):
         start = datetime(2027, 12, 1).date()
         holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start,

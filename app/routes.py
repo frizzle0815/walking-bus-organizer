@@ -86,7 +86,7 @@ def weather_database():
 @bp.route("/notifications")
 def notifications_view():
     walking_bus_id = get_current_walking_bus_id()
-    stations = Station.query.filter_by(walking_bus_id=walking_bus_id).order_by(Station.position).all()
+    stations = Station.query.filter_by(walking_bus_id=walking_bus_id).order_by(Station.position, Station.id).all()
     
     # Add logging to verify data
     current_app.logger.info(f"[NOTIFICATIONS] Loading data for walking_bus_id: {walking_bus_id}")
@@ -476,7 +476,7 @@ def get_stations_data(walking_bus_id):
     """Helper function to get stations with participants"""
     stations = (Station.query.options(selectinload(Station.participants))
                .filter_by(walking_bus_id=walking_bus_id)
-               .order_by(Station.position)
+               .order_by(Station.position, Station.id)
                .all())
 
     return [{
@@ -506,72 +506,35 @@ def get_stations():
     else:
         target_date = get_current_date()
 
-    # Get regular stations with eager loading of participants
-    stations = (Station.query.options(selectinload(Station.participants))
-               .filter_by(walking_bus_id=walking_bus_id)
-               .order_by(Station.position)
-               .all())
+    stations = Station.query.filter_by(walking_bus_id=walking_bus_id).order_by(
+        Station.position, Station.id).all()
+    participants = Participant.query.filter_by(walking_bus_id=walking_bus_id)
+    if not is_admin:
+        participants = participants.filter(Participant.station_id.isnot(None))
+    # Fetch the selected day's statuses once, including participants without a station.
+    statuses = {entry.participant_id: entry.status for entry in CalendarStatus.query.filter_by(
+        walking_bus_id=walking_bus_id, date=target_date).order_by(CalendarStatus.id.desc())}
+    by_station = {}
+    for person in participants.order_by(Participant.position, Participant.id):
+        status = statuses.get(person.id, getattr(person, WEEKDAY_MAPPING[target_date.weekday()]))
+        by_station.setdefault(person.station_id, []).append(create_participant_data(person, status, is_admin))
 
     result = []
-
-    # Add unassigned section only for admin view
-    if is_admin:
-        unassigned_participants = Participant.query.filter_by(
-            walking_bus_id=walking_bus_id,
-            station_id=None
-        ).order_by(Participant.position).all()
-
-        if unassigned_participants:
-            result.append(create_unassigned_section(unassigned_participants, target_date))
-
-    # Process regular stations
+    if is_admin and None in by_station:
+        result.append(dict(id='unassigned', name='Nicht zugeordnete Teilnehmer',
+                           position=-1, participants=by_station[None]))
     for station in stations:
-        station_data = {
+        result.append({
             "id": station.id,
             "name": station.name,
             "position": station.position,
             "arrival_time": station.arrival_time.strftime("%H:%M") if station.arrival_time else None,
-            "participants": create_participant_list(station.participants, target_date, is_admin)
-        }
-        result.append(station_data)
-
+            "participants": by_station.get(station.id, [])
+        })
     return jsonify(result)
 
 
-def create_unassigned_section(participants, target_date):
-    """Helper function to create unassigned section data"""
-    unassigned_data = []
-    for p in participants:
-        participant_data = create_participant_data(p, target_date, True)
-        unassigned_data.append(participant_data)
-    
-    return {
-        "id": "unassigned",
-        "name": "Nicht zugeordnete Teilnehmer",
-        "position": -1,
-        "participants": unassigned_data
-    }
-
-
-def create_participant_list(participants, target_date, is_admin):
-    """Helper function to create participant list with appropriate data"""
-    return [create_participant_data(p, target_date, is_admin) for p in participants]
-
-
-def create_participant_data(participant, target_date, is_admin):
-    """Helper function to create participant data based on view type"""
-    calendar_entry = CalendarStatus.query.filter_by(
-        participant_id=participant.id,
-        date=target_date,
-        walking_bus_id=participant.walking_bus_id
-    ).first()
-    
-    status = calendar_entry.status if calendar_entry else getattr(
-        participant, 
-        WEEKDAY_MAPPING[target_date.weekday()], 
-        True
-    )
-    
+def create_participant_data(participant, status, is_admin):
     # Base data for both views
     data = {
         "id": participant.id,
@@ -595,14 +558,20 @@ def create_participant_data(participant, target_date, is_admin):
     return data
 
 
+def lock_roster(bus_id):
+    """Serialize membership and order changes until commit_bus_change commits."""
+    WalkingBus.query.filter_by(id=bus_id).with_for_update().first_or_404()
+
+
 @bp.route("/api/stations", methods=["POST"])
 @require_auth
 def create_station():
     walking_bus_id = get_current_walking_bus_id()
+    lock_roster(walking_bus_id)
     data = request.get_json()
     
     # First update positions of existing stations to make room
-    existing_stations = Station.query.filter_by(walking_bus_id=walking_bus_id).filter(Station.position >= 0).order_by(Station.position).all()
+    existing_stations = Station.query.filter_by(walking_bus_id=walking_bus_id).filter(Station.position >= 0).order_by(Station.position, Station.id).all()
     for station in existing_stations:
         station.position += 1
     
@@ -626,6 +595,7 @@ def create_station():
 def update_station(station_id):
     try:
         walking_bus_id = get_current_walking_bus_id()
+        lock_roster(walking_bus_id)
         station = Station.query.filter_by(id=station_id, walking_bus_id=walking_bus_id).first_or_404()
         
         data = request.get_json()
@@ -663,6 +633,7 @@ def update_station(station_id):
 @require_auth
 def delete_station(station_id):
     walking_bus_id = get_current_walking_bus_id()
+    lock_roster(walking_bus_id)
     station = Station.query.filter_by(id=station_id, walking_bus_id=walking_bus_id).first_or_404()
     
     db.session.delete(station)
@@ -721,38 +692,91 @@ def get_stations_total_stats():
 
 
 
+def valid_ids(ids):
+    return isinstance(ids, list) and all(type(value) is int for value in ids) and len(ids) == len(set(ids))
+
+
 @bp.route("/api/stations/order", methods=["PUT"])
 @require_auth
 def update_stations_order():
-    try:
-        walking_bus_id = get_current_walking_bus_id()
-        data = request.get_json()
-        if not isinstance(data, list):
-            return jsonify({"error": "Invalid data format. Expected a list."}), 400
+    bus_id = get_current_walking_bus_id()
+    data = request.get_json()
+    lock_roster(bus_id)
+    stations = Station.query.filter_by(walking_bus_id=bus_id).order_by(Station.position, Station.id).all()
+    current = [station.id for station in stations]
+    if isinstance(data, list):
+        # Older clients send one {id, position} per station, including the hidden template.
+        ordered = [item for item in data if isinstance(item, dict) and item.get('id') is not None]
+        if any(type(item.get('position')) is not int for item in ordered):
+            return jsonify(error="Ungültige Reihenfolge"), 400
+        after = [item['id'] for item in sorted(ordered, key=lambda item: item['position'])]
+    elif isinstance(data, dict) and valid_ids(data.get('before')):
+        if data['before'] != current:
+            return jsonify(error="Stationen wurden inzwischen geändert"), 409
+        after = data.get('after')
+    else:
+        return jsonify(error="Ungültige Reihenfolge"), 400
+    if not valid_ids(after) or set(after) != set(current):
+        return jsonify(error="Ungültige Stationsliste"), 400
+    positions = {station_id: index for index, station_id in enumerate(after)}
+    for station in stations:
+        station.position = positions[station.id]
+    commit_bus_change(bus_id)
+    return jsonify(success=True)
 
-        # Validate all station IDs exist before updating
-        station_ids = [station_data['id'] for station_data in data]
-        stations = Station.query.filter(
-            Station.id.in_(station_ids),
-            Station.walking_bus_id == walking_bus_id
-        ).all()
-        
-        # Create a mapping of id to station for efficient updates
-        station_map = {station.id: station for station in stations}
-        
-        # Update positions
-        for station_data in data:
-            station_id = station_data['id']
-            if station_id in station_map:
-                station_map[station_id].position = station_data['position']
-        
-        commit_bus_change(walking_bus_id)
-        return jsonify({"success": True}), 200
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error updating station order: {str(e)}")
-        return jsonify({"error": str(e)}), 500
 
+@bp.route("/api/participants/order", methods=["PUT"])
+@require_auth
+def update_participants_order():
+    """Apply one drag, including both stations, as one transaction."""
+    bus_id = get_current_walking_bus_id()
+    changes = request.get_json()
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 2:
+        return jsonify(error="Ungültige Stationsliste"), 400
+    groups = {}
+    for change in changes:
+        if (not isinstance(change, dict) or 'id' not in change
+                or (change['id'] is not None and type(change['id']) is not int)
+                or change['id'] in groups or not valid_ids(change.get('before'))
+                or not valid_ids(change.get('after'))):
+            return jsonify(error="Ungültige Reihenfolge"), 400
+        groups[change['id']] = change
+
+    lock_roster(bus_id)
+    station_ids = set(groups) - {None}
+    stations = Station.query.filter_by(walking_bus_id=bus_id).filter(Station.id.in_(station_ids)).all()
+    if len(stations) != len(station_ids):
+        return jsonify(error="Station nicht gefunden"), 404
+
+    # Compare the exact previous lists so a stale tab cannot overwrite another user's edits.
+    condition = Participant.station_id.in_(station_ids)
+    if None in groups:
+        condition |= Participant.station_id.is_(None)
+    current = {key: [] for key in groups}
+    people = {}
+    for person in Participant.query.filter_by(walking_bus_id=bus_id).filter(condition).order_by(
+            Participant.position, Participant.id):
+        current[person.station_id].append(person.id)
+        people[person.id] = person
+    if any(change['before'] != current[key] for key, change in groups.items()):
+        return jsonify(error="Teilnehmer wurden inzwischen geändert"), 409
+    after = [pid for change in changes for pid in change['after']]
+    if len(after) != len(people) or set(after) != people.keys():
+        return jsonify(error="Unvollständige Teilnehmerliste"), 400
+
+    for station_id, change in groups.items():
+        for position, pid in enumerate(change['after']):
+            people[pid].station_id = station_id
+            people[pid].position = position
+    commit_bus_change(bus_id)
+    return jsonify(success=True)
+
+
+def next_participant_position(bus_id, station_id):
+    # Deletions can leave gaps, so the participant count is not a safe position.
+    last = db.session.query(db.func.max(Participant.position)).filter_by(
+        walking_bus_id=bus_id, station_id=station_id).scalar()
+    return last + 1 if last is not None else 0
 
 
 # Participant Routes
@@ -760,6 +784,7 @@ def update_stations_order():
 @require_auth
 def create_participant():
     walking_bus_id = get_current_walking_bus_id()
+    lock_roster(walking_bus_id)
     data = request.get_json()
     today = get_current_date()
     weekday = WEEKDAY_MAPPING[today.weekday()]
@@ -772,8 +797,8 @@ def create_participant():
     
     new_participant = Participant(
         name=data['name'],
-        station_id=data['station_id'],
-        position=data['position'],
+        station_id=station.id,
+        position=next_participant_position(walking_bus_id, station.id),
         walking_bus_id=walking_bus_id  # Add walking bus association
     )
     db.session.add(new_participant)
@@ -807,55 +832,37 @@ def create_participant():
     })
 
 
+@bp.route("/api/participants/<int:participant_id>", methods=["PUT"], defaults={"station_id": None})
 @bp.route("/api/stations/<int:station_id>/participants/<int:participant_id>", methods=["PUT"])
 @require_auth
 def update_participant(station_id, participant_id):
-    walking_bus_id = get_current_walking_bus_id()
-    
-    participant = Participant.query.filter_by(
-        id=participant_id,
-        walking_bus_id=walking_bus_id
-    ).first_or_404()
-    
+    bus_id = get_current_walking_bus_id()
     data = request.get_json()
-    old_name = participant.name
-    old_station_id = participant.station_id
-    
-    # Verify new station belongs to same walking bus if station_id is being updated
+    lock_roster(bus_id)
+    participant = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
+
+    # Retain support for moving a single participant from older clients.
+    destination = participant.station_id
     if 'station_id' in data:
-        Station.query.filter_by(
-            id=data['station_id'],
-            walking_bus_id=walking_bus_id
-        ).first_or_404()
-    
-    # Handle position updates
+        destination = Station.query.filter_by(id=data['station_id'], walking_bus_id=bus_id).first_or_404().id
     if 'position' in data:
-        new_position = data['position']
-        new_station_id = data.get('station_id', old_station_id)
-        
-        # Update positions in new station
-        station_participants = Participant.query.filter_by(
-            station_id=new_station_id,
-            walking_bus_id=walking_bus_id
-        ).order_by(Participant.position).all()
-        
-        # Remove participant from list if it exists
-        station_participants = [p for p in station_participants if p.id != participant_id]
-        
-        # Insert participant at new position
-        station_participants.insert(new_position, participant)
-        
-        # Update all positions
-        for idx, p in enumerate(station_participants):
-            p.position = idx
-    
-    # Update participant fields
-    for field in ['name', 'station_id', 'monday', 'tuesday', 'wednesday',
-                 'thursday', 'friday', 'saturday', 'sunday']:
+        position = data['position']
+        if type(position) is not int or position < 0:
+            return jsonify(error="Ungültige Position"), 400
+        ordered = Participant.query.filter_by(station_id=destination, walking_bus_id=bus_id).filter(
+            Participant.id != participant_id).order_by(Participant.position, Participant.id).all()
+        ordered.insert(position, participant)
+        for index, person in enumerate(ordered):
+            person.position = index
+    elif destination != participant.station_id:
+        participant.position = next_participant_position(bus_id, destination)
+    participant.station_id = destination
+
+    for field in ['name', *WEEKDAY_MAPPING.values()]:
         if field in data:
             setattr(participant, field, data[field])
-    
-    commit_bus_change(walking_bus_id)
+
+    commit_bus_change(bus_id)
     return jsonify({"success": True})
 
 
@@ -864,6 +871,7 @@ def update_participant(station_id, participant_id):
 def delete_participant(participant_id):
     try:
         walking_bus_id = get_current_walking_bus_id()
+        lock_roster(walking_bus_id)
         
         # Delete calendar entries for this participant within the walking bus
         CalendarStatus.query.filter_by(
@@ -2063,34 +2071,19 @@ def update_future_entries():
         walking_bus_id=walking_bus_id
     ).first_or_404()
     
+    if day not in WEEKDAY_MAPPING.values() or type(status) is not bool:
+        return jsonify(error="Ungültiger Wochentag oder Status"), 400
+
+    # Store the weekly default and its 90-day projection together.
+    setattr(participant, day, status)
     today = get_current_date()
-    
-    day_mapping = {
-        'monday': 0,
-        'tuesday': 1,
-        'wednesday': 2,
-        'thursday': 3,
-        'friday': 4,
-        'saturday': 5,
-        'sunday': 6
-    }
-    
-    target_weekday = day_mapping[day]
-    
-    future_dates = []
-    current_date = today
-    for _ in range(90):
-        if current_date.weekday() == target_weekday:
-            future_dates.append(current_date)
-        current_date += timedelta(days=1)
-    
+    future_dates = [today + timedelta(days=i) for i in range(90)
+                    if WEEKDAY_MAPPING[(today.weekday() + i) % 7] == day]
+    entries = {entry.date: entry for entry in CalendarStatus.query.filter_by(
+        participant_id=participant_id, walking_bus_id=walking_bus_id
+    ).filter(CalendarStatus.date.in_(future_dates)).order_by(CalendarStatus.id.desc())}
     for date in future_dates:
-        calendar_entry = CalendarStatus.query.filter_by(
-            participant_id=participant_id,
-            walking_bus_id=walking_bus_id,
-            date=date
-        ).first()
-        
+        calendar_entry = entries.get(date)
         if not calendar_entry or not calendar_entry.is_manual_override:
             if calendar_entry:
                 calendar_entry.status = status

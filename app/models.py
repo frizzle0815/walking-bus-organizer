@@ -24,7 +24,8 @@ class Station(db.Model):
     name = db.Column(db.String(100), nullable=False)
     position = db.Column(db.Integer, nullable=False, default=0)  # Reihenfolge
     arrival_time = db.Column(db.Time, nullable=True) 
-    participants = db.relationship('Participant', backref='station', lazy=True, order_by='Participant.position')
+    participants = db.relationship('Participant', backref='station', lazy=True,
+                                   order_by=lambda: (Participant.position, Participant.id))
 
 
 class Participant(db.Model):
