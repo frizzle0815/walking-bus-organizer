@@ -928,11 +928,7 @@ async function updateNotificationIndicator() {
     console.log('[BASE.HTML][SUB] Function called');
     const indicator = document.querySelector('.notification-indicator');
     
-    // if (!indicator) {
-    //     console.log('[BASE.HTML][SUB] Notification indicator element not found');
-    //     return;
-    // }
-
+    if (!indicator) return;
     indicator.classList.add('disabled');
 
     if ('serviceWorker' in navigator) {
@@ -940,7 +936,7 @@ async function updateNotificationIndicator() {
             console.log('[BASE.HTML][SUB] Starting registration...');
             
             // Check if we already have an active service worker
-            const existingRegistration = await navigator.serviceWorker.getRegistration();
+            const existingRegistration = await navigator.serviceWorker.getRegistration('/static/');
             let registration;
             
             if (existingRegistration?.active) {

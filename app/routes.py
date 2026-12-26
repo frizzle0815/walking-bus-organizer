@@ -144,7 +144,7 @@ def subscription_overview():
         # Get auth tokens for this bus
         auth_tokens = {
             t.token_identifier: t
-            for t in AuthToken.query.filter_by(walking_bus_id=bus.id)
+            for t in AuthToken.query.filter_by(walking_bus_id=bus.id, is_active=True)
         }
         all_auth_tokens.update(auth_tokens)
         
@@ -166,6 +166,7 @@ def subscription_overview():
                 'platform': get_platform(token.client_info) if token else 'Unknown',
                 'participants': participant_names,
                 'is_active': sub.is_active,
+                'session_valid': bool(token_usable(token)),
                 'paused_at': sub.paused_at,
                 'pause_reason': sub.pause_reason,
                 'last_error_code': sub.last_error_code
@@ -209,24 +210,11 @@ def subscription_overview():
                 log.historical_endpoint = 'Unknown'
                 log.historical_client_info = 'Unknown'
 
-            # Add participant name processing
-            participant_id = log.notification_data.get('participant_id')
-            log.participant_name = participants.get(participant_id, '-')
-
-            # Determine attempted_send status
-            log.attempted_send = any([
-                log.notification_data.get('attempted_send', False),
-                log.success,
-                log.status_code == 201
-            ])
-
-            current_app.logger.info(f"""
-                [LOG][DEBUG] Log entry {log.id}:
-                - Attempted: {log.attempted_send}
-                - Success: {log.success}
-                - Status: {log.status_code}
-                - Data: {log.notification_data}
-            """)
+            details = log.notification_data
+            payload = details.get('data', {})
+            ids = payload.get('participantIds') or [payload.get('participantId') or details.get('participant_id')]
+            log.participant_names = [participants[i] for i in ids if i in participants]
+            log.attempted_send = details.get('attempted_send', True)
 
         grouped_logs[bus.id] = {
             'bus_name': bus.name,
@@ -993,7 +981,10 @@ def toggle_participation(participant_id):
         walking_bus_id=walking_bus_id
     ).first()
 
-    new_status = not (calendar_entry.status if calendar_entry else getattr(participant, WEEKDAY_MAPPING[target_date.weekday()], True))
+    previous = calendar_entry.status if calendar_entry else getattr(participant, WEEKDAY_MAPPING[target_date.weekday()], True)
+    new_status = data.get('status', not previous)
+    if type(new_status) is not bool:
+        return jsonify(error="Ungültiger Status"), 400
     
     if calendar_entry:
         calendar_entry.status = new_status
@@ -1098,17 +1089,13 @@ def get_participant_current_status(participant_id):
     date = request.args.get('date')
     walking_bus_id = get_current_walking_bus_id()
     
-    # Get calendar entry for this specific date
-    calendar_entry = CalendarStatus.query.filter_by(
-        participant_id=participant_id,
-        date=date,
-        walking_bus_id=walking_bus_id
+    target_date = datetime.strptime(date, '%Y-%m-%d').date() if date else get_current_date()
+    participant = Participant.query.filter_by(id=participant_id, walking_bus_id=walking_bus_id).first_or_404()
+    entry = CalendarStatus.query.filter_by(
+        participant_id=participant_id, date=target_date, walking_bus_id=walking_bus_id
     ).first()
-    
-    # Return calendar status if it exists, otherwise return default True
-    return jsonify({
-        "status": calendar_entry.status if calendar_entry else True
-    })
+    return jsonify(status=entry.status if entry else getattr(participant, WEEKDAY_MAPPING[target_date.weekday()]))
+
 
 #################################
 #################################
@@ -1598,96 +1585,78 @@ def get_vapid_key():
 @require_auth
 def create_push_subscription():
     walking_bus_id = get_current_walking_bus_id()
-    data = request.json
+    data = request.get_json()
+    if not isinstance(data, dict) or not isinstance(data.get('subscription'), dict):
+        return jsonify(error="Geräteregistrierung fehlt"), 400
     subscription = data['subscription']
-    participant_ids = data['participantIds']
-    
-    token = request.cookies.get('auth_token')
-    auth_token = AuthToken.query.filter_by(id=token).first_or_404()
-    
-    # Find existing subscriptions
-    existing_subscription = PushSubscription.query.filter_by(
-        token_identifier=auth_token.token_identifier,
-        walking_bus_id=walking_bus_id
+    endpoint = subscription.get('endpoint')
+    keys = subscription.get('keys') or {}
+    if not (isinstance(endpoint, str) and endpoint.startswith('https://')
+            and len(endpoint) <= 500 and isinstance(keys, dict) and all(
+                isinstance(keys.get(k), str) and 0 < len(keys[k]) <= n
+                for k, n in [('p256dh', 200), ('auth', 100)])):
+        return jsonify(error="Ungültige Geräteregistrierung"), 400
+
+    identifier = session['token_identifier']
+    # Serialize device transfers and explicit saves for this bus.
+    WalkingBus.query.filter_by(id=walking_bus_id).with_for_update().one()
+    query = PushSubscription.query.filter_by(walking_bus_id=walking_bus_id)
+    current = query.filter_by(token_identifier=identifier).order_by(
+        PushSubscription.created_at.desc(), PushSubscription.id.desc()
     ).first()
-    
-    if existing_subscription:
-        # Update existing subscription
-        existing_subscription.endpoint = subscription['endpoint']
-        existing_subscription.p256dh = subscription['keys']['p256dh']
-        existing_subscription.auth = subscription['keys']['auth']
-        existing_subscription.participant_ids = participant_ids
-        existing_subscription.is_active = True  # Reactivate
-        existing_subscription.paused_at = None  # Clear pause timestamp
-        existing_subscription.pause_reason = None  # Clear pause reason
-        existing_subscription.last_error_code = None  # Clear error code
+    device = query.filter_by(endpoint=endpoint).first()
+    if 'restoreId' in data:
+        # A stale background check must never undo a deletion or replace preferences.
+        if (not current or current.id != data['restoreId']
+                or current.endpoint != data.get('previousEndpoint')
+                or (device and device != current)):
+            return jsonify(error="Registrierung hat sich geändert"), 409
+        participant_ids = current.participant_ids
     else:
-        # Create new subscription
-        new_subscription = PushSubscription(
-            token_identifier=auth_token.token_identifier,
-            endpoint=subscription['endpoint'],
-            p256dh=subscription['keys']['p256dh'],
-            auth=subscription['keys']['auth'],
-            walking_bus_id=walking_bus_id,
-            participant_ids=participant_ids,
-            is_active=True
-        )
-        db.session.add(new_subscription)
-    
-    try:
-        db.session.commit()
-        return jsonify({'status': 'success'})
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f'[NOTI] Error saving subscription: {str(e)}')
-        return jsonify({'error': 'Failed to save subscription'}), 500
+        ids = data.get('participantIds')
+        if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
+            return jsonify(error="Teilnehmer fehlen"), 400
+        participant_ids = list(dict.fromkeys(ids))
+        if Participant.query.filter(Participant.walking_bus_id == walking_bus_id,
+                                    Participant.id.in_(participant_ids)).count() != len(participant_ids):
+            return jsonify(error="Ungültige Teilnehmer"), 400
 
+    target = device or current
+    if not target:
+        target = PushSubscription(walking_bus_id=walking_bus_id)
+        db.session.add(target)
+    else:
+        # Remove superseded device addresses for the same installation.
+        query.filter(PushSubscription.token_identifier == identifier,
+                     PushSubscription.id != target.id).delete(synchronize_session=False)
 
-def cleanup_duplicate_subscriptions():
-    """Remove duplicate subscriptions keeping only the latest per token_identifier"""
-    try:
-        # Get all token_identifiers that have multiple subscriptions
-        query = db.session.query(PushSubscription.token_identifier)\
-            .group_by(PushSubscription.token_identifier)\
-            .having(db.func.count() > 1)
-        
-        duplicate_tokens = [row[0] for row in query.all()]
-        
-        for token_id in duplicate_tokens:
-            # Get all subscriptions for this token ordered by creation date
-            subs = PushSubscription.query\
-                .filter_by(token_identifier=token_id)\
-                .order_by(PushSubscription.created_at.desc())\
-                .all()
-            
-            # Keep the newest, delete the rest
-            for sub in subs[1:]:
-                db.session.delete(sub)
-        
-        db.session.commit()
-        current_app.logger.info(f"Cleaned up {len(duplicate_tokens)} duplicate subscriptions")
-        
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error cleaning up duplicates: {str(e)}")
-
+    target.token_identifier = identifier
+    target.endpoint = endpoint
+    target.p256dh = keys['p256dh']
+    target.auth = keys['auth']
+    target.participant_ids = participant_ids
+    target.is_active = True
+    target.paused_at = target.pause_reason = target.last_error_code = None
+    db.session.commit()
+    return jsonify(status='success')
 
 
 @bp.route('/api/notifications/subscription', methods=['GET'])
 @require_auth
 def get_subscription_details():
     walking_bus_id = get_current_walking_bus_id()
-    token = request.cookies.get('auth_token')
-    auth_token = AuthToken.query.filter_by(id=token).first_or_404()
+    identifier = session['token_identifier']
 
     subscription = PushSubscription.query.filter_by(
-        token_identifier=auth_token.token_identifier,
+        token_identifier=identifier,
         walking_bus_id=walking_bus_id
-    ).order_by(PushSubscription.created_at.desc()).first()
+    ).order_by(PushSubscription.created_at.desc(), PushSubscription.id.desc()).first()
 
     if subscription:
         return jsonify({
             'subscription': {
+                'id': subscription.id,
+                'last_error_code': subscription.last_error_code,
                 'endpoint': subscription.endpoint,
                 'keys': {
                     'p256dh': subscription.p256dh,
@@ -1705,10 +1674,10 @@ def get_subscription_details():
 @require_auth
 def delete_push_subscription():
     walking_bus_id = get_current_walking_bus_id()
-    token = request.cookies.get('auth_token')
-    auth_token = AuthToken.query.filter_by(id=token).first_or_404()
+    identifier = session['token_identifier']
 
     # Handle user-initiated deletion of specific subscription
+    WalkingBus.query.filter_by(id=walking_bus_id).with_for_update().one()
     if request.json.get('user_initiated'):
         token_identifier = request.json.get('token_identifier')
         endpoint = request.json.get('endpoint')
@@ -1730,10 +1699,10 @@ def delete_push_subscription():
 
     # Handle system cleanup (scheduler worker)
     if request.json.get('complete_removal'):
-        current_app.logger.info(f"[NOTI] Processing system cleanup for token {auth_token.token_identifier}")
+        current_app.logger.info(f"[NOTI] Processing system cleanup for token {identifier}")
         
         subscriptions = PushSubscription.query.filter_by(
-            token_identifier=auth_token.token_identifier,
+            token_identifier=identifier,
             walking_bus_id=walking_bus_id
         ).all()
         
@@ -1748,7 +1717,7 @@ def delete_push_subscription():
     endpoint = request.json['endpoint']
     subscription = PushSubscription.query.filter_by(
         endpoint=endpoint,
-        token_identifier=auth_token.token_identifier,
+        token_identifier=identifier,
         walking_bus_id=walking_bus_id
     ).first()
     
@@ -1769,8 +1738,7 @@ def test_notification():
     participant_ids = data['participantIds']
     
     # Get current user's auth token
-    token = request.cookies.get('auth_token')
-    auth_token = AuthToken.query.filter_by(id=token).first_or_404()
+    identifier = session['token_identifier']
 
     # Validate participants
     participants = Participant.query.filter(
@@ -1786,7 +1754,7 @@ def test_notification():
 
     # Verify user has active subscription
     subscription = PushSubscription.query.filter_by(
-        token_identifier=auth_token.token_identifier,
+        token_identifier=identifier,
         walking_bus_id=walking_bus_id,
         is_active=True
     ).first()
@@ -1802,11 +1770,11 @@ def test_notification():
         'type': 'test_notification',
         'walking_bus_id': walking_bus_id,
         'participant_ids': participant_ids,
-        'token_identifier': auth_token.token_identifier
+        'token_identifier': identifier
     }
 
     # Store in Redis for scheduler
-    job_key = f'test_notification:{walking_bus_id}:{int(time.time())}'
+    job_key = f'test_notification:{walking_bus_id}:{uuid4()}'
     redis_client.setex(
         job_key,
         300,  # 5 minutes TTL
@@ -1814,14 +1782,17 @@ def test_notification():
     )
 
     # Notify scheduler
-    redis_client.publish('test_notification_requests', json.dumps({
+    listeners = redis_client.publish('test_notification_requests', json.dumps({
         'type': 'new_test_notification',
         'job_key': job_key
     }))
 
+    if not listeners:
+        return jsonify(error="Scheduler nicht erreichbar"), 503
+
     current_app.logger.info(
         f"[TEST] Queued notification for bus {walking_bus_id}, "
-        f"user {auth_token.token_identifier}, "
+        f"user {identifier}, "
         f"with {len(participants)} participants"
     )
 
@@ -1880,12 +1851,10 @@ def broadcast_notification():
             'error': error
         })
 
-    cleanup_result = push_service.cleanup_expired_subscriptions()
 
     return jsonify({
         'status': 'success',
         'results': results,
-        'cleanup': cleanup_result
     })
 
 

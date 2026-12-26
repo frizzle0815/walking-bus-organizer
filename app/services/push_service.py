@@ -2,7 +2,8 @@ from flask import current_app
 import json
 import time
 from pywebpush import webpush, WebPushException
-from sqlalchemy.exc import SQLAlchemyError
+from requests.exceptions import RequestException
+from ..auth import INACTIVITY
 from sqlalchemy import or_, and_
 from ..models import (
     db,
@@ -19,11 +20,8 @@ from ..models import (
 from urllib.parse import urlparse
 from .. import get_or_generate_vapid_keys, get_current_date, get_current_time, WEEKDAY_MAPPING
 import os
-import re
 from datetime import datetime, timedelta
 
-# Static configuration at module level
-vapid_keys = get_or_generate_vapid_keys()
 
 def get_vapid_config():
     vapid_keys = get_or_generate_vapid_keys()
@@ -42,47 +40,32 @@ VAPID_CONFIG = get_vapid_config()
 class PushService:
     def __init__(self, walking_bus_id):
         self.walking_bus_id = walking_bus_id
-        self.to_delete = set()
-        
-        # Debug logging for initialization
-        current_app.logger.info(f"[PUSH][INIT] VAPID_CONFIG: {VAPID_CONFIG}")
-        current_app.logger.info(f"[PUSH][INIT] Environment VAPID_EMAIL: {os.getenv('VAPID_EMAIL')}")
-        current_app.logger.info(f"[PUSH][INIT] App config VAPID_EMAIL: {current_app.config.get('VAPID_EMAIL')}")
-        
-        self.vapid_private_key = VAPID_CONFIG['private_key']
         self.vapid_claims_sub = VAPID_CONFIG['claims']['sub']
-        
-        # Verify initialization
-        current_app.logger.info(f"[PUSH][INIT] Set claims_sub to: {self.vapid_claims_sub}")
+
+    @staticmethod
+    def valid_session():
+        now = datetime.now()
+        return AuthToken.query.filter(
+            AuthToken.walking_bus_id == PushSubscription.walking_bus_id,
+            AuthToken.token_identifier == PushSubscription.token_identifier,
+            AuthToken.is_active.is_(True),
+            AuthToken.expires_at > now,
+            db.func.coalesce(AuthToken.last_used, AuthToken.created_at) > now - INACTIVITY
+        ).exists()
 
     def get_subscriptions(self):
-        """Get all subscriptions for current walking bus"""
-        all_subscriptions = PushSubscription.query.filter_by(
-            walking_bus_id=self.walking_bus_id
-        ).all()
-        
-        active_subscriptions = [s for s in all_subscriptions if s.is_active]
-        
-        current_app.logger.info(f"[PUSH][SUBS] Found {len(all_subscriptions)} total subscriptions")
-        current_app.logger.info(f"[PUSH][SUBS] Active: {len(active_subscriptions)} | Paused: {len(all_subscriptions) - len(active_subscriptions)}")
-        
-        return all_subscriptions
+        return PushSubscription.query.filter_by(
+            walking_bus_id=self.walking_bus_id, is_active=True
+        ).filter(self.valid_session()).all()
 
-    def send_notification(self, subscription, notification_data, defer_subscription_pause=False):
-        """Send single push notification with error handling"""
+    def send_notification(self, subscription, notification_data):
+        # Check again for queued tests and sessions that ended since scheduling.
+        if not PushSubscription.query.filter_by(
+            id=subscription.id, walking_bus_id=self.walking_bus_id, is_active=True
+        ).filter(self.valid_session()).first():
+            return False, "Keine aktive Registrierung", None
         vapid_keys = get_or_generate_vapid_keys()
-        # First clean up old logs
-        self.cleanup_old_logs()
-
-        if not subscription.is_active:
-            return False, "Subscription is paused", None
-
         try:
-            # Log attempt
-            current_app.logger.info(f"[PUSH][ATTEMPT] Sending to endpoint: {subscription.endpoint}")
-            current_app.logger.info(f"[PUSH][DATA] Notification data prepared: {notification_data}")
-            current_app.logger.info(f"[PUSH][SEND] Using claims_sub: {self.vapid_claims_sub}")
-            
             vapid_claims = {
                 "sub": self.vapid_claims_sub,
                 "exp": int(time.time()) + 12 * 3600,
@@ -90,7 +73,7 @@ class PushService:
             }
             current_app.logger.info(f"[PUSH][CONFIG] VAPID claims configured: {vapid_claims}")
 
-            webpush(
+            response = webpush(
                 subscription_info={
                     "endpoint": subscription.endpoint,
                     "keys": {
@@ -101,6 +84,7 @@ class PushService:
                 data=json.dumps(notification_data),
                 vapid_private_key=vapid_keys['private_key'],
                 vapid_claims=vapid_claims,
+                timeout=10,
                 ttl=3000  # 50 Minuten in Sekunden
             )
 
@@ -112,11 +96,10 @@ class PushService:
             }
             enhanced_notification_data['attempted_send'] = True
 
-            # Rest of the method remains the same until log creation
             log_entry = PushNotificationLog(
                 walking_bus_id=self.walking_bus_id,
                 subscription_id=subscription.id,
-                status_code=201,
+                status_code=response.status_code,
                 notification_type=enhanced_notification_data.get('data', {}).get('type'),
                 notification_data=enhanced_notification_data,
                 success=True
@@ -127,67 +110,33 @@ class PushService:
             current_app.logger.info(f"[PUSH][SUCCESS] Sent notification to endpoint: {subscription.endpoint}")
             return True, None, None
 
-        except WebPushException as e:
-            error_str = str(e)
-            status_match = re.search(r'(\d{3})\s+', error_str)
-            status_code = int(status_match.group(1)) if status_match else None
-            
-            current_app.logger.error(f"[PUSH][ERROR] Full error details: {error_str}")
-            
-            # Log the error with enhanced data
-            enhanced_notification_data = notification_data.copy()
-            current_token = subscription.get_current_auth_token()
-            enhanced_notification_data['subscription_info'] = {
-                'endpoint': subscription.endpoint,
-                'client_info': current_token.client_info if current_token else 'Unknown'
-            }
-            
-            # Create error log entry
-            log_entry = PushNotificationLog(
+        except (WebPushException, RequestException, ValueError) as error:
+            status = getattr(getattr(error, 'response', None), 'status_code', None)
+            message = str(error)[:500]
+            db.session.add(PushNotificationLog(
                 walking_bus_id=self.walking_bus_id,
                 subscription_id=subscription.id,
-                status_code=status_code,
-                error_message=error_str,
-                notification_type=enhanced_notification_data.get('data', {}).get('type'),
-                notification_data=enhanced_notification_data,
+                status_code=status,
+                error_message=message,
+                notification_type=notification_data.get('data', {}).get('type'),
+                notification_data=dict(notification_data, attempted_send=True),
                 success=False
-            )
-            db.session.add(log_entry)
+            ))
+            # Only a missing or expired endpoint invalidates a device.
+            if status in (404, 410):
+                PushSubscription.query.filter_by(
+                    id=subscription.id, endpoint=subscription.endpoint
+                ).update(dict(is_active=False, paused_at=get_current_time(),
+                              pause_reason=message, last_error_code=status))
             db.session.commit()
+            return False, message, None
 
-            # Only pause subscription immediately for rate limits and oversized payloads
-            # For fatal errors, return error info to caller for later processing
-            if status_code == 429:
-                retry_after = e.response.headers.get('Retry-After', '60')
-                current_app.logger.warning(f"[PUSH][RATE_LIMIT] Rate limit hit. Retry after {retry_after} seconds")
-                return False, str(e), None
-            elif status_code == 413:
-                current_app.logger.error(f"[PUSH][ERROR] Payload too large ({len(json.dumps(notification_data))} bytes)")
-                return False, str(e), None
-            
-            # For other errors, return error info for deferred handling
-            if not defer_subscription_pause:
-                subscription.is_active = False
-                subscription.paused_at = get_current_time()
-                subscription.pause_reason = error_str
-                subscription.last_error_code = status_code
-                db.session.commit()
-                current_app.logger.info(f"[PUSH][PAUSE] Subscription {subscription.id} paused - Status: {status_code}")
-                return False, str(e), None
-            else:
-                # Return error info for deferred handling
-                return False, str(e), {
-                    'status_code': status_code,
-                    'error_str': error_str,
-                    'should_pause': status_code not in (429, 413)
-                }
-
-    def cleanup_old_logs(self):
+    @staticmethod
+    def cleanup_old_logs():
         """Delete push notification logs older than 7 days"""
         cutoff_date = datetime.now() - timedelta(days=7)
         
         deleted_count = PushNotificationLog.query.filter(
-            PushNotificationLog.walking_bus_id == self.walking_bus_id,
             PushNotificationLog.timestamp < cutoff_date
         ).delete(synchronize_session=False)
         
@@ -208,9 +157,6 @@ class PushService:
                 Participant.walking_bus_id == self.walking_bus_id
             ).all()
 
-            # Track if subscription should be paused after all participants
-            subscription_error_info = None
-
             for participant in participants:
                 normally_attends = getattr(participant, weekday, True)
                 
@@ -230,12 +176,6 @@ class PushService:
                     }
                 )
 
-                if not normally_attends:
-                    log_entry.notification_data['reason'] = f"Keine Teilnahme am {weekday}"
-                    db.session.add(log_entry)
-                    db.session.commit()
-                    continue
-
                 # Get calendar status
                 calendar_entry = CalendarStatus.query.filter_by(
                     participant_id=participant.id,
@@ -243,6 +183,12 @@ class PushService:
                     walking_bus_id=self.walking_bus_id
                 ).first()
                 
+                if not normally_attends and not (calendar_entry and calendar_entry.status):
+                    log_entry.notification_data['reason'] = f"Keine Teilnahme am {weekday}"
+                    db.session.add(log_entry)
+                    db.session.commit()
+                    continue
+
                 is_attending = calendar_entry.status if calendar_entry else normally_attends
                 
                 # Get additional info
@@ -329,26 +275,7 @@ class PushService:
                     'requireInteraction': True
                 }
 
-                # Mark as attempted before sending
-                log_entry.notification_data['attempted_send'] = True
-                log_entry.notification_data['message'] = status_message
-                db.session.add(log_entry)
-                db.session.commit()
-
-                current_app.logger.info(f"""
-                    [PUSH][DEBUG] Created log entry:
-                    - Participant: {participant.id}
-                    - Attempted: {log_entry.notification_data.get('attempted_send')}
-                    - Data: {log_entry.notification_data}
-                """)
-                
-                # Send notification with deferred pause handling
-                success, error, error_info = self.send_notification(subscription, notification_data, defer_subscription_pause=True)
-                
-                # Track fatal errors for later subscription pause
-                if not success and error_info and error_info.get('should_pause'):
-                    subscription_error_info = error_info
-                
+                success, error, _ = self.send_notification(subscription, notification_data)
                 results.append({
                     'subscription_id': subscription.id,
                     'participant': participant.name,
@@ -357,86 +284,31 @@ class PushService:
                     'error': error
                 })
 
-            # Handle subscription pause after all participants processed
-            if subscription_error_info:
-                subscription.is_active = False
-                subscription.paused_at = get_current_time()
-                subscription.pause_reason = subscription_error_info['error_str']
-                subscription.last_error_code = subscription_error_info['status_code']
-                db.session.commit()
-                current_app.logger.info(f"[PUSH][PAUSE] Subscription {subscription.id} paused after processing all participants - Status: {subscription_error_info['status_code']}")
+                if not subscription.is_active:
+                    break
 
-        cleanup_result = self.cleanup_expired_subscriptions()
-        
-        return {
-            'notifications_sent': results,
-            'cleanup': cleanup_result
-        }
+        return {'notifications_sent': results}
 
-
-    def cleanup_expired_subscriptions(self):
-        try:
-            current_time = get_current_time()
-            thirty_days_ago = current_time - timedelta(days=30)
-
-            # Find subscriptions to delete based on multiple conditions
-            expired_subscriptions = PushSubscription.query.filter(
-                or_(
-                    # User initiated deletions
-                    PushSubscription.id.in_(self.to_delete),
-                    # Subscriptions paused more than 30 days ago
-                    and_(
-                        PushSubscription.is_active == False,
-                        PushSubscription.paused_at <= thirty_days_ago
-                    ),
-                    # Subscriptions with inactive auth tokens
-                    PushSubscription.token_identifier.in_(
-                        db.session.query(AuthToken.token_identifier).filter(
-                            AuthToken.is_active == False
-                        )
-                    )
-                )
-            ).all()
-
-            subscription_ids = [sub.id for sub in expired_subscriptions]
-            
-            if not subscription_ids:
-                return {'deleted_count': 0, 'remaining_count': PushSubscription.query.count()}
-
-            # Update logs first
-            log_update_count = PushNotificationLog.query.filter(
-                PushNotificationLog.subscription_id.in_(subscription_ids)
-            ).update({
-                PushNotificationLog.subscription_deleted_at: current_time
-            }, synchronize_session=False)
-
-            # Delete the subscriptions
-            deleted_count = PushSubscription.query.filter(
-                PushSubscription.id.in_(subscription_ids)
-            ).delete(synchronize_session=False)
-
-            db.session.commit()
-
-            return {
-                'deleted_count': deleted_count,
-                'remaining_count': PushSubscription.query.count(),
-                'log_updates': log_update_count,
-                'verification': {
-                    'marked_for_deletion': len(subscription_ids),
-                    'still_exist': PushSubscription.query.filter(
-                        PushSubscription.id.in_(subscription_ids)
-                    ).count()
-                }
-            }
-
-        except SQLAlchemyError as e:
-            db.session.rollback()
-            current_app.logger.error(f"[PUSH][CLEANUP_ERROR] Failed to delete: {str(e)}")
-            return {
-                'error': str(e),
-                'deleted_count': 0
-            }
-
+    @staticmethod
+    def cleanup_expired_subscriptions():
+        # A renewal leaves an inactive predecessor with the same identifier.
+        # Only remove orphans or devices that have been paused for 30 days.
+        now = get_current_time()
+        stale = PushSubscription.query.filter(or_(
+            ~PushService.valid_session(),
+            and_(PushSubscription.is_active.is_(False),
+                 PushSubscription.paused_at <= now - timedelta(days=30))
+        )).with_for_update().all()
+        if stale:
+            ids = [row.id for row in stale]
+            PushNotificationLog.query.filter(
+                PushNotificationLog.subscription_id.in_(ids)
+            ).update(dict(subscription_deleted_at=now), synchronize_session=False)
+            PushSubscription.query.filter(PushSubscription.id.in_(ids)).delete(
+                synchronize_session=False
+            )
+        db.session.commit()
+        return len(stale)
 
     @staticmethod
     def _get_endpoint_origin(endpoint):

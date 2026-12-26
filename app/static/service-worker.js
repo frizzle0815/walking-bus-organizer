@@ -1,6 +1,7 @@
 const STATIC_CACHE = 'walking-bus-static-v1';
 
-const CACHE_VERSION = 'v36'; // Increment this when you update your service worker
+importScripts('/static/js/push-device.js');
+const CACHE_VERSION = 'v37'; // Increment this when you update your service worker
 
 const URLS_TO_CACHE = [
     '/static/icons/icon-192x192.png',
@@ -130,7 +131,7 @@ self.addEventListener('notificationclick', (event) => {
     
     // Handle only toggle_status action
     if (event.action === 'toggle_status') {
-        handleStatusToggle(data);
+        event.waitUntil(handleStatusToggle(data));
     } else if (!event.action) {
         // Only open/focus app when main notification is clicked (no action)
         event.waitUntil(
@@ -156,6 +157,7 @@ async function handleStatusToggle(data) {
     try {
         // Get current status first
         const currentStatusResponse = await fetchWithAuth(`/api/participation/${participantId}/status?date=${date}`);
+        if (!currentStatusResponse.ok) throw new Error('Status nicht verfügbar');
         const { status: actualCurrentStatus } = await currentStatusResponse.json();
         
         // Only update if current status doesn't match intended status
@@ -185,7 +187,7 @@ async function handleStatusToggle(data) {
         }
 
         // Always show the current/intended status
-        self.registration.showNotification('Status geändert', {
+        await self.registration.showNotification('Status geändert', {
             body: `${participantName} ist jetzt: ${intendedStatus ? 'Angemeldet ✅' : 'Abgemeldet ❌'}`,
             icon: '/static/icons/icon-192x192.png',
             badge: '/static/icons/bus-simple-solid.png',
@@ -195,7 +197,7 @@ async function handleStatusToggle(data) {
         });
         
     } catch (error) {
-        self.registration.showNotification('Fehler ⚠️', {
+        await self.registration.showNotification('Fehler ⚠️', {
             body: `Status für ${participantName} konnte nicht geändert werden ⚠️ Bitte Änderung in der App durchführen.`,
             icon: '/static/icons/icon-192x192.png',
             badge: '/static/icons/bus-simple-solid.png',
@@ -237,49 +239,45 @@ async function fetchWithAuth(url, options = {}) {
 }
 
 
-async function checkAndRestoreSubscription() {
-    console.log('[SW] Checking for existing subscription in database');
-    
-    try {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        
-        const response = await fetchWithAuth('/api/notifications/subscription');
-        const data = await response.json();
-        
-        if (data && data.subscription && !data.subscription.is_active) {
-            console.log('[SW] Found paused subscription, attempting to restore');
-            
-            const vapidResponse = await fetchWithAuth('/api/notifications/vapid-key');
-            const vapidKey = await vapidResponse.text();
-            
-            const subscription = await self.registration.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: vapidKey
-            });
-            
-            await fetchWithAuth('/api/notifications/subscription', {
-                method: 'POST',
-                body: JSON.stringify({
-                    subscription: subscription,
-                    participantIds: data.participantIds
-                })
-            });
-            
-            console.log('[SW] Successfully restored push subscription');
-            return true;
-            
-        } else if (data && data.participantIds && data.participantIds.length > 0) {
-            console.log('[SW] Found active subscription, no restoration needed');
-            return true;
-        }
-        
-        console.log('[SW] No subscription found or needed');
-        return false;
-        
-    } catch (error) {
-        console.error('[SW] Error restoring subscription:', error);
-        return false;
+let pendingSync;
+function checkAndRestoreSubscription() {
+    if (!pendingSync) {
+        pendingSync = syncPushDevice().catch(error => {
+            console.warn('[SW] Push-Abgleich fehlgeschlagen', error);
+            return false;
+        }).finally(() => { pendingSync = null; });
     }
+    return pendingSync;
+}
+
+self.addEventListener('pushsubscriptionchange', event => {
+    event.waitUntil(checkAndRestoreSubscription());
+});
+
+async function syncPushDevice() {
+    if (!self.registration.pushManager || Notification.permission !== 'granted') return false;
+    const url = '/api/notifications/subscription';
+    const response = await fetchWithAuth(url);
+    if (!response.ok) return false;
+    const {subscription: saved, participantIds} = await response.json();
+    // Never re-enable an explicitly deleted subscription.
+    if (!saved || !participantIds?.length) return false;
+    const key = await fetchWithAuth('/api/notifications/vapid-key');
+    if (!key.ok) return false;
+    const expired = [404, 410].includes(saved.last_error_code);
+    const device = await ensurePushDevice(self.registration, await key.text(),
+        expired ? saved.endpoint : null);
+    const actual = device.toJSON();
+    if (saved.is_active && saved.endpoint === actual.endpoint &&
+        saved.keys.p256dh === actual.keys.p256dh && saved.keys.auth === actual.keys.auth) {
+        return true;
+    }
+    const result = await fetchWithAuth(url, {
+        method: 'POST',
+        body: JSON.stringify({subscription: actual, restoreId: saved.id,
+            previousEndpoint: saved.endpoint})
+    });
+    return result.ok;
 }
 
 

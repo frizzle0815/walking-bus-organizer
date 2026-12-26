@@ -216,6 +216,7 @@ class PushSubscription(db.Model):
         ).first()
 
     __table_args__ = (
+        db.UniqueConstraint('walking_bus_id', 'endpoint', name='uq_push_bus_endpoint'),
         db.UniqueConstraint('token_identifier', 'endpoint', name='uq_subscription_token_endpoint'),
     )
 

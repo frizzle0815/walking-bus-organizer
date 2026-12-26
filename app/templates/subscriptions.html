@@ -68,7 +68,9 @@
                                 {{ sub['platform'] }}
                             </td>
                             <td>
-                                {% if sub.is_active %}
+                                {% if not sub.session_valid %}
+                                    <span class="badge bg-secondary">Anmeldung abgelaufen</span>
+                                {% elif sub.is_active %}
                                     <span class="badge bg-success">
                                         <i class="fas fa-check-circle me-1"></i>
                                         Aktiv
@@ -186,7 +188,7 @@
                             <td>
                                 {% if log.participant_names %}
                                     {% for name in log.participant_names %}
-                                        <span class="badge bg-info me-1">{{ log.participant_name }}</span>
+                                        <span class="badge bg-info me-1">{{ name }}</span>
                                     {% endfor %}
                                 {% elif log.notification_type == 'broadcast' %}
                                     <span class="badge bg-warning">Broadcast</span>
@@ -199,7 +201,7 @@
                             </td>
                             <td>
                                 {% if log.attempted_send %}
-                                    <span class="badge bg-primary">Versendet</span>
+                                    <span class="badge bg-primary">Versand versucht</span>
                                 {% else %}
                                     <span class="badge bg-warning">Kein Versand notwendig</span>
                                 {% endif %}
@@ -207,9 +209,9 @@
                             <td>
                                 {% if log.attempted_send %}
                                     {% if log.success %}
-                                        <span class="badge bg-success">Erfolgreich (201)</span>
+                                        <span class="badge bg-success">Angenommen ({{ log.status_code }})</span>
                                     {% else %}
-                                        <span class="badge bg-danger">Fehler ({{ log.status_code }})</span>
+                                        <span class="badge bg-danger">Fehler ({{ log.status_code or 'Verbindung' }})</span>
                                     {% endif %}
                                 {% else %}
                                     <span class="badge bg-secondary">-</span>
@@ -219,14 +221,14 @@
                                 {{ log.platform }}
                             </td>
                             <td>
-                                {% if log.subscription %}
-                                    {% if log.subscription_deleted_at %}
-                                        <span class="badge bg-danger">Gelöscht am {{ log.subscription_deleted_at.strftime('%d.%m.%Y %H:%M') }}</span>
-                                    {% else %}
-                                        <span class="badge bg-success">Aktiv</span>
-                                    {% endif %}
-                                {% else %}
+                                {% if log.subscription_deleted_at %}
+                                    <span class="badge bg-danger">Gelöscht am {{ log.subscription_deleted_at.strftime('%d.%m.%Y %H:%M') }}</span>
+                                {% elif not log.subscription %}
                                     <span class="badge bg-danger">Gelöscht</span>
+                                {% elif not log.subscription.is_active %}
+                                    <span class="badge bg-warning text-dark">Pausiert</span>
+                                {% else %}
+                                    <span class="badge bg-success">Aktiv</span>
                                 {% endif %}
                             </td>
                             <td>

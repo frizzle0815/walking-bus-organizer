@@ -34,6 +34,9 @@ def cleanup_tokens(app):
     with app.app_context():
         disabled = cleanup_expired_auth_tokens()
         deleted = cleanup_old_tokens()
+        removed = PushService.cleanup_expired_subscriptions()
+        logger.info("Push-Abos gelöscht: %d", removed)
+        PushService.cleanup_old_logs()
         logger.info("Auth-Tokens deaktiviert: %d, gelöscht: %d", disabled, deleted)
 
 
@@ -270,7 +273,7 @@ def handle_test_notification(app, job_key):
     scheduled_time = datetime.now(pytz.timezone('Europe/Berlin')) + timedelta(minutes=2)
     
     # Create unique job ID
-    job_id = f"test_notification_{job_data['walking_bus_id']}_{int(time.time())}"
+    job_id = job_key
     
     # Schedule the job with token_identifier
     scheduler.add_job(
