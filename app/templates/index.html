@@ -23,6 +23,13 @@
 </div>
 
 <style>
+    .read-only .traffic-light, #calendar.read-only .calendar-day {
+        pointer-events: none;
+    }
+    .participant-item.saving .traffic-light {
+        opacity: .5;
+    }
+
         /* Prevent text selection for app like experience */
     *:not(input, textarea) {
         user-select: none; /* Prevent text selection */
@@ -817,15 +824,9 @@
 
 </style>
 
+<script src="/static/js/live-state.js"></script>
 <script>
     let currentParticipantId = null;
-    let lastUpdateTimestamp = 0;
-    const UPDATE_THRESHOLD = 1000; // Minimum time (ms) between updates
-    let globalEventSource = null;
-    const animationQueue = new Map(); // Store queues for each participant
-    let isStatusUpdateInProgress = false;
-    let isPageVisible = !document.hidden;
-    let isWalkingBusDay = false;
     let globalDailyStatus = null;
     const WEEKDAY_MAPPING = {
         0: 'monday',
@@ -862,24 +863,13 @@ const REASON_TYPES = {
 };
 
 
-const isCurrentDay = (dateStr) => dateStr === new Date().toISOString().split('T')[0];
-
-const checkTimePassed = (endTime) => {
-    if (!endTime) return false;
-    const [hours, minutes] = endTime.split(':').map(Number);
-    const endDateTime = new Date();
-    endDateTime.setHours(hours, minutes, 0);
-    const currentTime = new Date();    
-    return currentTime > endDateTime;
-};
-
-
+const isCurrentDay = date => date === live.snapshot?.today;
+const checkTimePassed = end => Boolean(end && serverTime > end + ':00');
 
 function createParticipantMap(stations) {
     const map = new Map();
     stations.forEach(station => {
         station.participants.forEach(participant => {
-            console.log(`[MAP] Processing participant ${participant.id}:`, participant);
             map.set(participant.id, {
                 id: participant.id,
                 name: participant.name,
@@ -930,158 +920,150 @@ function createReasonMap(stateReason, holidayData, isWalkingBusDay, scheduleData
 }
 
 
-document.addEventListener('DOMContentLoaded', async () => {
-    console.log('[INIT] Page loading started');
-    const loadingOverlay = document.getElementById('loading-overlay');
-    loadingOverlay.style.transition = 'opacity 0.3s ease-out';
+let calendarRequest = 0;
+let openDays;
+let pwaInitialized = false;
+let serverTime;
 
+function storeToday(snapshot) {
+    // The offline page only needs today's visible list, never tokens or notes.
     try {
-        // Only load critical data first
-        initializeSizeControls();
-        const initialData = await loadInitialData();
-        
-        // Hide loading overlay immediately after initial render
-        loadingOverlay.style.opacity = '0';
-        setTimeout(() => loadingOverlay.style.display = 'none', 300);
-
-        // Load remaining features in parallel after initial render
-        Promise.all([
-            initializeSSE(),
-            setupModalHandling(),
-            window.PWAManager.check()
-        ]).then(() => {
-            console.log('[INIT] All features initialized');
-        }).catch(error => {
-            console.warn('[INIT] Non-critical feature initialization error:', error);
-            // Don't show loading overlay for non-critical errors
-        });
-
+        const day = snapshot.days[snapshot.today];
+        localStorage.setItem('walkingBusToday', JSON.stringify({
+            owner: snapshot.owner, date: snapshot.today, timezone: snapshot.timezone,
+            stations: snapshot.stations.map(station => ({
+                name: station.name, arrival: station.arrival_time,
+                people: station.participants.map(p => ({
+                    name: p.name, active: day.isWalkingBusDay && day.participantStates[p.id],
+                    present: day.participantAttendance[p.id]
+                }))
+            }))
+        }));
     } catch (error) {
-        console.error('[INIT] Critical initialization error:', error);
-        showLoadingError(loadingOverlay);
-        SSE_updateConnectionStatus('disconnected');
+        console.warn(error);
+    }
+}
+
+function updateLocks() {
+    document.querySelectorAll('.participant-item').forEach(row => {
+        const id = Number(row.dataset.participantId);
+        const locked = !live.writable(id);
+        row.classList.toggle('read-only', locked);
+        row.classList.toggle('saving', live.pending.has(id));
+        row.querySelector('.status-button').disabled = locked || row.classList.contains('participant-status-disabled');
+        row.querySelector('.calendar-btn').disabled = !live.connection?.loaded;
+    });
+    document.getElementById('calendar').classList.toggle('read-only', !live.writable(currentParticipantId));
+}
+
+function showDay(date) {
+    const {days, stations, week} = live.snapshot;
+    const day = days[date];
+    if (!day) return;
+    globalDailyStatus = {
+        ...day, reason_type: day.stateReason,
+        reason: createReasonMap(day.stateReason, day.holidayData, day.isWalkingBusDay,
+                                isCurrentDay(date) ? day.schedule : null, day.reason)
+    };
+    window.appState = {stations, participants: createParticipantMap(stations),
+                       currentDate: date, weekOverview: week};
+    renderFullView(stations, globalDailyStatus, week);
+    updateLocks();
+}
+
+const live = new LiveState({
+    indicate(state) {
+        const icon = document.querySelector('.connection-indicator');
+        const spinner = state === 'saving' || state === 'reconnecting';
+        icon.className = 'fas connection-indicator ' + (spinner ? 'fa-spinner ' : 'fa-circle ') + state;
+        updateLocks();
+        if (state === 'disconnected') {
+            calendarRequest++;
+            if (live.snapshot || !navigator.onLine) document.getElementById('loading-overlay').style.display = 'none';
+        }
+    },
+    render(snapshot) {
+        const previous = window.appState?.currentDate;
+        const selected = snapshot.days[previous] ? previous : snapshot.today;
+        serverTime = snapshot.time;
+        showDay(selected);
+        storeToday(snapshot);
+        document.getElementById('loading-overlay').style.display = 'none';
+        if (!pwaInitialized) {
+            pwaInitialized = true;
+            window.PWAManager.check().catch(console.warn);
+            navigator.serviceWorker?.register('/offline-worker.js').catch(console.warn);
+        }
+    },
+    change(snapshot, event) {
+        if (event.date === snapshot.today) storeToday(snapshot);
+        if (event.date !== globalDailyStatus.currentDate) return;
+        const id = event.participant_id;
+        const row = document.querySelector('[data-participant-id="' + id + '"]');
+        if (row) {
+            updateParticipantStatusUI(row, calculateParticipantStatusState(id, globalDailyStatus));
+            updateStationStats(window.appState.participants.get(id).stationId);
+            updateTotalStats();
+            updateLocks();
+        }
+    },
+    clock(time) {
+        serverTime = time;
+        document.getElementById('current-time').textContent = time.slice(0, 5);
+        if (globalDailyStatus) updateTimeIcons(globalDailyStatus);
+    },
+    weather() {
+        updateWeatherDisplay();
+    },
+    refreshCalendar(event) {
+        const modal = document.getElementById('calendarModal');
+        if (modal.style.display !== 'block') return;
+        if (!window.appState.participants.has(currentParticipantId)) {
+            modal.style.display = 'none';
+            return;
+        }
+        if (event && event.participant_id !== currentParticipantId) return;
+        if (!event || !openDays) {
+            openCalendar(currentParticipantId);
+            return;
+        }
+        const day = openDays.find(d => d.date === event.date);
+        if (day) {
+            day.status = event.status_today;
+            day.version = event.version;
+            renderCalendar(openDays);
+            updateLocks();
+        }
     }
 });
 
-// Separate error handling
-function showLoadingError(overlay) {
-    overlay.innerHTML = `
-        <div class="spinner-container text-danger">
-            <i class="fas fa-exclamation-triangle fa-2x mb-3"></i>
-            <div>Fehler beim Laden der Daten</div>
-            <button onclick="location.reload()" class="btn btn-outline-danger mt-3">
-                Neu laden
-            </button>
-        </div>
-    `;
+document.addEventListener('DOMContentLoaded', () => {
+    initializeSizeControls();
+    setupModalHandling();
+    live.start();
+});
+
+function selectDay(date) {
+    if (date !== globalDailyStatus?.currentDate) showDay(date);
+}
+
+function toggleAttendance(id) {
+    const day = globalDailyStatus;
+    if (!isCurrentDay(day.currentDate) || !day.participantStates[id]) return;
+    live.save(id, '/api/attendance/' + id, {
+        date: day.currentDate, attendance: !day.participantAttendance[id], version: day.versions[id]
+    });
+}
+
+function toggleParticipation(id) {
+    const day = globalDailyStatus;
+    live.save(id, '/api/participation/' + id, {
+        date: day.currentDate, status: !day.participantStates[id], version: day.versions[id]
+    });
 }
 
 
-async function loadInitialData() {
-    console.log('[INITIAL_LOAD] Starting initial data load');
-
-    // Token validation
-    const token = await window.tokenManager.getToken();
-        if (!token) {
-            console.log('[INITIAL_LOAD] No auth token found, redirecting to login');
-            window.location.href = '/login';
-            return;
-        }
-    
-    console.log('[INITIAL_LOAD] Auth token verified, proceeding with data load');
-
-    const stationsContainer = document.getElementById('stations');
-    const tempContainer = document.createElement('div');
-    tempContainer.style.display = 'none';
-    document.body.appendChild(tempContainer);
-
-    try {
-        // Load all data in parallel
-        const [initialResponse, weekResponse, weatherResponse] = await Promise.all([
-            axios.get('/api/initial-load'),
-            axios.get('/api/week-overview'),
-            axios.get('/api/weather/get-calculations', {
-                params: { 
-                    date: new Date().toISOString().split('T')[0] 
-                }
-            })
-        ]);
-
-        axios.post('/api/weather/trigger-update')
-        .catch(error => console.error('[WEATHER] Update trigger failed:', error));
-        
-        const currentDate = new Date().toISOString().split('T')[0];
-        const dailyStatusResponse = await axios.get('/api/daily-status', {
-            params: { date: currentDate }
-        });
-
-        console.log('[LOAD] Daily status response:', dailyStatusResponse.data);
-        console.log('[LOAD] isWalkingBusDay before enhancement:', dailyStatusResponse.data.isWalkingBusDay);
-
-        // Use pre-calculated weather data directly
-        const weatherData = weatherResponse.data?.status === 'success' && weatherResponse.data?.data ? {
-            data: {
-                icon: weatherResponse.data.data.icon,
-                pop: weatherResponse.data.data.pop,
-                precipitation: weatherResponse.data.data.precipitation
-            }
-        } : null;
-
-        const enhancedDailyStatus = {
-            ...dailyStatusResponse.data,
-            weather: weatherData,
-            reason: createReasonMap(
-                dailyStatusResponse.data.stateReason,
-                dailyStatusResponse.data.holidayData,
-                dailyStatusResponse.data.isWalkingBusDay,
-                dailyStatusResponse.data.schedule,
-                dailyStatusResponse.data.reason
-            ),
-            reason_type: dailyStatusResponse.data.stateReason
-        };
-
-        console.log('[LOAD] Enhanced daily status:', enhancedDailyStatus);
-
-        window.appState = {
-            stations: initialResponse.data.stations,
-            participants: createParticipantMap(initialResponse.data.stations),
-            currentDate: dailyStatusResponse.data.currentDate,
-            weekOverview: weekResponse.data
-        };
-
-        // Set global daily status before rendering
-        globalDailyStatus = enhancedDailyStatus;
-
-        // Render everything into hidden container
-        await renderFullView(
-            window.appState.stations,
-            enhancedDailyStatus,
-            weekResponse.data,
-            tempContainer,
-        );
-
-        // Single DOM update with complete content
-        stationsContainer.replaceChildren(...tempContainer.children);
-
-        // Set selected day
-        const firstDayWrapper = stationsContainer.querySelector('.week .calendar-day-wrapper:first-child');
-        if (firstDayWrapper) {
-            firstDayWrapper.classList.add('selected-day');
-        }
-
-        return initialResponse.data;
-
-    } catch (error) {
-        console.error('[INITIAL_LOAD] Error:', error);
-        throw error;
-    } finally {
-        tempContainer.remove();
-    }
-}
-
-
-
-async function renderFullView(stations, dailyStatus, weekData, targetContainer = document.getElementById('stations')) {
+function renderFullView(stations, dailyStatus, weekData, targetContainer = document.getElementById('stations')) {
     // Pre-calculate stats
     const totalParticipants = stations.reduce((sum, station) =>
         sum + station.participants.length, 0);
@@ -1098,15 +1080,6 @@ async function renderFullView(stations, dailyStatus, weekData, targetContainer =
     const weekOverview = render_WeekOverview(weekData, dailyStatus.currentDate);
     const weekContainer = summaryCard.querySelector('.week-container');
     
-    // Add event delegation to week container
-    weekContainer.addEventListener('click', (e) => {
-        const wrapper = e.target.closest('.calendar-day-wrapper');
-        if (wrapper && !isSelectionInProgress) {
-            const dateStr = wrapper.querySelector('.calendar-day').dataset.date;
-            selectDay(dateStr);
-        }
-    });
-
     const currentDay = isCurrentDay(dailyStatus.currentDate);
     const timePassed = checkTimePassed(dailyStatus.schedule?.end);
     const effectiveWalkingBusDay = dailyStatus.isWalkingBusDay && !(timePassed && currentDay);
@@ -1247,16 +1220,12 @@ function hideCompanions() {
 
 // Berechnung des Status
 function calculateParticipantStatusState(participantId, dailyStatus) {
-    console.log('[STATUS][CALC] Processing participant:', participantId);
-    console.log('[STATUS][CALC] Daily status:', dailyStatus);
 
     if (!dailyStatus || !dailyStatus.participantStates) {
-        //console.log('[STATUS][CALC] Invalid dailyStatus object');
         return PARTICIPANT_STATES.DISABLED;
     }
 
     if (!dailyStatus.isWalkingBusDay) {
-        //console.log('[STATUS][CALC] Not a walking bus day');
         return PARTICIPANT_STATES.DISABLED;
     }
 
@@ -1272,19 +1241,16 @@ function calculateParticipantStatusState(participantId, dailyStatus) {
 
     if (!participantState) {
         const finalState = PARTICIPANT_STATES.INACTIVE;
-        console.log('[STATUS][CALC] Final state:', finalState);
         return finalState;
     }
 
     // Prüfe Anwesenheit nur für aktuellen Tag
     if (currentDay && dailyStatus.participantAttendance && dailyStatus.participantAttendance[participantId]) {
         const finalState = PARTICIPANT_STATES.ATTENDING;
-        console.log('[STATUS][CALC] Final state:', finalState);
         return finalState;
     }
 
     const finalState = PARTICIPANT_STATES.ACTIVE;
-    console.log('[STATUS][CALC] Final state:', finalState);
     return finalState;
 }
 
@@ -1292,8 +1258,6 @@ function calculateParticipantStatusState(participantId, dailyStatus) {
 
 // UI Updates für einzelnen Participant
 function updateParticipantStatusUI(participantElement, state) {
-    //console.log('[STATUS][UI] Updating UI for participant:', participantElement.dataset.participantId);
-    //console.log('[STATUS][UI] Applying state:', state);
 
     const icon = participantElement.querySelector('.traffic-light');
     const button = participantElement.querySelector('.status-button');
@@ -1312,7 +1276,6 @@ function updateParticipantStatusUI(participantElement, state) {
     
     switch(state) {
         case PARTICIPANT_STATES.ACTIVE:
-            //console.log('[STATUS][UI] Setting ACTIVE state');
             participantElement.classList.add('participant-status-active');
             icon.className = 'fas fa-walking traffic-light icon-active';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-success';
@@ -1330,7 +1293,6 @@ function updateParticipantStatusUI(participantElement, state) {
             break;
             
         case PARTICIPANT_STATES.ATTENDING:
-            //console.log('[STATUS][UI] Setting ATTENDING state');
             participantElement.classList.add('participant-status-attending');
             icon.className = 'fas fa-check traffic-light icon-attending';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-success';
@@ -1348,7 +1310,6 @@ function updateParticipantStatusUI(participantElement, state) {
             break;
             
         case PARTICIPANT_STATES.INACTIVE:
-            //console.log('[STATUS][UI] Setting INACTIVE state');
             participantElement.classList.add('participant-status-inactive');
             icon.className = 'fas fa-person traffic-light icon-inactive';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-danger';
@@ -1357,7 +1318,6 @@ function updateParticipantStatusUI(participantElement, state) {
             break;
             
         case PARTICIPANT_STATES.DISABLED:
-            //console.log('[STATUS][UI] Setting DISABLED state');
             participantElement.classList.add('participant-status-disabled');
             icon.className = 'fas fa-person traffic-light icon-disabled';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-secondary';
@@ -1404,112 +1364,6 @@ function setupModalHandling() {
 }
 
 
-// Funktion zum Auswählen eines Tages
-let isSelectionInProgress = false;
-
-async function selectDay(dateStr) {
-    if (isSelectionInProgress) return;
-    
-    console.log('[SELECT_DAY] Starting selection for date:', dateStr);
-    isSelectionInProgress = true;
-
-    const { allWrappers, loadingOverlay } = setupLoadingState(dateStr);
-    const stationsContainer = document.getElementById('stations');
-    const tempContainer = document.createElement('div');
-    tempContainer.style.display = 'none';
-    document.body.appendChild(tempContainer);
-    
-    try {
-        const [dailyStatusResponse, weatherResponse] = await Promise.all([
-            axios.get('/api/daily-status', { params: { date: dateStr } }),
-            fetch(`/api/weather/get-calculations?date=${dateStr}`).then(r => r.json())
-        ]);
-
-        const dailyStatus = {
-            ...dailyStatusResponse.data,
-            currentDate: dateStr,
-            weather: weatherResponse?.status === 'success' && weatherResponse?.data ? {
-                data: {
-                    icon: weatherResponse.data.icon,
-                    pop: Number(weatherResponse.data.pop),
-                    precipitation: Number(weatherResponse.data.precipitation)
-                }
-            } : null,
-            reason: createReasonMap(
-                dailyStatusResponse.data.stateReason,
-                dailyStatusResponse.data.holidayData,
-                dailyStatusResponse.data.isWalkingBusDay,
-                dailyStatusResponse.data.schedule,
-                dailyStatusResponse.data.reason
-            ),
-            reason_type: dailyStatusResponse.data.stateReason
-        };
-
-        await renderFullView(
-            window.appState.stations,
-            dailyStatus,
-            window.appState.weekOverview,
-            tempContainer
-        );
-
-        stationsContainer.replaceChildren(...tempContainer.children);
-
-        // Update all station stats after view is rendered
-        window.appState.stations.forEach(station => {
-            updateStationStats(station.id);
-        });
-        
-        // Update total stats
-        updateTotalStats();
-
-        // Update companions display for the selected day
-        updateCompanionsDisplay(dailyStatus);
-        
-
-
-    } catch (error) {
-        console.error('[SELECT_DAY] Error:', error);
-        showErrorMessage('Fehler beim Laden der Daten');
-    } finally {
-        tempContainer.remove();
-        loadingOverlay.remove();
-        allWrappers.forEach(wrapper => {
-            wrapper.style.pointerEvents = 'auto';
-        });
-        isSelectionInProgress = false;
-    }
-}
-
-
-
-function setupLoadingState(dateStr) {
-    // Disable day wrapper interactions
-    const allWrappers = document.querySelectorAll('.calendar-day-wrapper');
-    allWrappers.forEach(wrapper => {
-        wrapper.style.pointerEvents = 'none';
-        wrapper.classList.remove('selected-day');
-    });
-
-    // Create loading overlay
-    const loadingOverlay = document.createElement('div');
-    loadingOverlay.classList.add('loading-overlay');
-    loadingOverlay.innerHTML = `
-        <div class="spinner-border text-primary" role="status">
-            <span class="visually-hidden">Lade Daten...</span>
-        </div>
-    `;
-    document.body.appendChild(loadingOverlay);
-
-    // Update selected day visual
-    const selectedDay = document.querySelector(`[data-date="${dateStr}"]`);
-    if (selectedDay) {
-        selectedDay.closest('.calendar-day-wrapper').classList.add('selected-day');
-    }
-
-    return { allWrappers, loadingOverlay };
-}
-
-
 function updateHeaderAndAlerts(dailyStatus) {
     const summaryHeader = document.querySelector('.summary-header h5 span:first-child');
     if (summaryHeader) {
@@ -1518,16 +1372,9 @@ function updateHeaderAndAlerts(dailyStatus) {
     updateAlerts(dailyStatus.isWalkingBusDay, dailyStatus);
 }
 
-function cleanupLoadingState({ allWrappers, loadingOverlay }) {
-    allWrappers.forEach(wrapper => {
-        wrapper.style.pointerEvents = 'auto';
-    });
-    loadingOverlay.remove();
-    isSelectionInProgress = false;
-}
-
-
 async function openCalendar(participantId) {
+    const requestId = ++calendarRequest;
+    openDays = null;
     console.log('[CALENDAR] Opening calendar for participant:', participantId);
     currentParticipantId = participantId;
     const modal = document.getElementById('calendarModal');
@@ -1554,17 +1401,17 @@ async function openCalendar(participantId) {
     `;
 
     try {
-        // Fetch calendar data in background
-        const response = await axios.get(`/api/calendar-data/${participantId}`);
-        const calendarData = response.data;
-        
+        const calendarData = await live.request('/api/calendar-data/' + participantId);
+        if (requestId !== calendarRequest) return;
         // Replace loading spinner with calendar content
-        await renderCalendar(calendarData);
+        openDays = calendarData;
+        renderCalendar(calendarData);
+        updateLocks();
         
         console.log('[CALENDAR] Calendar loaded successfully');
     } catch (error) {
         console.error('[CALENDAR] Error loading calendar:', error);
-        // Show error state in modal
+        if (requestId !== calendarRequest) return;
         document.getElementById('calendar').innerHTML = `
             <div class="alert alert-danger m-3">
                 <i class="fas fa-exclamation-triangle me-2"></i>
@@ -1594,8 +1441,7 @@ function updateStationStats(stationId) {
         console.log('[STATS] Stats element not found for station:', stationId);
     }
 
-    // Update total stats
-    updateTotalStats();
+
 }
 
 
@@ -1609,347 +1455,6 @@ function updateTotalStats() {
     if (totalStats) {
         totalStats.textContent = `${activeParticipants} / ${totalParticipants}`;
     }
-}
-
-
-async function TEST_toggleParticipation(participantId, button) {
-    if (button.querySelector('.fa-spinner')) return;
-    
-    const selectedDate = document.querySelector('.week-container .selected-day')?.querySelector('.calendar-day')?.dataset.date;
-    
-    try {
-        const response = await axios.patch(`/api/participation/${participantId}`, {
-            date: selectedDate
-        });
-
-        if (response.data && response.status === 200) {
-            // Get fresh daily status
-            const dailyStatusResponse = await axios.get('/api/daily-status', {
-                params: { date: selectedDate }
-            });
-            
-            // Update UI with new status
-            updateAllParticipantStates(dailyStatusResponse.data);
-            
-            // Trigger SSE update
-            await axios.post('/api/trigger-update', { date: selectedDate });
-            await render_WeekOverview(selectedDate);
-        }
-    } catch (error) {
-        console.error('[TOGGLE] Error:', error);
-        showErrorMessage('Änderung konnte nicht gespeichert werden');
-    }
-}
-
-async function toggleAttendance(participantId, iconElement) {
-    // Get participant element directly
-    const participantElement = document.querySelector(`[data-participant-id="${participantId}"]`);
-    
-    if (!participantElement) {
-        console.error('[ATTENDANCE] Participant element not found');
-        return;
-    }
-
-    // Show spinner immediately for instant feedback
-    const originalIconClass = iconElement.className;
-    iconElement.className = 'fas fa-spinner fa-spin traffic-light icon-active';
-    console.log('[ATTENDANCE] Showing spinner immediately');
-
-    // Allow multiple concurrent requests for better responsiveness
-    console.log('[ATTENDANCE] Starting attendance toggle request');
-
-    // Get the currently displayed date from the UI
-    const selectedDateElement = document.querySelector('.week-container .selected-day .calendar-day');
-    const currentDisplayedDate = selectedDateElement ? selectedDateElement.dataset.date : new Date().toISOString().split('T')[0];
-    
-    console.log('[ATTENDANCE] Current displayed date:', currentDisplayedDate);
-    console.log('[ATTENDANCE] Today date:', new Date().toISOString().split('T')[0]);
-
-    // Nur für aktuellen Tag erlaubt
-    if (!isCurrentDay(currentDisplayedDate)) {
-        console.log('[ATTENDANCE] Attendance only for current day, displayed:', currentDisplayedDate);
-        iconElement.className = originalIconClass; // Restore icon
-        return;
-    }
-
-    // Load current daily status for the displayed date
-    let dailyStatus;
-    try {
-        const dailyStatusResponse = await axios.get('/api/daily-status', {
-            params: { date: currentDisplayedDate }
-        });
-        dailyStatus = dailyStatusResponse.data;
-        console.log('[ATTENDANCE] Loaded daily status for date:', currentDisplayedDate, dailyStatus);
-    } catch (error) {
-        console.error('[ATTENDANCE] Failed to load daily status:', error);
-        iconElement.className = originalIconClass; // Restore icon
-        return;
-    }
-
-    // Prüfe ob Walking Bus bereits vorbei ist
-    const isTimePassedForToday = dailyStatus.schedule?.end &&
-                               checkTimePassed(dailyStatus.schedule.end);
-    if (isTimePassedForToday) {
-        console.log('[ATTENDANCE] Walking Bus already passed');
-        iconElement.className = originalIconClass; // Restore icon
-        return;
-    }
-
-    // Prüfe ob Teilnehmer im korrekten Status ist (ACTIVE oder ATTENDING)
-    const participantState = calculateParticipantStatusState(participantId, dailyStatus);
-    console.log('[ATTENDANCE] Participant state for current displayed date:', participantState);
-    if (participantState !== PARTICIPANT_STATES.ACTIVE && participantState !== PARTICIPANT_STATES.ATTENDING) {
-        console.log('[ATTENDANCE] Participant not in correct state for attendance:', participantState);
-        iconElement.className = originalIconClass; // Restore icon
-        return;
-    }
-
-    // Store original state for potential rollback
-    const wasAttending = participantState === PARTICIPANT_STATES.ATTENDING;
-    
-    console.log('[ATTENDANCE] Starting try block, wasAttending:', wasAttending);
-    
-    try {
-        // Start visual animation - toggle between ACTIVE and ATTENDING
-        const newAttendingState = !wasAttending;
-        
-        console.log('[ATTENDANCE] About to update visual state, newAttendingState:', newAttendingState);
-        
-        // Immediately update visual state
-        participantElement.classList.remove('participant-status-active', 'participant-status-attending');
-        participantElement.classList.add(newAttendingState ? 'participant-status-attending' : 'participant-status-active');
-        
-        // Update icon immediately
-        const icon = participantElement.querySelector('.traffic-light');
-        icon.className = `fas traffic-light ${
-            newAttendingState ? 'fa-check icon-attending' : 'fa-walking icon-active'
-        }`;
-        
-        console.log('[ATTENDANCE] Visual state updated');
-
-        // Make API call
-        console.log('[ATTENDANCE] About to make API call');
-        const response = await axios.patch(`/api/attendance/${participantId}`, {}, {
-            timeout: 4000
-        });
-
-        console.log('[ATTENDANCE] API Response:', response.data);
-
-        // Update local and global state
-        if (!dailyStatus.participantAttendance) {
-            dailyStatus.participantAttendance = {};
-        }
-        dailyStatus.participantAttendance[participantId] = response.data.attendance;
-        
-        console.log('[ATTENDANCE] Updated local dailyStatus:', dailyStatus.participantAttendance);
-        
-        // Update global state if it's the same date
-        if (globalDailyStatus && globalDailyStatus.currentDate === currentDisplayedDate) {
-            if (!globalDailyStatus.participantAttendance) {
-                globalDailyStatus.participantAttendance = {};
-            }
-            globalDailyStatus.participantAttendance[participantId] = response.data.attendance;
-            console.log('[ATTENDANCE] Updated global dailyStatus:', globalDailyStatus.participantAttendance);
-        }
-        
-        // Update UI with final state (this will restore the correct icon)
-        const finalState = calculateParticipantStatusState(participantId, dailyStatus);
-        
-        // Update UI with final state
-        updateParticipantStatusUI(participantElement, finalState);
-
-        console.log('[ATTENDANCE] Attendance updated successfully');
-
-    } catch (error) {
-        console.error('[ATTENDANCE] Error updating attendance:', error);
-        
-        // Restore icon state on error  
-        iconElement.className = originalIconClass;
-        
-        // Revert visual state
-        const revertState = wasAttending ? PARTICIPANT_STATES.ATTENDING : PARTICIPANT_STATES.ACTIVE;
-        
-        // Revert UI state
-        updateParticipantStatusUI(participantElement, revertState);
-        
-        // Show error indication
-        const warningIcon = document.createElement('i');
-        warningIcon.classList.add('fas', 'fa-exclamation-triangle', 'warning-icon');
-        warningIcon.title = 'Änderung fehlgeschlagen. Bitte erneut versuchen.';
-        warningIcon.style.color = '#dc3545';
-        warningIcon.style.marginLeft = '5px';
-        iconElement.parentElement.appendChild(warningIcon);
-        
-        setTimeout(() => warningIcon.remove(), 5000);
-    }
-    
-    console.log('[ATTENDANCE] Toggle attendance completed');
-}
-
-
-
-async function toggleParticipation(participantId, button) {
-    const participantItem = document.querySelector(`[data-participant-id="${participantId}"]`);
-    const selectedDate = document.querySelector('.week-container .selected-day')?.querySelector('.calendar-day')?.dataset.date;
-    const stationId = participantItem.closest('[data-station-id]').dataset.stationId;
-
-    if (participantItem.dataset.updating === 'true') {
-        return;
-    }
-    participantItem.dataset.updating = 'true';
-    
-    const wasActive = participantItem.classList.contains('participant-status-active') || 
-                      participantItem.classList.contains('participant-status-attending');
-    const newStatus = !wasActive;
-    const originalButtonContent = wasActive ? '<i class="fas fa-check"></i>' : '<i class="fas fa-times"></i>';
-    const icon = participantItem.querySelector('.traffic-light');
-    const originalIconClass = icon.className;
-    
-    try {
-        // Immediately update visual state
-        participantItem.classList.remove('participant-status-active', 'participant-status-inactive', 'participant-status-attending');
-        participantItem.classList.add(newStatus ? 'participant-status-active' : 'participant-status-inactive');
-        
-        // Start animation
-        await animateStatusChange(participantItem, newStatus);
-        
-        // Update button appearance
-        button.className = `btn btn-sm rounded-pill status-button ${newStatus ? 'btn-outline-success' : 'btn-outline-danger'}`;
-        button.innerHTML = '<i class="fas fa-spinner fa-spin fa-sm"></i>';
-        
-        const response = await axios.patch(`/api/participation/${participantId}`, {
-            date: selectedDate
-        }, {
-            timeout: 4000
-        });
-
-        if (response.data && response.status === 200) {
-            // Update button content after success
-            button.innerHTML = newStatus ? '<i class="fas fa-check"></i>' : '<i class="fas fa-times"></i>';
-            
-            const dailyStatusResponse = await axios.get('/api/daily-status', {
-                params: { date: selectedDate }
-            });
-            
-            // Update global daily status to preserve attendance data
-            if (globalDailyStatus && globalDailyStatus.currentDate === selectedDate) {
-                globalDailyStatus = dailyStatusResponse.data;
-            }
-            
-            updateStationStats(stationId);
-            updateTotalStats();
-            
-            await axios.post('/api/trigger-update', {
-               type: 'PARTICIPANT_STATUS',
-                date: selectedDate
-            });
-        }
-    } catch (error) {
-        console.error('[TOGGLE] Error:', error);
-        
-        // Restore original button content
-        button.innerHTML = originalButtonContent;
-        button.className = `btn btn-sm rounded-pill status-button ${wasActive ? 'btn-outline-success' : 'btn-outline-danger'}`;
-        
-        // Revert visual state
-        icon.className = originalIconClass;
-        participantItem.classList.remove('participant-status-active', 'participant-status-inactive', 'participant-status-attending');
-        participantItem.classList.add(wasActive ? 'participant-status-active' : 'participant-status-inactive');
-        
-        // Show error indicators
-        const warningIcon = document.createElement('i');
-        warningIcon.classList.add('fas', 'fa-exclamation-triangle', 'warning-icon');
-        warningIcon.title = 'Änderung fehlgeschlagen. Bitte erneut versuchen.';
-        button.parentElement.insertBefore(warningIcon, button.parentElement.firstChild);
-
-        showErrorMessage('Änderung konnte nicht gespeichert werden');
-        setTimeout(() => warningIcon.remove(), 5000);
-    } finally {
-        participantItem.dataset.updating = 'false';
-    }
-}
-
-
-async function animateStatusChange(element, newStatus) {
-    return new Promise(resolve => {
-        const animationClass = newStatus ? 'inactive-to-active' : 'active-to-inactive';
-        const icon = element.querySelector('.traffic-light');
-        
-        // Update icon immediately with animation
-        icon.className = `fas traffic-light ${
-            newStatus ? 'fa-walking icon-active' : 'fa-person icon-inactive'
-        }`;
-
-        element.addEventListener('animationend', () => {
-            element.classList.remove(animationClass);
-            resolve();
-        }, {once: true});
-        
-        element.classList.add(animationClass);
-    });
-}
-
-async function animateAttendanceChange(element, newAttendingState) {
-    return new Promise(resolve => {
-        const animationClass = newAttendingState ? 'active-to-attending' : 'attending-to-active';
-        const icon = element.querySelector('.traffic-light');
-        
-        // Update classes immediately
-        element.classList.remove('participant-status-active', 'participant-status-attending');
-        element.classList.add(newAttendingState ? 'participant-status-attending' : 'participant-status-active');
-        
-        // Update icon immediately with animation
-        icon.className = `fas traffic-light ${
-            newAttendingState ? 'fa-check icon-active' : 'fa-walking icon-active'
-        }`;
-
-        element.addEventListener('animationend', () => {
-            element.classList.remove(animationClass);
-            resolve();
-        }, {once: true});
-        
-        element.classList.add(animationClass);
-    });
-}
-
-
-async function ALT_renderStations(stations, isWalkingBusDay, dailyStatus) {
-    console.log('[RENDER] Starting with daily status:', dailyStatus);
-    const stationsContainer = document.getElementById('stations');
-    stationsContainer.innerHTML = '';
-
-    // 1. Initial Rendering
-    const summaryCard = render_summaryCard(dailyStatus);
-    stationsContainer.appendChild(summaryCard);
-
-    const alertsContainer = render_alertsContainer(dailyStatus);
-    stationsContainer.appendChild(alertsContainer);
-
-    stations.forEach(station => {
-        const stationCard = render_stationCard(station, dailyStatus);
-        stationsContainer.appendChild(stationCard);
-    });
-
-    // 2. Post-Render Updates
-    // Update all participant states based on current daily status
-    updateAllParticipantStates(dailyStatus);
-    
-    // Update time indicators for each station
-    updateTimeIcons(dailyStatus);
-    
-    // Update header information and alert messages
-    updateHeaderAndAlerts(dailyStatus);
-    
-    // 3. Initial Week Overview
-    await render_WeekOverview(dailyStatus.currentDate);
-    
-    // 4. Update Statistics
-    stations.forEach(station => {
-        updateStationStats(station.id);
-    });
-    updateTotalStats();
-
-    console.log('[RENDER] Complete station render and updates finished');
 }
 
 
@@ -1979,6 +1484,7 @@ function render_summaryCard(dailyStatus, statsTotal) {
                         <span>${Number(dailyStatus.weather.data.precipitation).toFixed(2)}mm</span>
                     </span>
                 ` : `
+                    <img alt="" class="weather-icon" style="display:none">
                     <span class="badge bg-secondary text-light" id="weather-info">
                         Keine Wetter-Daten
                     </span>
@@ -2010,10 +1516,6 @@ function render_alertsContainer(dailyStatus, shouldBeHidden = true) {
     const container = document.createElement('div');
     container.id = 'alerts-container';
     container.innerHTML = `
-        <div id="connection-alert" class="alert alert-danger d-none" role="alert">
-            <i class="fas fa-exclamation-triangle me-2"></i>
-            Die Verbindung zum Server wurde unterbrochen.
-        </div>
         <div id="walkingbus-alert" class="alert alert-info ${shouldBeHidden ? 'd-none' : ''}" role="alert">
             <div class="d-flex align-items-center">
                 <i class="fas fa-info-circle me-2"></i>
@@ -2157,7 +1659,7 @@ function render_WeekOverview(weekData, selectedDate) {
     weekElement.className = 'week d-flex justify-content-between';
     
     // Ensure valid selectedDate
-    const currentSelectedDate = selectedDate || new Date().toISOString().split('T')[0];
+    const currentSelectedDate = selectedDate || live.snapshot.today;
 
     // Render each day
     weekData.forEach(dayData => {
@@ -2268,7 +1770,6 @@ function render_getDayLabel(dateStr) {
 }
 
 function render_handleDayClick(event) {
-    if (isSelectionInProgress) return;
     
     const wrapper = event.target.closest('.calendar-day-wrapper');
     if (!wrapper) return;
@@ -2290,126 +1791,9 @@ function formatServerDate(date) {
 }
 
 
-function createStationHeader(station, isWalkingBusDay) {
-            return `
-            <div class="station-header">
-                <h5 class="d-flex justify-content-between align-items-center mb-0">
-                    <span class="station-title">
-                        <i class="fas fa-bus-simple me-2"></i>
-                        ${station.name}
-                    </span>
-                    <div class="d-flex align-items-center gap-2">
-                        ${station.arrival_time ? 
-                            `<span class="badge bg-light text-dark time-badge" data-station-id="${station.id}">
-                                <i class="fas fa-clock"></i>
-                                <span class="ms-1">${station.arrival_time}</span>
-                            </span>`
-                            : ''}
-                        <span class="badge bg-light text-dark" id="stats-station-${station.id}">
-                            ${getStationStats(station)}
-                        </span>
-                    </div>
-                </h5>
-            </div>`;
-    }
-
-function getStationStats(station) {
-    const totalParticipants = station.participants.length;
-    const confirmedParticipants = isWalkingBusDay ? 
-        station.participants.filter(p => p.today_status).length : 0;
-    return `${confirmedParticipants} / ${totalParticipants}`;
-}
-
-async function createParticipantItem(participant, isWalkingBusDay) {
-    const item = document.createElement('li');
-    item.classList.add(
-        'list-group-item',
-        'py-1',
-        'd-flex',
-        'justify-content-between',
-        'align-items-center',
-        'participant-item'
-    );
-    
-    if (isWalkingBusDay) {
-        item.classList.add(participant.status ? 'participant-status-active' : 'participant-status-inactive');
-    } else {
-        item.classList.add('participant-status-disabled');
-    }
-    
-    item.dataset.participantId = participant.id;
-    return item;
-}
-
-
-function createNameSpan(participant, isWalkingBusDay) {
-    const nameSpan = document.createElement('span');
-    nameSpan.classList.add('text-truncate', 'me-2', 'participant-name');
-
-    const iconContainer = document.createElement('span');
-    iconContainer.classList.add('icon-container');
-
-    const currentIcon = document.createElement('i');
-    currentIcon.classList.add('fas', 'traffic-light', 'current-icon');
-
-    const nextIcon = document.createElement('i');
-    nextIcon.classList.add('fas', 'traffic-light', 'next-icon');
-
-    if (!isWalkingBusDay) {
-        currentIcon.classList.add('fa-person', 'icon-disabled');
-        nextIcon.classList.add('fa-person', 'icon-disabled');
-    } else {
-        currentIcon.classList.add(
-            participant.status ? 'fa-walking' : 'fa-person',
-            participant.status ? 'icon-active' : 'icon-inactive'
-        );
-        nextIcon.classList.add(
-            participant.status ? 'fa-person' : 'fa-walking',
-            participant.status ? 'icon-inactive' : 'icon-active'
-        );
-    }
-
-    iconContainer.appendChild(currentIcon);
-    iconContainer.appendChild(nextIcon);
-    nameSpan.appendChild(iconContainer);
-    nameSpan.appendChild(document.createTextNode(participant.name));
-    return nameSpan;
-}
-
-function createStatusButton(participant, isWalkingBusDay) {
-    const button = document.createElement('button');
-    button.classList.add(
-        'btn', 
-        'btn-sm', 
-        'rounded-pill', 
-        'status-button',
-        'touch-target'
-    );
-
-    button.onclick = (e) => {
-        e.preventDefault();
-        toggleParticipation(participant.id, button);
-    };
-
-    if (!isWalkingBusDay) {
-        button.classList.add('btn-outline-secondary', 'status-button-disabled');
-        button.innerHTML = '<i class="fas fa-times"></i>';
-        button.disabled = true;
-    } else {
-        // Use the status field from our API response
-        button.classList.add(participant.status ? 'btn-outline-success' : 'btn-outline-danger');
-        button.innerHTML = participant.status ? 
-            '<i class="fas fa-check"></i>' : 
-            '<i class="fas fa-times"></i>';
-    }
-
-    return button;
-}
-
-
 function updateTimeIcons(dailyStatus) {
-    const now = new Date();
-    const currentTime = now.getHours() * 60 + now.getMinutes();
+    const [hour, minute] = serverTime.split(':').map(Number);
+    const currentTime = hour * 60 + minute;
     
     // Force comparison with actual today's date, regardless of selection
     const isToday = isCurrentDay(dailyStatus.currentDate);
@@ -2438,7 +1822,7 @@ function updateTimeIcons(dailyStatus) {
 
 
 
-async function renderCalendar(calendarData) {
+function renderCalendar(calendarData) {
     console.log('[CALENDAR] Starting calendar render');
     
     if (!calendarData?.length) {
@@ -2452,7 +1836,7 @@ async function renderCalendar(calendarData) {
     // Build calendar structure
     calendar_renderHeader(calendar);
     
-    const calendarBounds = calendar_calculateBounds(calendarData[0].date);
+    const calendarBounds = new Date(calendarData[0].date);
     
     calendar_renderContent(calendar, calendarBounds, {
         calendarData,
@@ -2474,12 +1858,6 @@ function calendar_renderHeader(calendar) {
     calendar.appendChild(weekdayHeader);
 }
 
-function calendar_calculateBounds(firstDate) {
-    const startOfWeek = new Date(firstDate);
-    startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay() + 1);
-    return startOfWeek;
-}
-
 function calendar_renderContent(calendar, startOfWeek, config) {
 
 
@@ -2497,7 +1875,7 @@ function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
 
     for (let dayIndex = 0; dayIndex < 7; dayIndex++) {
         const currentDate = new Date(startOfWeek);
-        currentDate.setDate(startOfWeek.getDate() + (weekIndex * 7) + dayIndex);
+        currentDate.setUTCDate(startOfWeek.getUTCDate() + (weekIndex * 7) + dayIndex);
         const dateStr = currentDate.toISOString().split('T')[0];
 
         const dayDiv = calendar_createDayElement(
@@ -2514,16 +1892,10 @@ function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
 function calendar_createDayElement(dateStr, currentDate, calendarData, currentParticipantId) {
     const dayDiv = document.createElement('div');
     dayDiv.className = 'calendar-day';
-    dayDiv.textContent = currentDate.getDate();
+    dayDiv.textContent = currentDate.getUTCDate();
 
-    const dayData = calendarData.find(d => d.date === dateStr) || {
-        date: dateStr,
-        status: false,
-        is_schedule_day: currentDate.getDay() !== 0 && currentDate.getDay() !== 6,
-        is_past: currentDate < new Date(new Date().setHours(0,0,0,0)),
-        is_today: false
-    };
-
+    const dayData = calendarData.find(d => d.date === dateStr);
+    if (!dayData) return dayDiv;
     calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId);
     return dayDiv;
 }
@@ -2535,7 +1907,9 @@ function calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId)
         dayDiv.classList.add('day-gray');
     } else {
         dayDiv.classList.add(dayData.status ? 'day-green' : 'day-red');
-        dayDiv.onclick = () => toggleParticipationCalendar(currentParticipantId, dateStr, dayDiv);
+        dayDiv.onclick = () => live.save(currentParticipantId, '/api/calendar-status', {
+            participant_id: currentParticipantId, date: dateStr, status: !dayData.status, version: dayData.version
+        }, 'POST');
     }
 
     if (dayData.is_today) {
@@ -2543,150 +1917,6 @@ function calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId)
     }
 }
 
-
-async function toggleParticipationCalendar(participantId, dateString, dayDiv, selectedDate) {
-    console.log('[CALENDAR_TOGGLE] Starting toggle for date:', dateString);
-    
-    if (dayDiv.querySelector('.fa-spinner')) return;
-
-    const wasGreen = dayDiv.classList.contains('day-green');
-    const originalContent = dayDiv.textContent;
-    const currentlyDisplayedDate = document.querySelector('.week-container .selected-day')?.querySelector('.calendar-day')?.dataset.date;
-
-    calendar_updateDayVisualState(dayDiv, !wasGreen, true);
-
-    try {
-        const calendarResponse = await axios.post('/api/calendar-status', {
-            participant_id: participantId,
-            date: dateString,
-            status: !wasGreen
-        }, {
-            timeout: 4000
-        });
-
-        if (calendarResponse.data && calendarResponse.status === 200) {
-            dayDiv.textContent = originalContent;
-
-            // Update participant state in our central map
-            const participantData = window.appState.participants.get(participantId);
-            if (participantData) {
-                participantData.state = !wasGreen ? 
-                    PARTICIPANT_STATES.ACTIVE : 
-                    PARTICIPANT_STATES.INACTIVE;
-            }
-
-            // Trigger update for all clients
-            await axios.post('/api/trigger-update', {
-               type: 'PARTICIPANT_STATUS',
-                date: dateString
-            });
-            
-            // Update main view if needed
-            if (dateString === currentlyDisplayedDate) {
-                // Update statistics
-                const stationId = window.appState.participants.get(participantId).stationId;
-                updateStationStats(stationId);
-                updateTotalStats();
-            }
-            
-            // Update week overview with current date
-            // await render_WeekOverview(currentlyDisplayedDate);
-        }
-
-    } catch (error) {
-        console.error('[CALENDAR_TOGGLE] Error:', error);
-        calendar_handleToggleError(dayDiv, wasGreen, originalContent);
-    }
-}
-
-
-
-function calendar_updateDayVisualState(dayDiv, isActive, isLoading = false) {
-    dayDiv.classList.remove('day-green', 'day-red', 'gray');
-    dayDiv.classList.add(isActive ? 'day-green' : 'day-red');
-    
-    if (isLoading) {
-        dayDiv.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
-    }
-}
-
-function calendar_handleToggleError(dayDiv, wasGreen, originalContent) {
-    calendar_updateDayVisualState(dayDiv, wasGreen);
-    dayDiv.innerHTML = '<i class="fas fa-exclamation-triangle warning-icon"></i>';
-
-    const errorAlert = document.createElement('div');
-    errorAlert.classList.add(
-        'alert', 'alert-danger', 'position-fixed',
-        'bottom-0', 'start-50', 'translate-middle-x',
-        'm-3', 'z-index-top'
-    );
-    errorAlert.innerHTML = `
-        <i class="fas fa-exclamation-triangle me-2"></i>
-        Änderung konnte nicht gespeichert werden
-    `;
-    document.body.appendChild(errorAlert);
-
-    setTimeout(() => {
-        dayDiv.textContent = originalContent;
-        errorAlert.remove();
-    }, 5000);
-}
-
-
-function getWeekDayClass(day) {
-    const classes = [];
-    
-    // First determine background color
-    if (day.is_today && day.reason_type === 'TIME_PASSED') {
-        classes.push('day-gray');
-    } else if (!day.is_active && day.reason_type === 'MANUAL_OVERRIDE') {
-        classes.push('day-red');
-    } else if (!day.is_schedule_day || !day.is_active) {
-        classes.push('day-gray');
-    } else {
-        classes.push('day-green');
-    }
-    
-    // Add today marker if applicable
-    if (day.is_today) {
-        classes.push('day-today');
-    }
-    
-    return classes.join(' ');
-}
-
-
-function getDayLabel(dateStr) {
-    const days = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-    const date = new Date(dateStr);
-    return days[date.getDay()];
-}
-
-
-function createAlertsContainer(isWalkingBusDay, dailyStatus) {
-        const alertsContainer = document.createElement('div');
-        alertsContainer.id = 'alerts-container';
-        alertsContainer.innerHTML = `
-            <div id="connection-alert" class="alert alert-danger d-none" role="alert">
-                <i class="fas fa-exclamation-triangle me-2"></i>
-                Die Verbindung zum Server wurde unterbrochen. Die angezeigten Daten sind möglicherweise nicht aktuell.
-            </div>
-            <div id="walkingbus-alert" class="alert alert-info d-none" role="alert">
-                <div class="d-flex align-items-center">
-                    <i class="fas fa-info-circle me-2"></i>
-                    <span id="walkingbus-reason"></span>
-                </div>
-            </div>
-            <div id="note-alert" class="alert alert-warning d-none" role="alert">
-                <div class="d-flex align-items-center">
-                    <i class="fas fa-sticky-note me-2"></i>
-                    <span id="walkingbus-note"></span>
-                </div>
-            </div>
-        `;
-
-        return alertsContainer;
-    }
 
 // Helper function for alerts update
 function updateAlerts(isWalkingBusDay, dailyStatus) {
@@ -2784,266 +2014,15 @@ function initializeViewToggle() {
     });
 }
 
-let lastWeatherTimestamp = null;
-
-function initializeSSE() {
-    console.log('[SSE] Initializing server connection');
-    globalEventSource = new EventSource('/stream');
-    
-    globalEventSource.onopen = function() {
-        console.log('[SSE] Connection established');
-        SSE_updateConnectionStatus('connected');
-    };
-    
-    globalEventSource.onmessage = function(event) {
-        const data = JSON.parse(event.data);
-        console.log('[SSE] Received update:', data);
-
-        switch(data.type) {
-            case 'status_change':
-                SSE_handleStatusUpdate(data);
-                break;
-            case 'attendance_update':
-                SSE_handleAttendanceUpdate(data);
-                break;
-            case 'time_update':
-                SSE_updateTimeDisplay(data.time);
-                break;
-            case 'weather_update':
-                // Compare server timestamps instead of client time
-                if (data.timestamp !== lastWeatherTimestamp) {
-                    lastWeatherTimestamp = data.timestamp;
-                    console.log('[SSE] Processing weather update:', data.timestamp);
-                    const selectedDate = document.querySelector('.week-container .selected-day .calendar-day')?.dataset.date;
-                    if (selectedDate) {
-                        updateWeatherDisplay(selectedDate);
-                    }
-                } else {
-                    console.log('[SSE] Skipping duplicate weather update:', data.timestamp);
-                }
-                break;
-        }
-    };
-    
-    globalEventSource.onerror = SSE_handleError;
-}
-
-
-function SSE_handleStatusUpdate(data) {
-    const selectedDate = document.querySelector('.week-container .selected-day .calendar-day')?.dataset.date;
-    
-    // Only proceed if we're viewing the date that was updated
-    if (selectedDate === data.date) {
-        const participantStates = {};
-        data.stations.forEach(station => {
-            station.participants.forEach(participant => {
-                participantStates[participant.id] = participant.status;
-            });
-        });
-
-        const dailyStatus = {
-            currentDate: data.date,
-            participantStates: participantStates,
-            schedule: data.schedule,
-            isWalkingBusDay: data.isWalkingBusDay,
-            // Preserve existing attendance data
-            participantAttendance: globalDailyStatus?.participantAttendance || {}
-        };
-
-        updateAllParticipantStates(dailyStatus);
-        document.querySelectorAll('[data-station-id]').forEach(station => {
-            updateStationStats(station.dataset.stationId);
-        });
-        updateTotalStats();
-    }
-}
-
-function SSE_handleAttendanceUpdate(data) {
-    console.log('[SSE] Handling attendance update:', data);
-    
-    const selectedDate = document.querySelector('.week-container .selected-day .calendar-day')?.dataset.date;
-    
-    // Only proceed if we're viewing the current date
-    if (selectedDate === data.date) {
-        // Update global state
-        if (!globalDailyStatus.participantAttendance) {
-            globalDailyStatus.participantAttendance = {};
-        }
-        globalDailyStatus.participantAttendance[data.participant_id] = data.attendance;
-        
-        // Update UI by recalculating status
-        const participantElement = document.querySelector(`[data-participant-id="${data.participant_id}"]`);
-        if (participantElement) {
-            const newState = calculateParticipantStatusState(data.participant_id, globalDailyStatus);
-            updateParticipantStatusUI(participantElement, newState);
-        }
-    }
-}
-
-function SSE_updateTimeDisplay(time) {
-    const timeElement = document.getElementById('current-time');
-    if (timeElement && time !== timeElement.textContent) {
-        timeElement.textContent = time;
-    }
-}
-
-
-function SSE_handleError() {
-    console.log('[SSE] Connection error');
-    SSE_updateConnectionStatus('disconnected');
-    
-    const connectionAlert = document.getElementById('connection-alert');
-    if (connectionAlert) {
-        connectionAlert.classList.remove('d-none');
-    }
-}
-
-function SSE_updateConnectionStatus(status) {
-    const indicator = document.querySelector('.connection-indicator');
-    const connectionAlert = document.getElementById('connection-alert');
-    if (!indicator) return;
-
-    // Remove all possible states
-    indicator.classList.remove('connected', 'disconnected', 'reconnecting');
-    
-    // Update icon and class based on status
-    switch(status) {
-        case 'reconnecting':
-            indicator.classList.add('reconnecting');
-            indicator.className = 'fas fa-spinner connection-indicator reconnecting';
-            break;
-        case 'connected':
-            indicator.classList.add('connected');
-            indicator.className = 'fas fa-circle connection-indicator connected';
-            if (connectionAlert) {
-                    connectionAlert.classList.add('d-none');
-                }
-            break;
-        case 'disconnected':
-            indicator.classList.add('disconnected');
-            indicator.className = 'fas fa-circle connection-indicator disconnected';
-            break;
-    }
-}
-
-
-function showErrorMessage(message) {
-    const errorAlert = document.createElement('div');
-    errorAlert.classList.add(
-        'alert', 
-        'alert-danger', 
-        'position-fixed', 
-        'bottom-0', 
-        'start-50', 
-        'translate-middle-x', 
-        'm-3', 
-        'z-index-top'
-    );
-    errorAlert.innerHTML = `
-        <i class="fas fa-exclamation-triangle me-2"></i>
-        ${message}
-    `;
-    document.body.appendChild(errorAlert);
-    
-    setTimeout(() => errorAlert.remove(), 5000);
-}
-
-
-// Unified visibility and page show handling
-document.addEventListener('visibilitychange', () => {
-    isPageVisible = !document.hidden;
-
-    if (document.hidden) {
-        console.log('[SSE] Page hidden, closing connection');
-        if (globalEventSource) {
-            globalEventSource.close();
-        }
-    } else {
-        console.log('[SSE] Page visible, performing full reload');
-        
-        // Show reconnecting state immediately
-        SSE_updateConnectionStatus('reconnecting');
-
-        // Clear any existing alert
-        const connectionAlert = document.getElementById('connection-alert');
-        connectionAlert.classList.add('d-none');
-
-        const selectedDate = document.querySelector('.week-container .selected-day .calendar-day')?.dataset.date;
-        console.log('[VISIBILITY] Reloading data for date:', selectedDate);
-        
-        // First get the daily status for the selected date
-        axios.get('/api/daily-status', { params: { date: selectedDate } })
-            .then(dailyStatusResponse => {
-                // Enhance daily status with necessary data
-                const enhancedDailyStatus = {
-                    ...dailyStatusResponse.data,
-                    currentDate: selectedDate,
-                    reason: createReasonMap(
-                        dailyStatusResponse.data.stateReason,
-                        dailyStatusResponse.data.holidayData,
-                        dailyStatusResponse.data.isWalkingBusDay,
-                        dailyStatusResponse.data.schedule,
-                        dailyStatusResponse.data.reason
-                    ),
-                    reason_type: dailyStatusResponse.data.stateReason
-                };
-
-                // Now perform the full initial load with the correct status
-                return loadInitialData().then(() => {
-                    // Update stats with the enhanced daily status
-                    window.appState.stations.forEach(station => {
-                        updateStationStats(station.id, enhancedDailyStatus);
-                    });
-                    updateTotalStats(enhancedDailyStatus);
-                    updateCompanionsDisplay(enhancedDailyStatus);
-                    
-                    console.log('[RELOAD] Initial load complete');
-                    initializeSSE();
-                    
-                    // Set connection status to connected after successful reload
-                    SSE_updateConnectionStatus('connected');
-                });
-            })
-            .catch(error => {
-                console.error('[RELOAD] Error during reload:', error);
-                showErrorMessage('Fehler beim Neuladen der Daten');
-                // Set connection status to disconnected on error
-                SSE_updateConnectionStatus('disconnected');
-            });
-    }
-});
-
-
-
-// Keep pageshow handler for browser cache scenarios
-window.addEventListener('pageshow', (event) => {
-    if (event.persisted) {
-        // Show reconnecting state immediately when page is loaded from cache
-        SSE_updateConnectionStatus('reconnecting');
-
-        loadInitialData().then(() => {
-            console.log('[PAGESHOW] Initial load complete');
-            initializeSSE();
-            // Update to connected state after successful load
-            SSE_updateConnectionStatus('connected');
-        }).catch(error => {
-            console.error('[PAGESHOW] Error during reload:', error);
-            showErrorMessage('Fehler beim Neuladen der Daten');
-            // Update to disconnected state on error
-            SSE_updateConnectionStatus('disconnected');
-        });
-    }
-});
-
-
-async function updateWeatherDisplay(date) {
+async function updateWeatherDisplay() {
     try {
-        const formattedDate = date.includes('T') ? date.split('T')[0] : date;
-        console.log('[WEATHER] Updating display for date:', formattedDate);
-        
-        const response = await fetch(`/api/weather/get-calculations?date=${formattedDate}`);
-        const data = await response.json();
-        
+        const snapshot = live.snapshot;
+        const forecasts = await live.request('/api/weather/get-calculations');
+        if (snapshot !== live.snapshot) return;
+        for (const [date, day] of Object.entries(snapshot.days)) {
+            day.weather = forecasts[date];
+        }
+        const data = forecasts[globalDailyStatus.currentDate];
         const weatherInfo = document.getElementById('weather-info');
         const weatherIcon = document.querySelector('.weather-icon');
 

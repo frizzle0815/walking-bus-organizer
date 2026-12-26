@@ -1,0 +1,109 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const vm = require('node:vm');
+
+function setup() {
+    const streams = [], requests = [], states = [], listeners = {};
+    class EventSource {
+        static OPEN = 1;
+        static CLOSED = 2;
+        constructor() { streams.push(this); this.readyState = 1; }
+        close() { this.readyState = 2; }
+        emit(data) { this.onmessage({data: JSON.stringify(data)}); }
+    }
+    const document = {hidden: false, addEventListener(name, fn) { listeners[name] = fn; }};
+    const navigator = {onLine: true};
+    const context = {EventSource, document, window: document, navigator, console,
+        setTimeout() {}, clearTimeout() {}};
+    const LiveState = vm.runInNewContext(
+        readFileSync(join(__dirname, '../app/static/js/live-state.js'), 'utf8') + '\nLiveState', context);
+    const live = new LiveState({
+        indicate(state) { states.push(state); },
+        clock() {}, render() {}, refreshCalendar() {}, change() {}
+    });
+    live.request = (url, options) => new Promise((resolve, reject) => requests.push({url, options, resolve, reject}));
+    const snapshot = {today: '2026-03-19', busId: 7, revision: 1, week: [{date: '2026-03-19'}],
+        days: {'2026-03-19': {participantStates: {1:true}, participantAttendance: {}, versions:{1:0}}}};
+    const ready = {type:'ready', revision:1, date:snapshot.today, busId:7, time:'07:30:00'};
+    return {live, streams, requests, states, snapshot, ready, listeners, document, navigator};
+}
+
+test('Both snapshot and Redis confirmation are required, including after resume', async () => {
+    const {live, streams, requests, snapshot, ready, listeners, document} = setup();
+    live.start();
+    requests[0].resolve(snapshot);
+    await new Promise(setImmediate);
+    assert.equal(live.writable(1), false);
+    streams[0].emit(ready);
+    assert.equal(live.writable(1), true);
+    document.hidden = true;
+    listeners.visibilitychange();
+    assert.equal(live.writable(1), false);
+    document.hidden = false;
+    listeners.visibilitychange();
+    streams[1].emit(ready);
+    assert.equal(live.writable(1), false);
+    await live.save(1, '/api/attendance/1', {});
+    assert.equal(requests.length, 2);
+    requests[1].resolve(snapshot);
+    await new Promise(setImmediate);
+    assert.equal(live.writable(1), true);
+    live.connection.lastSignal -= 21000;
+    assert.equal(live.writable(1), false);
+});
+
+test('Missed events require a new snapshot, old stream cannot re-enable edits', async () => {
+    const {live, streams, requests, snapshot, ready} = setup();
+    const connected = live.connect();
+    streams[0].emit({...ready, revision:2});
+    requests[0].resolve(snapshot);
+    await connected;
+    assert.equal(streams.length, 2);
+    streams[0].emit(ready);
+    assert.equal(live.writable(1), false);
+    requests[1].resolve({...snapshot, revision:2});
+    streams[1].emit({...ready, revision:2});
+    await new Promise(setImmediate);
+    assert.equal(live.writable(1), true);
+    streams[1].emit({...ready, type:'heartbeat', revision:3});
+    assert.equal(live.writable(1), false);
+    assert.equal(requests.length, 3);
+});
+
+test('Double tap is blocked per row and a failed save is never queued', async () => {
+    const {live, streams, requests, states, snapshot, ready} = setup();
+    const connected = live.connect();
+    streams[0].emit(ready);
+    requests[0].resolve(snapshot);
+    await connected;
+    const save = live.save('1', '/api/attendance/1', {attendance:true});
+    await live.save(1, '/api/attendance/1', {attendance:true});
+    assert.equal(states.at(-1), 'saving');
+    assert.equal(live.writable(2), true);
+    assert.equal(requests.length, 2);
+    assert.equal(snapshot.days[snapshot.today].participantAttendance[1], undefined);
+    requests[1].reject(new Error('timeout'));
+    await save;
+    assert.equal(live.writable(1), false);
+    assert.equal(requests[2].url, '/api/live-state');
+    assert.equal(requests.filter(r => r.options).length, 1);
+});
+
+test('A delayed save response cannot undo a newer change from another device', async () => {
+    const {live, streams, requests, snapshot, ready} = setup();
+    const connected = live.connect();
+    streams[0].emit(ready);
+    requests[0].resolve(snapshot);
+    await connected;
+    const save = live.save(1, '/api/attendance/1', {attendance:true});
+    const result = {type:'change', participant_id:1, version:2, revision:2,
+        attendance:true, status_today:true, date:snapshot.today};
+    streams[0].emit(result);
+    streams[0].emit({...result, attendance:false, version:3, revision:3});
+    requests[1].resolve(result);
+    await save;
+    assert.equal(snapshot.days[snapshot.today].participantAttendance[1], false);
+    assert.equal(snapshot.revision, 3);
+});

@@ -256,8 +256,13 @@
         animation: none;
     }
 
+    .connection-indicator.saving {
+        color: #55b4ff;
+        animation: spin 1s infinite linear;
+    }
+
     .connection-indicator.reconnecting {
-        color: #ffc107; /* Bootstrap warning color */
+        color: #ff922b;
         animation: spin 1s infinite linear;
     }
 
@@ -640,7 +645,7 @@ function showUpdateNotification(version) {
 }
 
 
- navigator.serviceWorker.addEventListener('controllerchange', () => {
+ navigator.serviceWorker?.addEventListener('controllerchange', () => {
     console.log('[BASE.HTML][UPDATE] New service worker took control, reloading page');
     window.location.reload();
 });
@@ -939,7 +944,7 @@ async function updateNotificationIndicator() {
             const existingRegistration = await navigator.serviceWorker.getRegistration('/static/');
             let registration;
             
-            if (existingRegistration?.active) {
+            if (existingRegistration?.active && existingRegistration.scope === location.origin + '/static/') {
                 console.log('[BASE.HTML][SUB] Using existing active service worker');
                 registration = existingRegistration;
             } else {

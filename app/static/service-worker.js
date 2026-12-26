@@ -1,7 +1,7 @@
 const STATIC_CACHE = 'walking-bus-static-v1';
 
 importScripts('/static/js/push-device.js');
-const CACHE_VERSION = 'v37'; // Increment this when you update your service worker
+const CACHE_VERSION = 'v38'; // Increment this when you update your service worker
 
 const URLS_TO_CACHE = [
     '/static/icons/icon-192x192.png',
@@ -158,7 +158,7 @@ async function handleStatusToggle(data) {
         // Get current status first
         const currentStatusResponse = await fetchWithAuth(`/api/participation/${participantId}/status?date=${date}`);
         if (!currentStatusResponse.ok) throw new Error('Status nicht verfügbar');
-        const { status: actualCurrentStatus } = await currentStatusResponse.json();
+        const { status: actualCurrentStatus, version } = await currentStatusResponse.json();
         
         // Only update if current status doesn't match intended status
         if (actualCurrentStatus !== intendedStatus) {
@@ -169,19 +169,12 @@ async function handleStatusToggle(data) {
                 },
                 body: JSON.stringify({
                     date: date,
+                    version,
                     status: intendedStatus
                 })
             });
 
-            if (response.ok) {
-                await fetchWithAuth('/api/trigger-update', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ date: date })
-                });
-            } else {
+            if (!response.ok) {
                 throw new Error('Status update failed');
             }
         }

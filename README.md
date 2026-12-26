@@ -47,6 +47,7 @@ services:
       HOLIDAY_COUNTRY: ${HOLIDAY_COUNTRY}
       HOLIDAY_SUBDIVISION: ${HOLIDAY_SUBDIVISION}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+      WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
       WEATHER_LAT: ${WEATHER_LAT}
       WEATHER_LON: ${WEATHER_LON}
       VAPID_EMAIL: ${VAPID_EMAIL}
@@ -77,6 +78,7 @@ services:
       SECRET_KEY: ${SECRET_KEY}
       VAPID_EMAIL: ${VAPID_EMAIL}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+      WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
       WEATHER_LAT: ${WEATHER_LAT}
       WEATHER_LON: ${WEATHER_LON}
     volumes:
@@ -173,6 +175,7 @@ Unter **Environment variables** im Stack-Editor legst du die Variablen an. Die W
 | `HOLIDAY_SUBDIVISION` | Regionscode, zum Beispiel `NW` für Nordrhein-Westfalen. |
 | `OPENWEATHER_API_KEY` | Eigener API-Schlüssel; leer lassen, wenn kein Wetterdienst genutzt wird. |
 | `WEATHER_LAT`, `WEATHER_LON` | Breitengrad und Längengrad des eigenen Standorts. |
+| `WEATHER_UPDATE_INTERVAL_MINUTES` | Standard und Minimum 10 Minuten. In web und scheduler gleich setzen. |
 | `VAPID_EMAIL` | Kontaktadresse für Web-Push, z. B. `admin@example.org`. |
 | `AUTH_TOKEN_INACTIVITY_DAYS` | Tage ohne sichtbare Nutzung bis zur erneuten Anmeldung (Standard 45). |
 | `AUTH_TOKEN_RETENTION_DAYS` | Aufbewahrung ab Deaktivierung (Standard 90 Tage). Der Scheduler bereinigt beim Start und täglich um 03:00 Uhr deutscher Zeit. Beide Werte in web und scheduler gleich setzen. |
@@ -187,5 +190,12 @@ Klicke anschließend auf **Deploy the stack**. PostgreSQL und Redis sind hier nu
 
 ### 3. Anwendung öffnen
 
-Wenn alle Container laufen, erreichst du die Hauptanwendung unter `http://<IP-DER-DISKSTATION>:8111` und die Registrierungsanwendung unter `http://<IP-DER-DISKSTATION>:8112`. Für den öffentlichen Zugriff empfiehlt sich ein Reverse Proxy mit HTTPS;
+Wenn alle Container laufen, erreichst du die Hauptanwendung unter `http://<IP-DER-DISKSTATION>:8111` und die Registrierungsanwendung unter `http://<IP-DER-DISKSTATION>:8112`. Für den öffentlichen Zugriff empfiehlt sich ein Reverse Proxy mit HTTPS.
 
+### Live-Ansicht und Wetter
+
+Beim Öffnen und bei der Rückkehr zur App startet die Live-Verbindung parallel zum Abruf der nächsten sechs Tage. Grün bedeutet aktuell, Orange steht für den Abgleich, Rot für fehlende Verbindung und Blau für Speichern. Änderungen sind erst nach erfolgreichem Abgleich möglich. Bei unterbrochener Verbindung bleibt die Liste lesbar. Die PWA zeigt bei einem Offline-Neustart nach erfolgreicher Einrichtung den zuletzt gespeicherten Stand des heutigen Tages. Die Abmeldung löscht ihn.
+
+Der Reverse Proxy muss die Antworten von `/stream` ohne Pufferung weiterreichen. Der Server sendet alle zehn Sekunden ein Lebenszeichen. Nach zwanzig Sekunden ohne Signal sperrt die App Änderungen und verbindet sich erneut.
+
+Der Scheduler prüft beim Start und danach jede Minute, ob der nächste Abruf der [OpenWeather One Call API 3.0](https://openweathermap.org/api/one-call-3) fällig ist. Bei zehn Minuten Abstand sind das bis zu 144 Abrufe pro Tag und Installation für alle Busse zusammen. Der manuelle Abruf teilt sich das Limit über Redis. Bei gemeinsamem API-Schlüssel zählen die Abrufe aus Test- und Live-Umgebung zusammen. Ohne Schlüssel bleibt der Wetterdienst aus.

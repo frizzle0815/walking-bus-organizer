@@ -1,5 +1,5 @@
 from .. import WEEKDAY_MAPPING, get_current_time, get_current_date, TIMEZONE, redis_client
-from ..models import db, Weather, WeatherCalculation, WalkingBus, WalkingBusSchedule
+from ..models import db, Weather, WeatherCalculation, WalkingBusSchedule
 from datetime import datetime, timedelta, time, timezone
 from flask import current_app as app
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -128,7 +128,7 @@ WEATHER_ICON_MAP = {
 
 class WeatherService:
     RATE_LIMIT_KEY = "weather_api_last_call"
-    RATE_LIMIT_SECONDS = 120
+    MIN_INTERVAL = 600
 
     def __init__(self):
         self.api_key = os.environ.get('OPENWEATHER_API_KEY')
@@ -136,62 +136,20 @@ class WeatherService:
         self.lon = os.environ.get('WEATHER_LON')
         self.base_url = "https://api.openweathermap.org/data/3.0/onecall"
 
-    def can_fetch_weather(self):
-        """Check if enough time has passed since last API call"""
-        print("[WEATHER] Checking rate limit")
-        last_call = redis_client.get(self.RATE_LIMIT_KEY)
-        print(f"[WEATHER] Last call timestamp: {last_call}")
-        
-        # Always update timestamp when checking
-        current_timestamp = get_current_time().timestamp()
-        
-        if not last_call:
-            print("[WEATHER] No previous call found, setting initial timestamp")
-            redis_client.set(
-                self.RATE_LIMIT_KEY,
-                current_timestamp,
-                ex=self.RATE_LIMIT_SECONDS * 2
-            )
-            return True, 0
-        
-        last_call_time = datetime.fromtimestamp(float(last_call), tz=TIMEZONE)
-        time_passed = get_current_time() - last_call_time
-        seconds_remaining = max(0, self.RATE_LIMIT_SECONDS - time_passed.total_seconds())
-        print(f"[WEATHER] Time remaining: {seconds_remaining} seconds")
-        
-        can_fetch = time_passed.total_seconds() >= self.RATE_LIMIT_SECONDS
-        print(f"[WEATHER] Can fetch weather: {can_fetch}")
-        
-        # Update timestamp if we're allowing the fetch
-        if can_fetch:
-            redis_client.set(
-                self.RATE_LIMIT_KEY,
-                current_timestamp,
-                ex=self.RATE_LIMIT_SECONDS * 2
-            )
-        
-        return can_fetch, round(seconds_remaining)
+        try:
+            minutes = int(os.getenv('WEATHER_UPDATE_INTERVAL_MINUTES', '10'))
+        except ValueError:
+            minutes = 10
+        self.interval = max(self.MIN_INTERVAL, minutes * 60)
 
-    def update_last_fetch_time(self):
-        """Update the timestamp of last API call"""
-        current_timestamp = get_current_time().timestamp()
-        redis_client.set(
-            self.RATE_LIMIT_KEY,
-            current_timestamp,
-            ex=self.RATE_LIMIT_SECONDS * 2
-        )
-        # Notify frontend only here, after successful data processing
-        redis_client.publish('status_updates', json.dumps({
-            "type": "weather_update",
-            "timestamp": get_current_time().isoformat(),
-            "status": "success"
-        }))
+    def reserve_request(self):
+        # Shared by the scheduler and the manual button. Failed calls count too.
+        return redis_client.set(self.RATE_LIMIT_KEY, '1', nx=True, ex=self.interval)
 
     def fetch_weather_data(self):
         """Fetches weather data from OpenWeatherMap API with rate limiting"""
         app.logger.info("[WEATHER] Starting weather data fetch")
         
-        # Rate limiting check moved to update_weather()
         params = {
             'lat': self.lat,
             'lon': self.lon,
@@ -202,69 +160,51 @@ class WeatherService:
         }
         app.logger.debug(f"[WEATHER] Request parameters: lat={self.lat}, lon={self.lon}")
 
-        try:
-            app.logger.info("[WEATHER] Making API request")
-            response = requests.get(self.base_url, params=params)
-            response.raise_for_status()
-            app.logger.info("[WEATHER] API request successful")
-            return response.json()
-        except requests.RequestException as e:
-            app.logger.error(f"[WEATHER] Error fetching weather data: {str(e)}")
-            return None
-
-    def verify_weather_data_available(self, retries=3, delay=0.5):
-        """Verify weather data is available in database with retry mechanism"""
-        for attempt in range(retries):
-            count = Weather.query.count()
-            print(f"[WEATHER][VERIFY] Attempt {attempt + 1}: Found {count} records")
-            if count > 0:
-                return True
-            time.sleep(delay)
-        return False
+        response = requests.get(self.base_url, params=params, timeout=(5, 15))
+        if response.status_code == 429:
+            retry = response.headers.get('Retry-After', '')
+            try:
+                delay = int(retry)
+            except ValueError:
+                from email.utils import parsedate_to_datetime
+                try:
+                    delay = int(parsedate_to_datetime(retry).timestamp() - get_current_time().timestamp()) + 1
+                except (TypeError, ValueError, OverflowError):
+                    delay = 3600
+            redis_client.expire(self.RATE_LIMIT_KEY, max(self.interval, delay))
+        response.raise_for_status()
+        return response.json()
 
     def update_weather(self):
-        """Main function to fetch and store weather data"""
-        print("[WEATHER][UPDATE] Starting weather update process")
-        
+        if not (self.api_key and self.lat and self.lon):
+            return dict(success=False, skipped=True, message="Wetterdienst nicht konfiguriert")
         try:
-            # First cleanup old records
-            self.cleanup_old_records()
-            self.cleanup_old_calculations()
-
-            # Check rate limit
-            can_fetch, seconds_remaining = self.can_fetch_weather()
-            if not can_fetch:
-                return {
-                    "success": False, 
-                    "message": f"Rate limit in effect. Please wait {seconds_remaining} seconds"
-                }
-
-            # Fetch new data
+            if not self.reserve_request():
+                remaining = redis_client.ttl(self.RATE_LIMIT_KEY)
+                return dict(success=False, skipped=True, message=f"Nächster Abruf in {remaining} Sekunden")
             data = self.fetch_weather_data()
-            if not data:
-                return {"success": False, "message": "No data received from weather API"}
+            if not data.get('daily') or not data.get('hourly'):
+                return dict(success=False, message="Unvollständige Wetterdaten")
 
             # Process weather data
             records_to_save = []
-            print(f"[WEATHER][UPDATE] Processing new weather data")
             
             # Process minutely data
             if 'minutely' in data:
                 for minute in data['minutely']:
-                    local_timestamp = datetime.fromtimestamp(minute['dt'], tz=TIMEZONE)
+                    timestamp_utc = datetime.fromtimestamp(minute['dt'], tz=timezone.utc).replace(tzinfo=None)
                     weather = Weather(
-                        timestamp=local_timestamp,
+                        timestamp=timestamp_utc,
                         forecast_type='minutely',
                         precipitation=minute['precipitation'],
                         pop=1.0 if minute['precipitation'] > 0 else 0.0
                     )
                     records_to_save.append(weather)
-                print(f"[WEATHER][UPDATE] Processed {len(data['minutely'])} minutely records")
 
             # Process hourly data
             if 'hourly' in data:
                 for hour in data['hourly']:
-                    local_timestamp = datetime.fromtimestamp(hour['dt'], tz=TIMEZONE)
+                    timestamp_utc = datetime.fromtimestamp(hour['dt'], tz=timezone.utc).replace(tzinfo=None)
                     weather_code = str(hour['weather'][0]['id'])
                     is_night = hour['weather'][0]['icon'].endswith('n')
                     time_of_day = "night" if is_night else "day"
@@ -280,19 +220,18 @@ class WeatherService:
                     pop = 0.0 if total_precipitation == 0 else hour['pop']
 
                     weather = Weather(
-                        timestamp=local_timestamp,
+                        timestamp=timestamp_utc,
                         forecast_type='hourly',
                         total_precipitation=total_precipitation,
                         pop=pop,
                         weather_icon=icon_name
                     )
                     records_to_save.append(weather)
-                print(f"[WEATHER][UPDATE] Processed {len(data['hourly'])} hourly records")
 
             # Process daily data
             if 'daily' in data:
                 for day in data['daily']:
-                    local_timestamp = datetime.fromtimestamp(day['dt'], tz=TIMEZONE)
+                    timestamp_utc = datetime.fromtimestamp(day['dt'], tz=timezone.utc).replace(tzinfo=None)
                     weather_code = str(day['weather'][0]['id'])
                     icon_name = WEATHER_ICON_MAP['day'].get(weather_code, "clear-day")
 
@@ -302,278 +241,59 @@ class WeatherService:
                     pop = 0.0 if total_precipitation == 0 else day['pop']
 
                     weather = Weather(
-                        timestamp=local_timestamp,
+                        timestamp=timestamp_utc,
                         forecast_type='daily',
                         total_precipitation=total_precipitation,
                         pop=pop,
                         weather_icon=icon_name
                     )
                     records_to_save.append(weather)
-                print(f"[WEATHER][UPDATE] Processed {len(data['daily'])} daily records")
 
-            # Save weather records
-            if records_to_save:
-                print(f"[WEATHER][UPDATE] Merging {len(records_to_save)} total records")
-                for record in records_to_save:
-                    db.session.merge(record)
-                db.session.commit()
-                
-                # Verify database state
-                if self.verify_weather_data_available():
-                    self._verify_database_state()
-                    self.update_last_fetch_time()
-                    return {"success": True, "message": "Weather data updated successfully"}
-                return {"success": False, "message": "Weather data verification failed"}
-
-            return {"success": False, "message": "No weather records to save"}
-
-        except Exception as e:
-            print(f"[WEATHER][UPDATE] Error during update: {str(e)}")
+            # Keep raw forecasts and all buses' calculations in one transaction.
+            self.cleanup_old_records()
+            self.cleanup_old_calculations()
+            for record in records_to_save:
+                db.session.merge(record)
+            db.session.flush()
+            self.update_weather_calculations()
+            db.session.commit()
+        except requests.RequestException as exc:
+            # The request URL contains the API key.
+            code = exc.response.status_code if exc.response is not None else type(exc).__name__
+            return dict(success=False, message=f"OpenWeather nicht erreichbar ({code})")
+        except Exception:
             db.session.rollback()
-            return {"success": False, "message": f"Error during update: {str(e)}"}
+            app.logger.exception("Weather update failed")
+            return dict(success=False, message="Wetteraktualisierung fehlgeschlagen")
+
+        try:
+            redis_client.publish('weather_updates', json.dumps(dict(type='weather_update')))
+        except Exception:
+            app.logger.exception("Weather notification failed after commit")
+        return dict(success=True, message="Wetterdaten aktualisiert")
 
     def update_weather_calculations(self):
-        """Process and update weather calculations for all walking buses"""
-        print(f"[WEATHER][TIME] TIMEZONE setting: {TIMEZONE}")
-        print(f"[WEATHER][TIME] Current server time: {datetime.now()}")
-        print(f"[WEATHER][TIME] Current time in TIMEZONE: {datetime.now(TIMEZONE)}")
-        try:
-            calculations_to_save = []
-            buses = WalkingBus.query.all()
-            
-            print("[WEATHER][CALC] Starting calculations update")
-            
-            for bus in buses:
-                schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus.id).first()
-                if not schedule:
-                    print(f"[WEATHER][CALC] No schedule found for bus {bus.id}, skipping")
+        today = get_current_date()
+        for schedule in WalkingBusSchedule.query.all():
+            for offset in range(6):
+                date = today + timedelta(days=offset)
+                forecast = self.get_weather_for_timeframe(date, schedule, include_details=True)
+                if not forecast:
                     continue
-                    
-                print(f"[WEATHER][TIME] Bus {bus.id} schedule:")
-                print(f"[WEATHER][TIME] Start time: {schedule.monday_start} ({type(schedule.monday_start)})")
-                print(f"[WEATHER][TIME] End time: {schedule.monday_end} ({type(schedule.monday_end)})")
-                
-                weather_data = Weather.query.filter(
-                    Weather.timestamp >= datetime.now(TIMEZONE).astimezone(timezone.utc)
-                ).order_by(Weather.timestamp).limit(5).all()
-                
-                print("[WEATHER][TIME] Next 5 weather records:")
-                for record in weather_data:
-                    print(f"[WEATHER][TIME] - {record.timestamp} ({record.forecast_type})")
-
-
-                current_date = get_current_date()
-                
-                for i in range(6):
-                    target_date = current_date + timedelta(days=i)
-                    weather_data = self.get_weather_for_timeframe(target_date, schedule, include_details=True)
-                    
-                    if weather_data:
-                        calc = WeatherCalculation(
-                            walking_bus_id=bus.id,
-                            date=target_date,
-                            icon=weather_data['result']['icon'],
-                            precipitation=weather_data['result']['precipitation'],
-                            pop=weather_data['result']['pop'],
-                            calculation_type=weather_data['calculation_details']['coverage_type'],
-                            last_updated=get_current_time()
-                        )
-                        calculations_to_save.append(calc)
-
-            if calculations_to_save:
-                print(f"[WEATHER][CALC] Updating {len(calculations_to_save)} weather calculations")
-                for calc in calculations_to_save:
-                    stmt = pg_insert(WeatherCalculation).values(
-                        walking_bus_id=calc.walking_bus_id,
-                        date=calc.date,
-                        icon=calc.icon,
-                        precipitation=calc.precipitation,
-                        pop=calc.pop,
-                        calculation_type=calc.calculation_type,
-                        last_updated=calc.last_updated
-                    ).on_conflict_do_update(
-                        index_elements=['walking_bus_id', 'date'],
-                        set_=dict(
-                            icon=calc.icon,
-                            precipitation=calc.precipitation,
-                            pop=calc.pop,
-                            calculation_type=calc.calculation_type,
-                            last_updated=calc.last_updated
-                        )
-                    )
-                    db.session.execute(stmt)
-                
-                db.session.commit()
-                self._verify_calculations_state()
-                return {"success": True, "message": "Calculations updated successfully"}
-                
-            return {"success": False, "message": "No calculations to update"}
-
-        except Exception as e:
-            print(f"[WEATHER][CALC] Error updating calculations: {str(e)}")
-            db.session.rollback()
-            return {"success": False, "message": f"Error updating calculations: {str(e)}"}
-
-    def _verify_database_state(self):
-        """Helper method for database state verification"""
-        current_records = Weather.query.all()
-        verification = {
-            'minutely': [r for r in current_records if r.forecast_type == 'minutely'],
-            'hourly': [r for r in current_records if r.forecast_type == 'hourly'],
-            'daily': [r for r in current_records if r.forecast_type == 'daily']
-        }
-
-        print("[WEATHER] Database verification results:")
-        for forecast_type, records in verification.items():
-            print(f"[WEATHER] {forecast_type.capitalize()} records: {len(records)}")
-            if records:
-                latest = records[-1]
-                print(f"[WEATHER] Latest {forecast_type} record: {latest.timestamp}")
-                print(f"[WEATHER] Sample icon: {latest.weather_icon}")
-
-        total_saved = sum(len(records) for records in verification.values())
-        print(f"[WEATHER] Final database record count: {total_saved}")
-
-    def _verify_calculations_state(self):
-        """Verify the state of weather calculations"""
-        current_date = get_current_date()
-        calculations = WeatherCalculation.query.all()
-        buses = WalkingBus.query.count()
-        
-        # Count calculations for current date
-        current_date_calcs = [c for c in calculations if c.date == current_date]
-        
-        print("[WEATHER CALC] Weather calculations verification:")
-        print(f"[WEATHER CALC] Total calculations: {len(calculations)}")
-        print(f"[WEATHER CALC] Active walking buses: {buses}")
-        print(f"[WEATHER CALC] Calculations per bus: {len(calculations)/buses if buses > 0 else 0}")
-        print(f"[WEATHER CALC] Calculations for current date ({current_date}): {len(current_date_calcs)}")
-        
-        # Verify latest calculations
-        latest = WeatherCalculation.query.order_by(WeatherCalculation.last_updated.desc()).first()
-        if latest:
-            print(f"[WEATHER CALC] Latest calculation: {latest.date} for bus {latest.walking_bus_id}")
-            print(f"[WEATHER CALC] Calculation type: {latest.calculation_type}")
-
-    def process_minutely(self, minutely_data):
-        records = []
-        print(f"[WEATHER][MINUTELY] Processing {len(minutely_data)} records")
-        
-        updated = 0
-        created = 0
-        for minute in minutely_data:
-            local_timestamp = datetime.fromtimestamp(minute['dt'])
-            
-            # Suche existierenden Eintrag
-            existing = Weather.query.filter(
-                Weather.timestamp == local_timestamp,
-                Weather.forecast_type == 'minutely'
-            ).first()
-            
-            if existing:
-                # Update existierenden Eintrag
-                existing.precipitation = minute['precipitation']
-                existing.pop = 1.0 if minute['precipitation'] > 0 else 0.0
-                updated += 1
-            else:
-                # Erstelle neuen Eintrag
-                weather = Weather(
-                    timestamp=local_timestamp,
-                    forecast_type='minutely',
-                    precipitation=minute['precipitation'],
-                    pop=1.0 if minute['precipitation'] > 0 else 0.0
-                )
-                records.append(weather)
-                created += 1
-
-        print(f"[WEATHER][MINUTELY] Completed: {created} created, {updated} updated")
-        return records
-
-    def process_hourly(self, hourly_data):
-        records = []
-        app.logger.info(f"[WEATHER][HOURLY] Processing {len(hourly_data)} records")
-        
-        skipped = 0
-        for hour in hourly_data:
-            local_timestamp = datetime.fromtimestamp(hour['dt'])
-            
-            existing = Weather.query.filter(
-                Weather.timestamp == local_timestamp,
-                Weather.forecast_type == 'hourly'
-            ).first()
-            
-            if existing:
-                skipped += 1
-                continue
-
-            weather_code = str(hour['weather'][0]['id'])
-            is_night = hour['weather'][0]['icon'].endswith('n')
-            time_of_day = "night" if is_night else "day"
-            
-            icon_name = WEATHER_ICON_MAP[time_of_day].get(
-                weather_code,
-                "clear-night" if is_night else "clear-day"
-            )
-
-            rain = hour.get('rain', {}).get('1h', 0)
-            snow = hour.get('snow', {}).get('1h', 0)
-            total_precipitation = rain + snow
-            pop = 0.0 if total_precipitation == 0 else hour['pop']
-
-            weather = Weather(
-                timestamp=local_timestamp,
-                forecast_type='hourly',
-                total_precipitation=total_precipitation,
-                pop=pop,
-                weather_icon=icon_name
-            )
-            records.append(weather)
-
-        app.logger.info(f"[WEATHER][HOURLY] Completed: {len(records)} created, {skipped} skipped")
-        return records
-
-    def process_daily(self, daily_data):
-        records = []
-        app.logger.info(f"[WEATHER][DAILY] Processing {len(daily_data)} records")
-        
-        skipped = 0
-        for day in daily_data:
-            local_timestamp = datetime.fromtimestamp(day['dt'])
-            
-            existing = Weather.query.filter(
-                Weather.timestamp == local_timestamp,
-                Weather.forecast_type == 'daily'
-            ).first()
-            
-            if existing:
-                skipped += 1
-                continue
-            
-            weather_code = str(day['weather'][0]['id'])
-            icon_name = WEATHER_ICON_MAP['day'].get(weather_code, "clear-day")
-
-            rain = day.get('rain', 0)
-            snow = day.get('snow', 0)
-            total_precipitation = rain + snow
-            pop = 0.0 if total_precipitation == 0 else day['pop']
-
-            weather = Weather(
-                timestamp=local_timestamp,
-                forecast_type='daily',
-                total_precipitation=total_precipitation,
-                pop=pop,
-                weather_icon=icon_name
-            )
-            records.append(weather)
-
-        app.logger.info(f"[WEATHER][DAILY] Completed: {len(records)} created, {skipped} skipped")
-        return records
+                values = dict(icon=forecast['result']['icon'],
+                              precipitation=forecast['result']['precipitation'],
+                              pop=forecast['result']['pop'],
+                              calculation_type=forecast['calculation_details']['coverage_type'],
+                              last_updated=get_current_time())
+                statement = pg_insert(WeatherCalculation).values(
+                    walking_bus_id=schedule.walking_bus_id, date=date, **values)
+                db.session.execute(statement.on_conflict_do_update(
+                    index_elements=['walking_bus_id', 'date'], set_=values))
 
     def cleanup_old_records(self):
-        """Remove weather records older than 1 hour"""
-        cutoff_time = get_current_time() - timedelta(hours=12)
+        """Remove weather records older than 12 hours"""
+        cutoff_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=12)
         deleted_count = Weather.query.filter(Weather.timestamp < cutoff_time).delete()
-        db.session.commit()
         app.logger.info(f"[WEATHER][CLEANUP] Removed {deleted_count} weather records older than {cutoff_time}")
 
     def cleanup_old_calculations(self):
@@ -582,8 +302,7 @@ class WeatherService:
         deleted_count = WeatherCalculation.query.filter(
             WeatherCalculation.date < cutoff_date
         ).delete()
-        db.session.commit()
-        print(f"[WEATHER][CLEANUP] Removed {deleted_count} calculations older than {cutoff_date}")
+        app.logger.debug(f"[WEATHER][CLEANUP] Removed {deleted_count} calculations older than {cutoff_date}")
 
     def get_weather_for_timeframe(self, date, schedule, include_details=False):
         """Calculate weather data for a specific timeframe with daily fallback"""
@@ -592,10 +311,10 @@ class WeatherService:
         logger.info(f"[WEATHER][TIMEFRAME] Processing {date.strftime('%Y-%m-%d')} ({weekday})")
         
         is_active = getattr(schedule, weekday, False)
-        if not is_active:
+        if not is_active or not getattr(schedule, f"{weekday}_start") or not getattr(schedule, f"{weekday}_end"):
             logger.info(f"[WEATHER][TIMEFRAME] Schedule inactive, using daily data")
             daily_timestamp = datetime.combine(date, time(12, 0), tzinfo=TIMEZONE)
-            daily_timestamp_utc = daily_timestamp.astimezone(timezone.utc)
+            daily_timestamp_utc = daily_timestamp.astimezone(timezone.utc).replace(tzinfo=None)
             daily_record = Weather.query.filter(
                 Weather.timestamp == daily_timestamp_utc,
                 Weather.forecast_type == 'daily'
@@ -640,8 +359,8 @@ class WeatherService:
         logger.info(f"[WEATHER][TIMEFRAME] Time window: {start_datetime.strftime('%H:%M')} - {end_datetime.strftime('%H:%M')}")
 
         # Convert to UTC for consistent database query
-        start_datetime_utc = start_datetime.astimezone(timezone.utc)
-        end_datetime_utc = end_datetime.astimezone(timezone.utc)
+        start_datetime_utc = start_datetime.astimezone(timezone.utc).replace(tzinfo=None)
+        end_datetime_utc = end_datetime.astimezone(timezone.utc).replace(tzinfo=None)
         logger.info(f"[WEATHER][TIMEFRAME] Searching minutely records from {start_datetime_utc} to {end_datetime_utc} (UTC)")
         
         minutely_records = Weather.query.filter(
@@ -655,7 +374,7 @@ class WeatherService:
             
             hourly_start = start_datetime.replace(minute=0)
             hourly_record = Weather.query.filter(
-                Weather.timestamp == hourly_start,
+                Weather.timestamp == hourly_start.astimezone(timezone.utc).replace(tzinfo=None),
                 Weather.forecast_type == 'hourly'
             ).first()
             
@@ -691,8 +410,8 @@ class WeatherService:
         # Convert to UTC for consistent database query
         hourly_start = start_datetime.replace(minute=0)
         hourly_end = (end_datetime.replace(minute=0) + timedelta(hours=1))
-        hourly_start_utc = hourly_start.astimezone(timezone.utc)
-        hourly_end_utc = hourly_end.astimezone(timezone.utc)
+        hourly_start_utc = hourly_start.astimezone(timezone.utc).replace(tzinfo=None)
+        hourly_end_utc = hourly_end.astimezone(timezone.utc).replace(tzinfo=None)
         
         logger.info(f"[WEATHER][TIMEFRAME] Searching hourly records from {hourly_start_utc} to {hourly_end_utc} (UTC)")
         
@@ -712,7 +431,7 @@ class WeatherService:
                 hour_start = record.timestamp
                 logger.info(f"[WEATHER][HOURLY] Processing record: {record.timestamp} (tzinfo: {record.timestamp.tzinfo})")
                 if hour_start.tzinfo is None:
-                    hour_start = hour_start.replace(tzinfo=TIMEZONE)
+                    hour_start = hour_start.replace(tzinfo=timezone.utc).astimezone(TIMEZONE)
                     logger.info(f"[WEATHER][HOURLY] Added timezone: {hour_start}")
                 hour_end = hour_start + timedelta(hours=1)
                 
@@ -779,8 +498,8 @@ class WeatherService:
         # Search for daily record for the given date (convert to UTC)
         date_start = datetime.combine(date, time(0, 0), tzinfo=TIMEZONE)
         date_end = datetime.combine(date, time(23, 59, 59), tzinfo=TIMEZONE)
-        date_start_utc = date_start.astimezone(timezone.utc)
-        date_end_utc = date_end.astimezone(timezone.utc)
+        date_start_utc = date_start.astimezone(timezone.utc).replace(tzinfo=None)
+        date_end_utc = date_end.astimezone(timezone.utc).replace(tzinfo=None)
         
         daily_record = Weather.query.filter(
             Weather.timestamp.between(date_start_utc, date_end_utc),

@@ -12,6 +12,7 @@
                     }
                 });
 
+                if (!response.ok) throw new Error("Cookie check unavailable");
                 const data = await response.json();
                 
                 if (data.authenticated && data.auth_token) {
@@ -36,6 +37,7 @@
                         body: JSON.stringify({ token: localToken })
                     });
                     
+                    if (!backupResponse.ok) throw new Error("Token check unavailable");
                     const backupData = await backupResponse.json();
                     
                     if (backupData.success && backupData.auth_token) {
@@ -52,7 +54,7 @@
                 
             } catch (error) {
                 console.error('[AUTH.HTML] GetToken error:', error);
-                return null;
+                throw error;
             }
         }
 

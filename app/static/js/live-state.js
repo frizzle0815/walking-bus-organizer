@@ -1,0 +1,199 @@
+// A connection owns exactly one stream and one initial snapshot. A new
+// connection invalidates all callbacks from the previous page lifecycle.
+class LiveState {
+    constructor(view) {
+        this.view = view;
+        this.pending = new Set();
+        this.retryDelay = 750;
+        this.state = 'disconnected';
+    }
+
+    display(state) {
+        this.state = state;
+        this.view.indicate(state === 'connected' && this.pending.size ? 'saving' : state, this.pending);
+    }
+
+    writable(id) {
+        return this.state === 'connected' && !document.hidden && navigator.onLine &&
+            this.connection?.source.readyState === EventSource.OPEN &&
+            Date.now() - this.connection.lastSignal < 20000 && !this.pending.has(Number(id));
+    }
+
+    stop() {
+        clearTimeout(this.retry);
+        clearTimeout(this.watchdog);
+        this.connection?.source.close();
+        this.connection = null;
+        this.pending.clear();
+        this.display('disconnected');
+    }
+
+    retryLater(connection) {
+        if (this.connection !== connection) return;
+        this.stop();
+        if (navigator.onLine && !document.hidden) {
+            this.retry = setTimeout(() => this.connect(), this.retryDelay);
+            this.retryDelay = Math.min(10000, this.retryDelay * 2);
+        }
+    }
+
+    async request(url, options = {}) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+            const response = await fetch(url, {...options, cache: 'no-store', signal: controller.signal});
+            if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), {status: response.status});
+            return await response.json();
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    watch(connection) {
+        connection.lastSignal = Date.now();
+        clearTimeout(this.watchdog);
+        this.watchdog = setTimeout(() => this.retryLater(connection), 20000);
+    }
+
+    async connect() {
+        this.stop();
+        if (!navigator.onLine || document.hidden) return;
+        this.display('reconnecting');
+        const source = new EventSource('/stream');
+        const connection = {source, revision: 0};
+        this.connection = connection;
+        this.watch(connection);
+        source.onerror = () => {
+            if (this.connection !== connection) return;
+            // A 401 on the parallel GET can still restore the PWA cookie.
+            if (connection.loaded) this.retryLater(connection);
+            else this.display('disconnected');
+        };
+        source.onmessage = event => {
+            if (this.connection !== connection) return;
+            this.watch(connection);
+            try {
+                this.receive(connection, JSON.parse(event.data));
+            } catch (error) {
+                console.error(error);
+                this.retryLater(connection);
+            }
+        };
+        try {
+            const snapshot = await this.request('/api/live-state');
+            if (this.connection !== connection) return;
+            this.snapshot = snapshot;
+            this.view.render(snapshot);
+            connection.loaded = true;
+            if (source.readyState === EventSource.CLOSED) return this.retryLater(connection);
+            this.reconcile(connection);
+        } catch (error) {
+            if (this.connection !== connection) return;
+            if (error.status === 401) {
+                try {
+                    const token = await tokenManager.getToken();
+                    if (this.connection !== connection) return;
+                    if (!token || this.restored) {
+                        this.stop();
+                        localStorage.removeItem('walkingBusToday');
+                        location.replace('/login');
+                        return;
+                    }
+                    this.restored = true;
+                    return this.connect();
+                } catch (networkError) {
+                    console.warn(networkError);
+                }
+            }
+            console.warn(error);
+            this.retryLater(connection);
+        }
+    }
+
+    reconcile(connection) {
+        if (!connection.loaded || !connection.ready) return;
+        const {today, busId, revision, week, days} = this.snapshot;
+        // A commit between the GET and Redis subscription is included in ready.
+        if (busId !== connection.busId || today !== connection.date ||
+            revision < connection.revision ||
+            (days[today].schedule?.end && connection.time > days[today].schedule.end + ':00' &&
+             week[0].reason_type !== 'TIME_PASSED')) {
+            this.connect();
+            return;
+        }
+        if (this.state !== 'connected') {
+            this.retryDelay = 750;
+            this.restored = false;
+            this.display('connected');
+            this.view.refreshCalendar();
+        }
+    }
+
+    receive(connection, event) {
+        if (event.type === 'weather_update') {
+            if (connection.loaded) this.view.weather();
+            return;
+        }
+        connection.revision = Math.max(connection.revision, event.revision);
+        if (event.type === 'ready' || event.type === 'heartbeat') {
+            Object.assign(connection, {ready: true, busId: event.busId, date: event.date, time: event.time});
+            this.view.clock(event.time);
+        } else if (event.type === 'change' && connection.loaded) {
+            const snapshot = this.snapshot;
+            if (event.revision <= snapshot.revision) return;
+            // An idempotent response can reference a different, unseen write.
+            if (event.revision !== snapshot.revision + 1 || event.version !== event.revision) {
+                this.connect();
+                return;
+            }
+            snapshot.revision = event.revision;
+            const day = snapshot.days[event.date];
+            const id = event.participant_id;
+            if (day) {
+                const summary = snapshot.week.find(d => d.date === event.date);
+                if (summary.is_active) {
+                    summary.total_confirmed += Number(event.status_today) - Number(day.participantStates[id]);
+                }
+                day.participantStates[id] = event.status_today;
+                day.versions[id] = event.version;
+                if (event.date === snapshot.today) day.participantAttendance[id] = event.attendance;
+                this.view.change(snapshot, event);
+            }
+            this.view.refreshCalendar(event);
+        }
+        this.reconcile(connection);
+    }
+
+    async save(id, url, data, method = 'PATCH') {
+        id = Number(id);
+        if (!this.writable(id)) return;
+        const connection = this.connection;
+        this.pending.add(id);
+        this.display('connected');
+        try {
+            const result = await this.request(url, {
+                method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+            });
+            if (this.connection === connection) this.receive(connection, result);
+        } catch (error) {
+            // Never replay an ambiguous write. Reload the authoritative state.
+            if (this.connection === connection) this.connect();
+        } finally {
+            if (this.connection === connection) {
+                this.pending.delete(id);
+                this.display(this.state);
+            }
+        }
+    }
+
+    start() {
+        document.addEventListener('visibilitychange', () => document.hidden ? this.stop() : this.connect());
+        window.addEventListener('pagehide', () => this.stop());
+        window.addEventListener('pageshow', event => {
+            if (event.persisted && !this.connection) this.connect();
+        });
+        window.addEventListener('online', () => this.connect());
+        window.addEventListener('offline', () => this.stop());
+        this.connect();
+    }
+}

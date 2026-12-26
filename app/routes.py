@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from datetime import time as datetime_time
 from flask import (
     Blueprint, render_template, session, jsonify, 
-    request, Response, stream_with_context,
+    request, Response,
     send_from_directory, current_app, 
     redirect, url_for
 )
@@ -22,6 +22,7 @@ from .services.push_service import PushService
 from . import get_current_time, get_current_date, TIMEZONE, WEEKDAY_MAPPING
 from . import get_git_revision
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import selectinload
 from .auth import (
     require_auth, SECRET_KEY, is_ip_allowed, 
     record_attempt, get_remaining_lockout_time, 
@@ -473,7 +474,7 @@ def get_initial_load():
 
 def get_stations_data(walking_bus_id):
     """Helper function to get stations with participants"""
-    stations = (Station.query
+    stations = (Station.query.options(selectinload(Station.participants))
                .filter_by(walking_bus_id=walking_bus_id)
                .order_by(Station.position)
                .all())
@@ -492,81 +493,6 @@ def get_stations_data(walking_bus_id):
 
 
 
-def get_week_overview_data(walking_bus_id):
-    """Helper function to get week overview"""
-    today = get_current_date()
-    week_data = []
-    
-    for i in range(6):
-        current_date = today + timedelta(days=i)
-        is_active, reason, reason_type = check_walking_bus_day(
-            current_date,
-            include_reason=True,
-            walking_bus_id=walking_bus_id
-        )
-        
-        week_data.append({
-            'date': current_date.isoformat(),
-            'is_active': is_active,
-            'reason': reason,
-            'reason_type': reason_type,
-            'total_confirmed': calculate_total_confirmed(walking_bus_id, current_date, is_active)
-        })
-    
-    return week_data
-
-
-def calculate_total_confirmed(walking_bus_id, target_date, is_active):
-    """
-    Calculate total confirmed participants for a specific date
-    Args:
-        walking_bus_id: ID of the walking bus
-        target_date: Date to check
-        is_active: Whether walking bus operates on this date
-    Returns:
-        int: Number of confirmed participants
-    """
-    if not is_active:
-        return 0
-        
-    # Get all participants with stations
-    participants = Participant.query.filter(
-        Participant.walking_bus_id == walking_bus_id,
-        Participant.station_id.isnot(None)
-    ).all()
-    
-    # Get calendar entries for this date
-    calendar_entries = CalendarStatus.query.filter_by(
-        walking_bus_id=walking_bus_id,
-        date=target_date
-    ).all()
-    
-    # Create lookup dictionary for quick access
-    calendar_lookup = {entry.participant_id: entry.status for entry in calendar_entries}
-    
-    # Count confirmed participants
-    total_confirmed = 0
-    weekday = WEEKDAY_MAPPING[target_date.weekday()]
-    
-    for participant in participants:
-        # Check calendar override first, then default weekday setting
-        if participant.id in calendar_lookup:
-            if calendar_lookup[participant.id]:
-                total_confirmed += 1
-        elif getattr(participant, weekday, True):
-            total_confirmed += 1
-            
-    current_app.logger.debug(f"[TOTAL_CONFIRMED] Date: {target_date}, Active: {is_active}, Count: {total_confirmed}")
-    return total_confirmed
-
-
-
-########################################
-########################################
-
-
-
-
 # Station Routes
 @bp.route("/api/stations", methods=["GET"])
 @require_auth
@@ -581,7 +507,7 @@ def get_stations():
         target_date = get_current_date()
 
     # Get regular stations with eager loading of participants
-    stations = (Station.query
+    stations = (Station.query.options(selectinload(Station.participants))
                .filter_by(walking_bus_id=walking_bus_id)
                .order_by(Station.position)
                .all())
@@ -676,14 +602,14 @@ def create_station():
     data = request.get_json()
     
     # First update positions of existing stations to make room
-    existing_stations = Station.query.filter(Station.position >= 0).order_by(Station.position).all()
+    existing_stations = Station.query.filter_by(walking_bus_id=walking_bus_id).filter(Station.position >= 0).order_by(Station.position).all()
     for station in existing_stations:
         station.position += 1
     
     # Create new station at position 0
     new_station = Station(name=data['name'], position=0, walking_bus_id=walking_bus_id)
     db.session.add(new_station)
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     current_app.logger.info(f"Neue Haltestelle erstellt: {new_station.name} (ID: {new_station.id})")
     return jsonify({
@@ -720,7 +646,7 @@ def update_station(station_id):
             else:
                 station.arrival_time = None
                 
-        db.session.commit()
+        commit_bus_change(walking_bus_id)
         
         # Log the final state
         current_app.logger.info(f"Station updated - Name: {station.name}, Time: {station.arrival_time}")
@@ -740,7 +666,7 @@ def delete_station(station_id):
     station = Station.query.filter_by(id=station_id, walking_bus_id=walking_bus_id).first_or_404()
     
     db.session.delete(station)
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     return jsonify({"success": True})
 
 
@@ -820,7 +746,7 @@ def update_stations_order():
             if station_id in station_map:
                 station_map[station_id].position = station_data['position']
         
-        db.session.commit()
+        commit_bus_change(walking_bus_id)
         return jsonify({"success": True}), 200
     except Exception as e:
         db.session.rollback()
@@ -864,7 +790,7 @@ def create_participant():
     db.session.add(calendar_entry)
     
     new_participant.status_today = calendar_entry.status
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         "id": new_participant.id,
@@ -929,7 +855,7 @@ def update_participant(station_id, participant_id):
         if field in data:
             setattr(participant, field, data[field])
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     return jsonify({"success": True})
 
 
@@ -955,7 +881,7 @@ def delete_participant(participant_id):
         current_app.logger.info(f"Lösche Teilnehmer {name} (ID: {participant_id})")
         
         db.session.delete(participant)
-        db.session.commit()
+        commit_bus_change(walking_bus_id)
         return jsonify({"success": True})
         
     except Exception as e:
@@ -963,52 +889,92 @@ def delete_participant(participant_id):
         return jsonify({"error": str(e)}), 500
 
 
+def publish_change(bus_id, data):
+    try:
+        redis_client.publish(f'walking_bus_{bus_id}_updates', json.dumps(data))
+    except Exception:
+        # Heartbeats also carry the DB revision so clients can recover.
+        current_app.logger.exception("Live update failed after commit")
+
+
+def commit_bus_change(bus_id):
+    """Changes to the roster, schedule or notes require a fresh snapshot."""
+    revision = db.session.execute(
+        db.update(WalkingBus).where(WalkingBus.id == bus_id)
+        .values(revision=WalkingBus.revision + 1).returning(WalkingBus.revision)
+    ).scalar_one()
+    db.session.commit()
+    publish_change(bus_id, dict(type='refresh', revision=revision))
+
+
+def save_participant_status(participant_id, *, attendance=False):
+    data = request.get_json(silent=True) or {}
+    field = 'attendance' if attendance else 'status'
+    if not isinstance(data, dict) or type(data.get(field)) is not bool:
+        return jsonify(error="Ungültiger Status"), 400
+    try:
+        date = datetime.strptime(data['date'], '%Y-%m-%d').date()
+    except (ValueError, KeyError, TypeError):
+        return jsonify(error="Ungültiges Datum"), 400
+
+    bus_id = get_current_walking_bus_id()
+    # Serialize even the first write to an as yet missing calendar entry.
+    bus = WalkingBus.query.filter_by(id=bus_id).populate_existing().with_for_update().first_or_404()
+    participant = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
+    today = get_current_date()
+    # Existing notification actions can also be used before a schedule is set.
+    active, _, reason = check_walking_bus_day(date, include_reason=True, walking_bus_id=bus_id)
+    legacy_action = not attendance and 'version' not in data and reason == 'NO_SCHEDULE'
+    if date < today or (attendance and date != today) or not (active or legacy_action):
+        return jsonify(error="Tag nicht verfügbar"), 409
+    if date == today:
+        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
+        end = getattr(schedule, f"{WEEKDAY_MAPPING[date.weekday()]}_end", None)
+        if end and get_current_time().time() > end:
+            return jsonify(error="Fahrt beendet"), 409
+
+    entry = CalendarStatus.query.filter_by(
+        participant_id=participant_id, date=date, walking_bus_id=bus_id
+    ).order_by(CalendarStatus.id).first()
+    status = entry.status if entry else getattr(participant, WEEKDAY_MAPPING[date.weekday()])
+    present = bool(entry and entry.attendance)
+    version = entry.revision if entry else 0
+    if attendance and not status:
+        return jsonify(error="Teilnehmer ist abgemeldet"), 409
+
+    changed = data[field] != (present if attendance else status)
+    if changed and data.get('version', version) != version:
+        return jsonify(error="Status wurde bereits geändert"), 409
+    if changed:
+        if not entry:
+            entry = CalendarStatus(participant_id=participant_id, date=date, walking_bus_id=bus_id,
+                                   status=status, attendance=False, is_manual_override=False)
+            db.session.add(entry)
+        if attendance:
+            entry.attendance = data[field]
+        else:
+            entry.status = data[field]
+            entry.is_manual_override = True
+            entry.attendance = False
+            if date == today:
+                participant.status_today = entry.status
+        bus.revision += 1
+        entry.revision = bus.revision
+
+    result = dict(success=True, type='change', participant_id=participant_id, date=date.isoformat(),
+                  status_today=entry.status if entry else status,
+                  attendance=bool(entry and entry.attendance),
+                  version=entry.revision if entry else 0, revision=bus.revision)
+    db.session.commit()
+    if changed:
+        publish_change(bus_id, result)
+    return jsonify(result)
+
+
 @bp.route("/api/participation/<int:participant_id>", methods=["PATCH"])
 @require_auth
 def toggle_participation(participant_id):
-    walking_bus_id = get_current_walking_bus_id()
-    data = request.get_json()
-    target_date = datetime.strptime(data['date'], '%Y-%m-%d').date() if data.get('date') else get_current_date()
-    
-    participant = Participant.query.filter_by(
-        id=participant_id,
-        walking_bus_id=walking_bus_id
-    ).first_or_404()
-    
-    calendar_entry = CalendarStatus.query.filter_by(
-        participant_id=participant_id,
-        date=target_date,
-        walking_bus_id=walking_bus_id
-    ).first()
-
-    previous = calendar_entry.status if calendar_entry else getattr(participant, WEEKDAY_MAPPING[target_date.weekday()], True)
-    new_status = data.get('status', not previous)
-    if type(new_status) is not bool:
-        return jsonify(error="Ungültiger Status"), 400
-    
-    if calendar_entry:
-        calendar_entry.status = new_status
-        calendar_entry.is_manual_override = True
-    else:
-        calendar_entry = CalendarStatus(
-            participant_id=participant_id,
-            date=target_date,
-            status=new_status,
-            is_manual_override=True,
-            walking_bus_id=walking_bus_id
-        )
-        db.session.add(calendar_entry)
-
-    if target_date == get_current_date():
-        participant.status_today = new_status
-    
-    db.session.commit()
-    
-    return jsonify({
-        "status_today": new_status,
-        "participant_id": participant.id,
-        "date": target_date.isoformat()
-    })
+    return save_participant_status(participant_id)
 
 
 @bp.route("/api/participant/<int:participant_id>/weekday-status/<string:weekday>")
@@ -1028,59 +994,7 @@ def get_participant_weekday_status(participant_id, weekday):
 @bp.route("/api/attendance/<int:participant_id>", methods=["PATCH"])
 @require_auth
 def toggle_attendance(participant_id):
-    walking_bus_id = get_current_walking_bus_id()
-    current_date = get_current_date()
-    
-    # Nur für aktuellen Tag möglich
-    participant = Participant.query.filter_by(
-        id=participant_id,
-        walking_bus_id=walking_bus_id
-    ).first_or_404()
-    
-    # Prüfe ob Teilnehmer heute zugesagt hat
-    calendar_entry = CalendarStatus.query.filter_by(
-        participant_id=participant_id,
-        date=current_date,
-        walking_bus_id=walking_bus_id
-    ).first()
-    
-    # Bestimme den aktuellen Teilnahme-Status
-    current_participation = calendar_entry.status if calendar_entry else getattr(
-        participant, WEEKDAY_MAPPING[current_date.weekday()], True
-    )
-    
-    # Nur für Teilnehmer die zugesagt haben
-    if not current_participation:
-        return jsonify({"error": "Anwesenheit kann nur für teilnehmende Personen geändert werden"}), 400
-    
-    # Erstelle Calendar Entry wenn nicht vorhanden
-    if not calendar_entry:
-        calendar_entry = CalendarStatus(
-            participant_id=participant_id,
-            date=current_date,
-            status=True,  # Implizit durch Teilnahme
-            is_manual_override=False,
-            attendance=False,
-            walking_bus_id=walking_bus_id
-        )
-        db.session.add(calendar_entry)
-    
-    # Toggle Anwesenheit
-    calendar_entry.attendance = not calendar_entry.attendance
-    db.session.commit()
-    
-    # Redis Event senden
-    redis_client.publish(f'walking_bus_{walking_bus_id}_attendance', json.dumps({
-        'participant_id': participant_id,
-        'attendance': calendar_entry.attendance,
-        'date': current_date.isoformat()
-    }))
-    
-    return jsonify({
-        "attendance": calendar_entry.attendance,
-        "participant_id": participant.id,
-        "date": current_date.isoformat()
-    })
+    return save_participant_status(participant_id, attendance=True)
 
 
 @bp.route("/api/participation/<int:participant_id>/status")
@@ -1093,146 +1007,123 @@ def get_participant_current_status(participant_id):
     participant = Participant.query.filter_by(id=participant_id, walking_bus_id=walking_bus_id).first_or_404()
     entry = CalendarStatus.query.filter_by(
         participant_id=participant_id, date=target_date, walking_bus_id=walking_bus_id
-    ).first()
-    return jsonify(status=entry.status if entry else getattr(participant, WEEKDAY_MAPPING[target_date.weekday()]))
+    ).order_by(CalendarStatus.id).first()
+    return jsonify(status=entry.status if entry else getattr(participant, WEEKDAY_MAPPING[target_date.weekday()]),
+                   version=entry.revision if entry else 0)
 
 
 #################################
 #################################
+
+def build_days(bus_id, dates, now):
+    """Load a single day or the mobile six-day view with a fixed set of queries."""
+    today = now.date()
+    bus = db.session.get(WalkingBus, bus_id)
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
+    participants = Participant.query.filter_by(walking_bus_id=bus_id).all()
+    companions = Companion.query.filter_by(walking_bus_id=bus_id).all()
+    custom = {}
+    for plan in CompanionCustomSchedule.query.filter_by(walking_bus_id=bus_id, is_active=True):
+        custom.setdefault(plan.companion_id, []).append(plan)
+
+    def for_dates(model):
+        return model.query.filter_by(walking_bus_id=bus_id).filter(model.date.in_(dates))
+
+    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date <= max(dates),
+                                          SchoolHoliday.end_date >= min(dates)).all()
+    overrides = {o.date: o for o in for_dates(WalkingBusOverride)}
+    notes = {n.date: n.note for n in for_dates(DailyNote)}
+    assignments = {(a.date, a.companion_id): a for a in for_dates(CompanionSchedule)}
+    entries = {(e.date, e.participant_id): e for e in for_dates(CalendarStatus).order_by(CalendarStatus.id.desc())}
+    days, week = {}, []
+    for date in dates:
+        key = date.isoformat()
+        weekday = WEEKDAY_MAPPING[date.weekday()]
+        start = getattr(schedule, f'{weekday}_start', None)
+        end = getattr(schedule, f'{weekday}_end', None)
+        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
+        override = overrides.get(date)
+        if override:
+            active, reason, kind = override.is_active, override.reason, 'MANUAL_OVERRIDE'
+        else:
+            active, reason, kind = base_day_status(date, schedule, holiday, True)
+
+        states, attendance, versions = {}, {}, {}
+        for person in participants:
+            entry = entries.get((date, person.id))
+            states[person.id] = entry.status if entry else getattr(person, weekday)
+            versions[person.id] = entry.revision if entry else 0
+            if date == today:
+                attendance[person.id] = bool(entry and entry.attendance)
+
+        scheduled = []
+        for person in companions:
+            assignment = assignments.get((date, person.id))
+            if assignment:
+                include = assignment.is_scheduled
+            else:
+                include = (getattr(person, weekday) and not person.is_substitute) or any(
+                    plan.is_date_scheduled(date) for plan in custom.get(person.id, ()))
+            if include:
+                scheduled.append(dict(id=person.id, name=person.name, is_substitute=person.is_substitute,
+                                      is_manual=bool(assignment and assignment.is_manual_override)))
+
+        minimum = bus.min_companions or 0
+        days[key] = dict(
+            currentDate=key, isWalkingBusDay=active, stateReason=kind, reason=reason,
+            holidayData=dict(name=holiday.name, start_date=holiday.start_date.isoformat(),
+                             end_date=holiday.end_date.isoformat()) if holiday else None,
+            note=notes.get(date), schedule=dict(start=start and start.strftime('%H:%M'),
+                                               end=end and end.strftime('%H:%M')) if schedule else None,
+            participantStates=states, participantAttendance=attendance, versions=versions,
+            companions=scheduled, minCompanions=minimum, companionsWarning=active and len(scheduled) < minimum)
+        if date == today and end and now.time() > end:
+            active, reason, kind = False, 'Der Walking Bus hat heute bereits stattgefunden.', 'TIME_PASSED'
+        week.append(dict(
+            date=key, is_active=active, is_schedule_day=schedule and getattr(schedule, weekday),
+            reason=reason, reason_type=kind, is_today=date == today, has_override=bool(override),
+            has_note=bool((notes.get(date) or '').strip()),
+            total_confirmed=sum(bool(states[p.id]) for p in participants if p.station_id is not None) if active else 0,
+            companions_count=len(scheduled) if active else 0, min_companions=minimum if active else 0,
+            companions_warning=active and len(scheduled) < minimum))
+    return days, week
+
+
+@bp.route('/api/live-state')
+@require_auth
+def live_state():
+    bus_id = get_current_walking_bus_id()
+    # Read revision before data. Any concurrent write is covered by the stream.
+    revision = db.session.query(WalkingBus.revision).filter_by(id=bus_id).scalar()
+    now = get_current_time()
+    dates = [now.date() + timedelta(days=i) for i in range(6)]
+    days, week = build_days(bus_id, dates, now)
+    for date, weather in weather_for_dates(bus_id, dates).items():
+        days[date]['weather'] = weather
+    response = jsonify(busId=bus_id, revision=revision, today=now.date().isoformat(),
+                       owner=session.get('token_identifier'), timezone=str(TIMEZONE),
+                       time=now.strftime('%H:%M:%S'), stations=get_stations_data(bus_id), days=days, week=week)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
 
 @bp.route("/api/daily-status", methods=["GET", "POST"])
 @require_auth
 def get_daily_status():
-    walking_bus_id = get_current_walking_bus_id()
-    # Handle both GET and POST parameters
-    if request.method == "POST":
-        data = request.get_json()
-        date_str = data.get('date')
-    else:
-        date_str = request.args.get('date')
-        
-    target_date = datetime.strptime(date_str, '%Y-%m-%d').date() if date_str else get_current_date()
+    data = request.get_json() if request.method == 'POST' else request.args
+    now = get_current_time()
+    date = datetime.strptime(data['date'], '%Y-%m-%d').date() if data.get('date') else now.date()
+    days, _ = build_days(get_current_walking_bus_id(), [date], now)
+    return jsonify(days[date.isoformat()])
 
-    # Get schedule information
-    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-    weekday = WEEKDAY_MAPPING[target_date.weekday()]
-    
-    schedule_data = None
-    if schedule:
-        start_time = getattr(schedule, f"{weekday}_start", None)
-        end_time = getattr(schedule, f"{weekday}_end", None)
-        schedule_data = {
-            "start": start_time.strftime("%H:%M") if start_time else None,
-            "end": end_time.strftime("%H:%M") if end_time else None
-        }
 
-    # Get walking bus status with reason
-    is_active, reason, reason_type = check_walking_bus_day(
-        target_date,
-        include_reason=True,
-        walking_bus_id=walking_bus_id
-    )
-
-    # Get holiday information
-    holiday = SchoolHoliday.query.filter(
-        SchoolHoliday.start_date <= target_date,
-        SchoolHoliday.end_date >= target_date
-    ).first()
-
-    holiday_data = {
-        "name": holiday.name,
-        "start_date": holiday.start_date.isoformat(),
-        "end_date": holiday.end_date.isoformat()
-    } if holiday else None
-
-    # Get daily note
-    daily_note = DailyNote.query.filter_by(
-        date=target_date,
-        walking_bus_id=walking_bus_id
-    ).first()
-
-    # Get participant states for this date
-    participants = Participant.query.filter_by(walking_bus_id=walking_bus_id).all()
-    participant_states = {}
-    participant_attendance = {}
-    
-    for participant in participants:
-        calendar_entry = CalendarStatus.query.filter_by(
-            participant_id=participant.id,
-            date=target_date,
-            walking_bus_id=walking_bus_id
-        ).first()
-        
-        participant_states[participant.id] = calendar_entry.status if calendar_entry else getattr(
-            participant,
-            weekday,
-            True
-        )
-        
-        # Anwesenheit nur für aktuellen Tag laden
-        if target_date == get_current_date():
-            participant_attendance[participant.id] = calendar_entry.attendance if calendar_entry else False
-
-    # Get companions for this date
-    companions = Companion.query.filter_by(walking_bus_id=walking_bus_id).all()
-    scheduled_companions = []
-    
-    for companion in companions:
-        # Check if companion is normally scheduled for this day
-        # Springer are not automatically scheduled - only manually
-        is_normally_scheduled = getattr(companion, weekday, False) and not companion.is_substitute
-
-        # Check individual schedules for recurring or otherwise complex plans
-        custom_schedules = CompanionCustomSchedule.query.filter_by(
-            companion_id=companion.id,
-            walking_bus_id=walking_bus_id,
-            is_active=True
-        ).all()
-
-        if any(custom_schedule.is_date_scheduled(target_date) for custom_schedule in custom_schedules):
-            is_normally_scheduled = True
-        
-        # Check for manual overrides
-        schedule_entry = CompanionSchedule.query.filter_by(
-            companion_id=companion.id,
-            date=target_date
-        ).first()
-        
-        is_scheduled = is_normally_scheduled
-        is_manual = False
-        
-        if schedule_entry:
-            is_scheduled = schedule_entry.is_scheduled
-            is_manual = schedule_entry.is_manual_override
-        
-        if is_scheduled:
-            scheduled_companions.append({
-                'id': companion.id,
-                'name': companion.name,
-                'is_substitute': companion.is_substitute,
-                'is_manual': is_manual
-            })
-
-    # Get walking bus settings
-    walking_bus = WalkingBus.query.filter_by(id=walking_bus_id).first()
-    min_companions = walking_bus.min_companions if walking_bus and walking_bus.min_companions is not None else 2
-
-    response = jsonify({
-        "currentDate": target_date.isoformat(),
-        "isWalkingBusDay": is_active,
-        "stateReason": reason_type,
-        "reason": reason,
-        "holidayData": holiday_data,
-        "note": daily_note.note if daily_note else None,
-        "schedule": schedule_data,
-        "participantStates": participant_states,
-        "participantAttendance": participant_attendance if target_date == get_current_date() else {},
-        "companions": scheduled_companions,
-        "minCompanions": min_companions,
-        "companionsWarning": len(scheduled_companions) < min_companions and is_active and (reason_type == 'ACTIVE' or reason_type == 'MANUAL_OVERRIDE'),
-    })
-
-    return response
+def weather_for_dates(bus_id, dates):
+    calculations = WeatherCalculation.query.filter_by(walking_bus_id=bus_id).filter(
+        WeatherCalculation.date.in_(dates))
+    return {calc.date.isoformat(): dict(status='success', data=dict(
+        icon=calc.icon, precipitation=calc.precipitation, pop=calc.pop,
+        calculation_type=calc.calculation_type, last_updated=calc.last_updated and calc.last_updated.isoformat()
+    )) for calc in calculations}
 
 
 @bp.route('/api/weather/get-calculations')
@@ -1240,142 +1131,28 @@ def get_daily_status():
 def get_bus_weather():
     bus_id = get_current_walking_bus_id()
     date = request.args.get('date')
-    
-    print(f"[WEATHER] Fetching for bus_id: {bus_id}, date: {date}")
-    
+    if not date:
+        today = get_current_date()
+        return jsonify(weather_for_dates(bus_id, [today + timedelta(days=i) for i in range(6)]))
     try:
-        date_obj = datetime.strptime(date, '%Y-%m-%d').date()
-        
-        calculation = WeatherCalculation.query.filter_by(
-            walking_bus_id=bus_id,
-            date=date_obj
-        ).order_by(WeatherCalculation.last_updated.desc()).first()
-        
-        if calculation:
-            print(f"[WEATHER] Found: type={calculation.calculation_type}, "
-                  f"precip={calculation.precipitation}, pop={calculation.pop}")
-            
-            return jsonify({
-                'status': 'success',
-                'data': {
-                    'icon': calculation.icon,
-                    'precipitation': calculation.precipitation,
-                    'pop': calculation.pop,
-                    'calculation_type': calculation.calculation_type,
-                    'last_updated': calculation.last_updated.isoformat()
-                }
-            })
-        
-        # No calculation found - try to create one from available data
-        print(f"[WEATHER] No calculation found, trying to create one from available data")
-        from app.services.weather_service import WeatherService
-        from app.models import WalkingBusSchedule
-        
-        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
-        if schedule:
-            weather_service = WeatherService()
-            weather_data = weather_service.get_weather_for_timeframe(date_obj, schedule, include_details=True)
-            
-            if weather_data:
-                # Create and save the calculation
-                calc = WeatherCalculation(
-                    walking_bus_id=bus_id,
-                    date=date_obj,
-                    icon=weather_data['result']['icon'],
-                    precipitation=weather_data['result']['precipitation'],
-                    pop=weather_data['result']['pop'],
-                    calculation_type=weather_data['calculation_details']['coverage_type'],
-                    last_updated=get_current_time()
-                )
-                db.session.add(calc)
-                db.session.commit()
-                
-                print(f"[WEATHER] Created calculation: type={calc.calculation_type}, "
-                      f"precip={calc.precipitation}, pop={calc.pop}")
-                
-                return jsonify({
-                    'status': 'success',
-                    'data': {
-                        'icon': calc.icon,
-                        'precipitation': calc.precipitation,
-                        'pop': calc.pop,
-                        'calculation_type': calc.calculation_type,
-                        'last_updated': calc.last_updated.isoformat()
-                    }
-                })
-        
-        print(f"[WEATHER] No data for bus {bus_id} on {date_obj}")
-        return jsonify({
-            'status': 'success',
-            'data': None,
-            'message': 'No weather data available yet'
-        })
-        
+        target = datetime.strptime(date, '%Y-%m-%d').date()
     except ValueError:
-        print(f"[WEATHER] Invalid date format: {date}")
-        return jsonify({
-            'status': 'error',
-            'message': 'Invalid date format'
-        }), 400
+        return jsonify(status='error', message='Invalid date format'), 400
+    return jsonify(weather_for_dates(bus_id, [target]).get(target.isoformat(), dict(status='success', data=None)))
 
 
 @bp.route("/api/weather/trigger-update", methods=['POST'])
 @require_auth
 def trigger_weather_update():
-    try:
-        weather_service = WeatherService()
-        update_result = weather_service.update_weather()
-        
-        if update_result["success"]:
-            weather_service.update_weather_calculations()
-            
-        return jsonify({"status": "success"})
-    except Exception as e:
-        current_app.logger.error(f"[WEATHER] Update error: {str(e)}")
-        return jsonify({"error": str(e)}), 500
-
+    # Older PWAs still send this on startup. Only the scheduler polls OpenWeather.
+    return jsonify(status="success")
 
 
 @bp.route("/api/weather/update", methods=["POST"])
 @require_auth
 def update_weather():
-    current_app.logger.info("[WEATHER_UPDATE] Starting manual weather update sequence")
-    
-    weather_service = WeatherService()
-    
-    # First step: Update weather data
-    update_result = weather_service.update_weather()
-    
-    # Only proceed with calculations if weather update was successful
-    if update_result["success"]:
-        current_app.logger.info("[WEATHER_UPDATE] Weather data update successful, proceeding with calculations")
-        
-        try:
-            # Perform weather calculations
-            calc_result = weather_service.update_weather_calculations()
-            
-            if calc_result["success"]:
-                final_message = "Weather update and calculations completed successfully"
-                success = True
-            else:
-                final_message = f"Weather update succeeded but calculations failed: {calc_result['message']}"
-                success = False
-                
-        except Exception as e:
-            current_app.logger.error(f"[WEATHER_UPDATE] Calculation error: {str(e)}")
-            final_message = f"Weather update succeeded but calculations failed: {str(e)}"
-            success = False
-    else:
-        final_message = f"Weather update failed: {update_result['message']}"
-        success = False
-    
-    current_app.logger.info(f"[WEATHER_UPDATE] Complete sequence finished. Status: {success}")
-    
-    return jsonify({
-        "success": success,
-        "message": final_message,
-        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    })
+    result = WeatherService().update_weather()
+    return jsonify(**result, timestamp=get_current_time().strftime("%Y-%m-%d %H:%M:%S"))
 
 
 @bp.route("/api/weather/clear", methods=["POST"])
@@ -1421,11 +1198,11 @@ def get_all_weather():
     
     return jsonify({
         'minutely': [{
-            'timestamp': record.timestamp.isoformat(),
+            'timestamp': record.timestamp.isoformat() + 'Z',
             'precipitation': record.precipitation
         } for record in minutely_data],
         'hourly': [{
-            'timestamp': record.timestamp.isoformat(),
+            'timestamp': record.timestamp.isoformat() + 'Z',
             'total_precipitation': record.total_precipitation,
             'pop': record.pop,
             'weather_icon': record.weather_icon
@@ -1996,135 +1773,10 @@ def initialize_daily_status():
 @bp.route("/api/week-overview")
 @require_auth
 def get_week_overview():
-    walking_bus_id = get_current_walking_bus_id()
-    today = get_current_date()
-    current_time = get_current_time().time()
-    
-    week_data = []
-    
-    for i in range(6):
-        current_date = today + timedelta(days=i)
-        # Get full walking bus day info including reason and reason_type
-        is_active, reason, reason_type = check_walking_bus_day(
-            current_date,
-            include_reason=True,
-            walking_bus_id=walking_bus_id
-        )
-        
-        # Check if time has passed for today
-        if current_date == today:
-            schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-            if schedule:
-                weekday = WEEKDAY_MAPPING[current_date.weekday()]
-                end_time = getattr(schedule, f"{weekday}_end", None)
-                if end_time and current_time > end_time:
-                    is_active = False
-                    reason = "Der Walking Bus hat heute bereits stattgefunden."
-                    reason_type = "TIME_PASSED"
-        
-        # Get schedule information
-        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-        weekday = WEEKDAY_MAPPING[current_date.weekday()]
-        is_schedule_day = schedule and getattr(schedule, weekday, False)
-        
-        # Check for manual override
-        override = WalkingBusOverride.query.filter_by(
-            date=current_date,
-            walking_bus_id=walking_bus_id
-        ).first()
-        
-        # Check for notes
-        note = DailyNote.query.filter_by(
-            date=current_date,
-            walking_bus_id=walking_bus_id
-        ).first()
-        
-        # Calculate total confirmed participants
-        total_confirmed = 0
-        if is_active:
-            participants = Participant.query.filter(
-                Participant.walking_bus_id == walking_bus_id,
-                Participant.station_id.isnot(None)
-            ).all()
-            
-            calendar_entries = CalendarStatus.query.filter_by(
-                walking_bus_id=walking_bus_id,
-                date=current_date
-            ).all()
-            
-            calendar_lookup = {entry.participant_id: entry.status for entry in calendar_entries}
-            
-            for participant in participants:
-                if participant.id in calendar_lookup:
-                    if calendar_lookup[participant.id]:
-                        total_confirmed += 1
-                elif getattr(participant, weekday, True):
-                    total_confirmed += 1
-
-        # Get companions data for this date
-        companions_count = 0
-        min_companions = 0  # Default
-        companions_warning = False
-        
-        if is_active:
-            # Get walking bus config for min companions
-            walking_bus = WalkingBus.query.get(walking_bus_id)
-            if walking_bus:
-                min_companions = walking_bus.min_companions if walking_bus.min_companions is not None else 0
-            
-            # Get companions scheduled for this date
-            companions = Companion.query.filter_by(walking_bus_id=walking_bus_id).all()
-            
-            # Check companion schedules
-            companion_schedule_entries = CompanionSchedule.query.filter_by(
-                date=current_date,
-                walking_bus_id=walking_bus_id
-            ).all()
-            
-            schedule_lookup = {entry.companion_id: entry.is_scheduled for entry in companion_schedule_entries}
-            
-            for companion in companions:
-                # Check if this companion is scheduled for this weekday
-                if companion.id in schedule_lookup:
-                    # Use explicit schedule entry
-                    if schedule_lookup[companion.id]:
-                        companions_count += 1
-                else:
-                    # Use default weekday schedule
-                    is_normally_scheduled = getattr(companion, weekday, False) and not companion.is_substitute
-
-                    # Include recurring individual schedules in the count
-                    custom_schedules = CompanionCustomSchedule.query.filter_by(
-                        companion_id=companion.id,
-                        walking_bus_id=walking_bus_id,
-                        is_active=True
-                    ).all()
-
-                    if any(custom_schedule.is_date_scheduled(current_date)
-                           for custom_schedule in custom_schedules):
-                        is_normally_scheduled = True
-
-                    if is_normally_scheduled:
-                        companions_count += 1
-            
-            companions_warning = min_companions > 0 and companions_count < min_companions
-        
-        week_data.append({
-            'date': current_date.isoformat(),
-            'is_active': is_active,
-            'is_schedule_day': is_schedule_day,
-            'reason': reason,
-            'reason_type': reason_type,
-            'total_confirmed': total_confirmed,
-            'is_today': current_date == today,
-            'has_override': override is not None,
-            'has_note': note is not None and note.note.strip() != '',
-            'companions_count': companions_count,
-            'min_companions': min_companions,
-            'companions_warning': companions_warning
-        })
-    
-    return jsonify(week_data)
+    now = get_current_time()
+    dates = [now.date() + timedelta(days=i) for i in range(6)]
+    _, week = build_days(get_current_walking_bus_id(), dates, now)
+    return jsonify(week)
 
 
 @bp.route("/api/walking-bus-schedule", methods=["GET"])
@@ -2250,7 +1902,7 @@ def update_schedule():
             setattr(schedule, f"{day}_start", start)
             setattr(schedule, f"{day}_end", end)
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     current_app.logger.info(f"[SCHEDULE] Schedule update completed for bus {walking_bus_id}")
     
     # Notify scheduler service via Redis
@@ -2264,49 +1916,10 @@ def update_schedule():
 @bp.route("/api/calendar-status", methods=["POST"])
 @require_auth
 def update_calendar_status():
-    walking_bus_id = get_current_walking_bus_id()
-    data = request.get_json()
-    participant_id = data['participant_id']
-    
-    # Get participant information with walking bus verification
-    participant = Participant.query.filter_by(
-        id=participant_id,
-        walking_bus_id=walking_bus_id
-    ).first_or_404()
-    
-    # Correct way to handle timezone with zoneinfo
-    naive_date = datetime.strptime(data['date'], '%Y-%m-%d')
-    aware_date = datetime.combine(naive_date.date(), datetime.min.time(), tzinfo=TIMEZONE)
-    date = aware_date.date()
-    
-    status = data['status']
-    
-    calendar_entry = CalendarStatus.query.filter_by(
-        participant_id=participant_id,
-        date=date,
-        walking_bus_id=walking_bus_id
-    ).first()
-    
-    if calendar_entry:
-        calendar_entry.status = status
-        calendar_entry.is_manual_override = True
-    else:
-        calendar_entry = CalendarStatus(
-            participant_id=participant_id,
-            date=date,
-            status=status,
-            is_manual_override=True,
-            walking_bus_id=walking_bus_id
-        )
-        db.session.add(calendar_entry)
-    
-    if date == get_current_date():
-        participant.status_today = status
-    
-    db.session.commit()
-    current_app.logger.info(f"Kalenderstatus für {participant.name} (ID: {participant_id}) am {date} auf {status} gesetzt")
-    return jsonify({"success": True})
-
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get('participant_id')) is not int:
+        return jsonify(error="Ungültiger Teilnehmer"), 400
+    return save_participant_status(data['participant_id'])
 
 
 @bp.route("/api/calendar-status/<int:participant_id>", methods=["GET"])
@@ -2367,7 +1980,7 @@ def get_calendar_data(participant_id):
             CalendarStatus.participant_id == participant_id,
             CalendarStatus.walking_bus_id == walking_bus_id,
             CalendarStatus.date.in_(dates_to_check)
-        ).all()
+        ).order_by(CalendarStatus.id).all()
         
         current_app.logger.info(f"Found {len(calendar_entries)} existing calendar entries")
         
@@ -2398,6 +2011,7 @@ def get_calendar_data(participant_id):
                 'reason_type': reason_type,
                 'is_past': date < today,
                 'status': calendar_entry.status if calendar_entry else default_status,
+                'version': calendar_entry.revision if calendar_entry else 0,
                 'is_today': date == today
             }
             calendar_data.append(entry_data)
@@ -2418,6 +2032,7 @@ def get_calendar_data(participant_id):
 @require_auth
 def update_future_entries():
     walking_bus_id = get_current_walking_bus_id()
+    bus = WalkingBus.query.filter_by(id=walking_bus_id).populate_existing().with_for_update().first_or_404()
     data = request.get_json()
     participant_id = data['participant_id']
     day = data['day']
@@ -2460,8 +2075,12 @@ def update_future_entries():
         if not calendar_entry or not calendar_entry.is_manual_override:
             if calendar_entry:
                 calendar_entry.status = status
+                calendar_entry.revision = bus.revision + 1
+                if not status:
+                    calendar_entry.attendance = False
             else:
                 new_entry = CalendarStatus(
+                    revision=bus.revision + 1,
                     participant_id=participant_id,
                     walking_bus_id=walking_bus_id,
                     date=date,
@@ -2470,297 +2089,63 @@ def update_future_entries():
                 )
                 db.session.add(new_entry)
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     return jsonify({"success": True})
 
 
 @bp.route('/api/trigger-update', methods=['POST'])
 @require_auth
 def trigger_update():
-    walking_bus_id = get_current_walking_bus_id()
-    data = request.get_json()
-    
-    # Convert string date to datetime object
-    if data and 'date' in data:
-        update_date = datetime.strptime(data['date'], '%Y-%m-%d').date()
-    else:
-        update_date = get_current_date()
-
-    # Get walking bus status with reason
-    is_active, reason, reason_type = check_walking_bus_day(
-        update_date,
-        include_reason=True,
-        walking_bus_id=walking_bus_id
-    )
-    
-    current_status = get_current_status(walking_bus_id, update_date)
-    
-    status_data = {
-        "type": "status_change",
-        "date": update_date.isoformat(),
-        "stations": current_status['stations'],
-        "isWalkingBusDay": is_active,
-        "reason": reason,
-        "reason_type": reason_type
-    }
-    
-    current_app.logger.info(f"[TRIGGER] Publishing status update for date: {update_date}")
-    current_app.logger.debug(f"[TRIGGER] Status data: {status_data}")
-    
-    redis_client.publish('status_updates', json.dumps(status_data))
-    current_app.logger.info("[TRIGGER] Status update published to Redis")
-    
-    return jsonify({"success": True})
-
-
-def get_current_status(walking_bus_id, target_date):
-    stations = Station.query.filter_by(walking_bus_id=walking_bus_id).all()
-    
-    stations_data = []
-    for station in stations:
-        participants_data = []
-        for p in station.participants:
-            calendar_entry = CalendarStatus.query.filter_by(
-                participant_id=p.id,
-                date=target_date,
-                walking_bus_id=walking_bus_id
-            ).first()
-            
-            status = calendar_entry.status if calendar_entry else getattr(
-                p, 
-                WEEKDAY_MAPPING[target_date.weekday()], 
-                True
-            )
-            
-            participants_data.append({
-                "id": p.id,
-                "status": status,
-                "date": target_date.isoformat()
-            })
-        
-        stations_data.append({
-            "id": station.id,
-            "participants": participants_data
-        })
-
-    return {
-        "date": target_date.isoformat(),
-        "stations": stations_data
-    }
+    # Older PWAs still call this after the change was already published.
+    return jsonify(success=True)
 
 
 @bp.route('/stream')
+@require_auth
 def stream():
-    def event_stream():
-        walking_bus_id = get_current_walking_bus_id()
-        pubsub = redis_client.pubsub(ignore_subscribe_messages=True)
-        pubsub.subscribe('status_updates')
-        pubsub.subscribe(f'walking_bus_{walking_bus_id}_attendance')
-        last_time = None
-        
-        while True:
-            try:
-                # Time updates (check current minute)
-                current_time = get_current_time().strftime("%H:%M")
-                if current_time != last_time:
-                    yield f"data: {json.dumps({'type': 'time_update', 'time': current_time})}\n\n"
-                    last_time = current_time
+    bus_id = get_current_walking_bus_id()
+    app = current_app._get_current_object()
+    channel = f'walking_bus_{bus_id}_updates'
 
-                # Get Redis messages - this is blocking until message arrives
-                message = pubsub.get_message(timeout=60.0)  # Block until message or next minute
+    def heartbeat(kind):
+        # No open transaction or checked-out connection while waiting for Redis.
+        with app.app_context():
+            revision = db.session.query(WalkingBus.revision).filter_by(id=bus_id).scalar()
+        now = get_current_time()
+        data = dict(type=kind, revision=revision, date=now.date().isoformat(),
+                    time=now.strftime('%H:%M:%S'), busId=bus_id)
+        return f"data: {json.dumps(data)}\n\n"
+
+    def event_stream():
+        with redis_client.pubsub() as pubsub:
+            pubsub.subscribe(channel, 'weather_updates')
+            # Only mark ready after Redis acknowledged both subscriptions.
+            for count in (1, 2):
+                response = pubsub.get_message(timeout=5)
+                if not response or response['type'] != 'subscribe' or response['data'] != count:
+                    return
+            yield heartbeat('ready')
+            deadline = time.monotonic() + 10
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    yield heartbeat('heartbeat')
+                    deadline = time.monotonic() + 10
+                    continue
+                message = pubsub.get_message(timeout=remaining)
                 if message and message['type'] == 'message':
-                    channel = message['channel'].decode()
-                    if channel == 'status_updates':
-                        yield f"data: {message['data'].decode()}\n\n"
-                    elif channel == f'walking_bus_{walking_bus_id}_attendance':
-                        # Transform attendance message to SSE format
-                        attendance_data = json.loads(message['data'].decode())
-                        sse_message = {
-                            'type': 'attendance_update',
-                            'participant_id': attendance_data['participant_id'],
-                            'attendance': attendance_data['attendance'],
-                            'date': attendance_data['date']
-                        }
-                        yield f"data: {json.dumps(sse_message)}\n\n"
+                    yield f"data: {message['data'].decode()}\n\n"
 
-            except Exception as e:
-                current_app.logger.error(f"[STREAM] Error: {e}")
-                yield "event: error\ndata: Connection error\n\n"
-                break
-
-        pubsub.unsubscribe()
-        pubsub.close()
-
-    return Response(
-        stream_with_context(event_stream()),
-        mimetype='text/event-stream',
-        headers={
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive'
-        }
-    )
+    return Response(event_stream(), mimetype='text/event-stream', headers={
+        'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no'
+    })
 
 
-@bp.route('/ALT_stream')
-def ALT_stream():
-    def event_stream():
-        retry_count = 0
-        max_retries = 3
-        retry_delay = 2
-
-        while retry_count < max_retries:
-            walking_bus_id = get_current_walking_bus_id()
-            if walking_bus_id:
-                try:
-                    last_data = None
-                    while True:
-                        with db.session.begin():
-                            current_time = get_current_time()
-                            current_date = get_current_date()
-                            
-                            # Get schedule for time check
-                            schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-                            weekday = WEEKDAY_MAPPING[current_date.weekday()]
-                            schedule_data = None
-
-                            if schedule:
-                                start_time = getattr(schedule, f"{weekday}_start", None)
-                                end_time = getattr(schedule, f"{weekday}_end", None)
-                                
-                                schedule_data = {
-                                    "active": getattr(schedule, weekday, False),
-                                    "start": start_time.strftime("%H:%M") if start_time else None,
-                                    "end": end_time.strftime("%H:%M") if end_time else None
-                                }
-
-                            # Get stations data
-                            stations = Station.query.filter_by(
-                                walking_bus_id=walking_bus_id
-                            ).order_by(Station.position).all()
-                            
-                            # Get week overview data
-                            week_data = []
-                            today = get_current_date()
-                            
-                            # Pre-fetch all participants and calendar entries
-                            participants = Participant.query.filter(
-                                Participant.walking_bus_id == walking_bus_id,
-                                Participant.station_id.isnot(None)
-                            ).all()
-                            
-                            calendar_entries = CalendarStatus.query.filter(
-                                CalendarStatus.walking_bus_id == walking_bus_id,
-                                CalendarStatus.date >= today,
-                                CalendarStatus.date <= today + timedelta(days=5)
-                            ).all()
-                            
-                            # Create lookup dictionary
-                            calendar_lookup = {}
-                            for entry in calendar_entries:
-                                if entry.date not in calendar_lookup:
-                                    calendar_lookup[entry.date] = {}
-                                calendar_lookup[entry.date][entry.participant_id] = entry.status
-
-                            # Process each day
-                            for i in range(6):
-                                check_date = today + timedelta(days=i)
-                                is_active, reason, reason_type = check_walking_bus_day(
-                                    check_date,
-                                    include_reason=True,
-                                    walking_bus_id=walking_bus_id
-                                )
-                                
-                                # Check for TIME_PASSED specifically for today
-                                if check_date == today and is_active and schedule:
-                                    weekday = WEEKDAY_MAPPING[today.weekday()]
-                                    end_time = getattr(schedule, f"{weekday}_end", None)
-                                    if end_time:
-                                        current_time_obj = current_time.time()
-                                        if current_time_obj > end_time:
-                                            is_active = False
-                                            reason = "Der Walking Bus hat heute bereits stattgefunden."
-                                            reason_type = "TIME_PASSED"
-                                
-                                # Calculate confirmed participants
-                                total_confirmed = 0
-                                if is_active and reason_type != 'TIME_PASSED':
-                                    weekday = WEEKDAY_MAPPING[check_date.weekday()]
-                                    for participant in participants:
-                                        if check_date in calendar_lookup and participant.id in calendar_lookup[check_date]:
-                                            if calendar_lookup[check_date][participant.id]:
-                                                total_confirmed += 1
-                                        elif getattr(participant, weekday, True):
-                                            total_confirmed += 1
-                                
-                                week_data.append({
-                                    'date': check_date.isoformat(),
-                                    'total_confirmed': total_confirmed,
-                                    'is_active': is_active,
-                                    'reason': reason,
-                                    'reason_type': reason_type
-                                })
-
-                            # Combine all data
-                            current_data = {
-                                "time": current_time.strftime("%H:%M"),
-                                "date": current_date.isoformat(),
-                                "stations": [
-                                    {
-                                        "id": station.id,
-                                        "name": station.name,
-                                        "arrival_time": station.arrival_time.strftime("%H:%M") if station.arrival_time else None,
-                                        "participants": [
-                                            {
-                                                "id": p.id,
-                                                "name": p.name,
-                                                "status_today": p.status_today
-                                            } for p in station.participants
-                                        ]
-                                    } for station in stations
-                                ],
-                                "week_overview": week_data,
-                                "dailyStatus": {
-                                    "schedule": schedule_data,
-                                    "isWalkingBusDay": is_active
-                                }
-                            }
-                            
-                            current_data_str = json.dumps(current_data)
-                            
-                            if current_data_str != last_data:
-                                yield f"data: {current_data_str}\n\n"
-                                last_data = current_data_str
-                            else:
-                                yield f"event: check\ndata: No changes detected at {datetime.now().strftime('%H:%M:%S')}\n\n"
-                        
-                        time.sleep(5)
-                        
-                except Exception as e:
-                    print(f"Stream error: {e}")
-                    db.session.remove()
-                    yield f"event: error\ndata: Connection error occurred\n\n"
-            else:
-                retry_count += 1
-                time.sleep(retry_delay)
-                yield f"event: retry\ndata: Waiting for authentication...\n\n"
-                continue
-        
-        # After max retries without successful authentication
-        yield f"event: unauthorized\ndata: Authentication failed\n\n"
-
-    return Response(
-        stream_with_context(event_stream()),
-        mimetype='text/event-stream',
-        headers={
-            'Cache-Control': 'no-cache, no-transform',
-            'Connection': 'keep-alive',
-            'X-Accel-Buffering': 'no',
-            'Access-Control-Allow-Origin': '*'
-        }
-    )
+@bp.route('/offline-worker.js')
+def offline_worker():
+    return send_from_directory(current_app.static_folder, 'offline-worker.js', max_age=0)
 
 
-# Progressive Web App (PWA) Funktionalität
 @bp.route('/static/service-worker.js')
 def service_worker():
     return send_from_directory('static', 'service-worker.js')
@@ -3047,13 +2432,16 @@ def check_walking_bus_day_base(date, include_reason=False, walking_bus_id=None):
         .filter(SchoolHoliday.end_date >= date)\
         .first()
 
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
+    return base_day_status(date, schedule, holiday, include_reason)
+
+
+def base_day_status(date, schedule, holiday, include_reason):
     if holiday:
         short_reason = holiday.name
         full_reason = f"Es sind {holiday.name}."
         return (False, {"short_reason": short_reason, "full_reason": full_reason}, "HOLIDAY") if include_reason else False
 
-    # Get base schedule for specific walking bus
-    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
     if not schedule:
         return (False, "Achtung: Keine Planung angelegt!", "NO_SCHEDULE") if include_reason else False
     
@@ -3267,7 +2655,7 @@ def toggle_walking_bus_override():
         display_reason = reason
         reason_type = "MANUAL_OVERRIDE"
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         "is_active": new_state,
@@ -3304,7 +2692,7 @@ def update_daily_note():
         if daily_note:
             db.session.delete(daily_note)
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         "date": date.isoformat(),
@@ -3501,7 +2889,7 @@ def create_companion():
     )
     
     db.session.add(companion)
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         'id': companion.id,
@@ -3540,7 +2928,7 @@ def update_companion(companion_id):
     companion.sunday = data.get('sunday', companion.sunday)
     companion.is_substitute = data.get('is_substitute', companion.is_substitute)
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         'id': companion.id,
@@ -3571,7 +2959,7 @@ def delete_companion(companion_id):
     CompanionSchedule.query.filter_by(companion_id=companion_id).delete()
     
     db.session.delete(companion)
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({"success": True})
 
@@ -3825,7 +3213,7 @@ def update_companion_schedule():
     else:
         return jsonify({"error": "Ungültige Aktion"}), 400
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({"success": True})
 
@@ -3983,7 +3371,7 @@ def create_companion_custom_schedule(companion_id):
     )
     
     db.session.add(custom_schedule)
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         'id': custom_schedule.id,
@@ -4052,7 +3440,7 @@ def update_companion_custom_schedule(companion_id, schedule_id):
         custom_schedule.is_active = bool(data['is_active'])
     
     custom_schedule.updated_at = get_current_time()
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({
         'id': custom_schedule.id,
@@ -4083,7 +3471,7 @@ def delete_companion_custom_schedule(companion_id, schedule_id):
         return jsonify({"error": "Individueller Zeitplan nicht gefunden"}), 404
     
     db.session.delete(custom_schedule)
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({"success": True})
 
@@ -4120,7 +3508,7 @@ def update_walking_bus_settings():
             return jsonify({"error": "min_companions muss zwischen 0 und 5 liegen"}), 400
         walking_bus.min_companions = min_companions
     
-    db.session.commit()
+    commit_bus_change(walking_bus_id)
     
     return jsonify({"success": True})
 

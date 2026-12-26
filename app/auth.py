@@ -300,7 +300,6 @@ def require_auth(f):
             
             db.session.commit()
             current_app.logger.info("[AUTH] Authentication successful")
-            return f(*args, **kwargs)
 
         except jwt.ExpiredSignatureError:
             current_app.logger.warning("[AUTH] Token expired")
@@ -313,7 +312,9 @@ def require_auth(f):
         except Exception as e:
             current_app.logger.error(f"[AUTH] Unexpected error during authentication: {str(e)}", exc_info=True)
             db.session.rollback()
-            return jsonify({"error": "Authentication error", "redirect": True}), 401
+            return jsonify(error="Authentication temporarily unavailable"), 503
+
+        return f(*args, **kwargs)
 
     return decorated_function
 

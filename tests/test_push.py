@@ -123,7 +123,8 @@ class PushTests(unittest.TestCase):
         self.service.prepare_schedule_notifications()
         self.assertEqual(len(self.service.get_subscriptions()), 1)
 
-    def test_extra_day_and_idempotent_action(self):
+    @patch('app.routes.redis_client')
+    def test_extra_day_and_idempotent_action(self, redis):
         today = get_current_date()
         participant = db.session.get(Participant, 2)
         setattr(participant, WEEKDAY_MAPPING[today.weekday()], False)
@@ -135,6 +136,7 @@ class PushTests(unittest.TestCase):
             result = self.client.patch('/api/participation/2',
                                        json=dict(date=today.isoformat(), status=True))
             self.assertTrue(result.json['status_today'])
+        redis.publish.assert_called_once()
         self.service.prepare_schedule_notifications()
         self.assertEqual(self.http.call_count, 1)
 

@@ -1,0 +1,173 @@
+import os
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta
+from threading import Barrier
+from unittest.mock import patch, Mock
+
+from flask import Flask
+from requests import HTTPError
+from sqlalchemy import event
+
+from app import auth, db, TIMEZONE, WEEKDAY_MAPPING
+from app.models import (CalendarStatus, Participant, Station, WalkingBus, WalkingBusSchedule,
+                        Weather, WeatherCalculation)
+from app.services.weather_service import WeatherService
+
+
+class LiveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, WALKING_BUSES='73:Test:pw', REDIS_URL='redis://localhost:6379',
+                         VAPID_KEY_STORAGE=tmp.name + '/keys.json',
+                         OPENWEATHER_API_KEY='test', WEATHER_LAT='51', WEATHER_LON='7',
+                         WEATHER_UPDATE_INTERVAL_MINUTES='1')
+        env.start()
+        cls.addClassCleanup(env.stop)
+        from app.routes import bp
+        cls.app = Flask('app')
+        cls.app.config.update(TESTING=True, SECRET_KEY=auth.SECRET_KEY,
+                              SQLALCHEMY_DATABASE_URI=os.getenv('TEST_TOKEN_DB', 'sqlite://'))
+        db.init_app(cls.app)
+        cls.app.register_blueprint(bp)
+        with cls.app.app_context():
+            db.create_all()
+            bus = WalkingBus(id=73, name='Test', password='pw')
+            station = Station(id=73, walking_bus=bus, name='Start')
+            schedule = WalkingBusSchedule(walking_bus=bus)
+            for weekday in WEEKDAY_MAPPING.values():
+                setattr(schedule, weekday, True)
+            db.session.add_all([bus, station, schedule])
+            db.session.add_all([Participant(id=i, walking_bus=bus, station=station, name=str(i))
+                                for i in range(100, 130)])
+            db.session.commit()
+
+    def setUp(self):
+        ctx = self.app.app_context()
+        ctx.push()
+        self.addCleanup(ctx.pop)
+        self.token = auth.create_auth_token(73, 'Test', auth.get_consistent_hash('pw'))['token']
+        self.client = self.make_client()
+        self.now = datetime.now(TIMEZONE).replace(hour=7, minute=25)
+        self.date = self.now.date().isoformat()
+        clock = patch('app.routes.get_current_time', return_value=self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        redis = patch('app.routes.redis_client')
+        self.redis = redis.start()
+        self.addCleanup(redis.stop)
+
+    def make_client(self):
+        client = self.app.test_client()
+        client.set_cookie('auth_token', self.token)
+        return client
+
+    def test_snapshot_and_conflict(self):
+        queries = []
+        def count(conn, cursor, statement, *args):
+            if statement.startswith('SELECT'):
+                queries.append(statement)
+        event.listen(db.engine, 'before_cursor_execute', count)
+        try:
+            snapshot = self.client.get('/api/live-state').json
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', count)
+        self.assertEqual(len(snapshot['stations'][0]['participants']), 30)
+        self.assertEqual(len(snapshot['days']), 6)
+        self.assertLessEqual(len(queries), 16)
+        url = '/api/attendance/101'
+        payload = dict(date=self.date, version=0, attendance=True)
+        self.assertTrue(self.client.patch(url, json=payload).json['attendance'])
+        self.assertTrue(self.client.patch(url, json=payload).json['attendance'])
+        self.redis.publish.assert_called_once()
+        self.assertEqual(self.redis.publish.call_args.args[0], 'walking_bus_73_updates')
+        self.assertEqual(self.client.patch(url, json={**payload, 'attendance': False}).status_code, 409)
+        self.assertEqual(self.client.patch(url, json=dict(date=self.date)).status_code, 400)
+        tomorrow = (self.now.date() + timedelta(days=1)).isoformat()
+        self.assertEqual(self.client.patch(url, json={**payload, 'date': tomorrow}).status_code, 409)
+        current = self.client.get('/api/live-state').json['days'][self.date]
+        result = self.client.post('/api/calendar-status', json=dict(
+            date=self.date, participant_id=101, status=False, version=current['versions']['101']))
+        self.assertFalse(result.json['attendance'])
+        self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
+
+    def test_note_invalidates_snapshot(self):
+        before = self.client.get('/api/live-state').json['revision']
+        self.client.post('/api/daily-note', json=dict(date=self.date, note='Test'))
+        self.redis.publish.assert_called_once()
+        data = self.client.get('/api/live-state').json
+        self.assertEqual(data['revision'], before + 1)
+        self.assertEqual(data['days'][self.date]['note'], 'Test')
+
+    def test_concurrent_first_write(self):
+        if db.engine.dialect.name != 'postgresql':
+            self.skipTest('Requires PostgreSQL row locks')
+        barrier = Barrier(2)
+        def check_in(_):
+            client = self.make_client()
+            barrier.wait(timeout=5)
+            return client.patch('/api/attendance/102', json=dict(date=self.date, attendance=True, version=0)).json
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(check_in, range(2)))
+        self.assertTrue(all(result['attendance'] for result in results))
+        self.assertEqual(CalendarStatus.query.filter_by(participant_id=102).count(), 1)
+        self.redis.publish.assert_called_once()
+
+    def test_stream_and_failed_publish(self):
+        self.assertEqual(self.app.test_client().get('/stream').status_code, 401)
+        self.redis.publish.side_effect = ConnectionError
+        with self.assertLogs(self.app.logger, level='ERROR'):
+            result = self.client.patch('/api/participation/103', json=dict(date=self.date, status=False, version=0))
+        self.assertEqual(result.status_code, 200)
+        pubsub = self.redis.pubsub.return_value.__enter__.return_value
+        pubsub.get_message.side_effect = [dict(type='subscribe', data=n) for n in (1, 2)]
+        response = self.client.get('/stream', buffered=False)
+        self.assertIn(f'"revision": {result.json["revision"]}', next(response.response).decode())
+        pubsub.subscribe.assert_called_once_with('walking_bus_73_updates', 'weather_updates')
+        response.close()
+        self.redis.pubsub.return_value.__exit__.assert_called_once()
+
+    @patch('app.services.weather_service.redis_client')
+    @patch('app.services.weather_service.requests.get')
+    def test_weather_job_and_shared_limit(self, get, redis):
+        from app.scheduler_worker import refresh_weather
+        redis.set.side_effect = [True, False]
+        def record(hour):
+            timestamp = datetime.combine(self.now.date(), time(hour), tzinfo=TIMEZONE).timestamp()
+            return dict(dt=timestamp, weather=[dict(id=800, icon='01d')], pop=0)
+        get.return_value.json.return_value = dict(hourly=[record(7)], daily=[record(12)])
+        self.client.post('/api/weather/trigger-update')
+        self.client.get('/api/live-state')
+        get.assert_not_called()
+        refresh_weather(self.app)
+        redis.set.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, '1', nx=True, ex=600)
+        self.assertTrue(self.client.post('/api/weather/update').json['skipped'])
+        get.assert_called_once()
+        redis.publish.assert_called_once()
+        calculation = WeatherCalculation.query.filter_by(walking_bus_id=73, date=self.now.date()).one()
+        self.assertEqual(calculation.calculation_type, 'hourly')
+        self.assertEqual(self.client.get('/api/live-state').json['days'][self.date]['weather']['data']['icon'],
+                         calculation.icon)
+        before = Weather.query.count()
+        redis.set.side_effect = None
+        with patch.object(WeatherService, 'update_weather_calculations', side_effect=ValueError), \
+                self.assertLogs(self.app.logger, level='ERROR'):
+            get.return_value.json.return_value = dict(hourly=[record(8)], daily=[record(12)])
+            self.assertFalse(WeatherService().update_weather()['success'])
+        self.assertEqual(Weather.query.count(), before)
+        redis.publish.assert_called_once()
+
+    @patch('app.services.weather_service.redis_client')
+    @patch('app.services.weather_service.requests.get')
+    def test_weather_backoff(self, get, redis):
+        response = Mock(status_code=429, headers={'Retry-After': '1800'})
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        get.return_value = response
+        with patch.dict(os.environ, WEATHER_UPDATE_INTERVAL_MINUTES='20'):
+            self.assertFalse(WeatherService().update_weather()['success'])
+        redis.set.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, '1', nx=True, ex=1200)
+        redis.expire.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, 1800)
+        redis.publish.assert_not_called()

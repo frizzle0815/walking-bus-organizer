@@ -40,6 +40,13 @@ def cleanup_tokens(app):
         logger.info("Auth-Tokens deaktiviert: %d, gelöscht: %d", disabled, deleted)
 
 
+def refresh_weather(app):
+    with app.app_context():
+        result = WeatherService().update_weather()
+        if not result.get('skipped'):
+            (logger.info if result['success'] else logger.warning)(result['message'])
+
+
 def init_scheduler(app):
     """Initialize the APScheduler with database job store"""
     global scheduler
@@ -71,7 +78,12 @@ def init_scheduler(app):
     
         # Lokaler Job ohne serialisierte Flask-Instanz im persistenten Jobstore.
         scheduler.add_jobstore('memory', alias='maintenance')
-        scheduler.add_executor('threadpool', alias='maintenance', max_workers=1)
+        scheduler.add_executor('threadpool', alias='maintenance', max_workers=2)
+        scheduler.add_job(
+            refresh_weather, 'interval', minutes=1, id='weather-refresh',
+            args=[app], jobstore='maintenance', executor='maintenance',
+            next_run_time=datetime.now(pytz.utc), coalesce=True
+        )
         scheduler.add_job(
             cleanup_tokens, 'cron', hour=3, minute=0, id='auth-token-cleanup',
             args=[app], jobstore='maintenance', executor='maintenance',
@@ -234,16 +246,6 @@ def send_walking_bus_notifications(bus_id):
                 logger.info(f"[SCHEDULER] Bus {bus_id} already being processed")
                 return False
                 
-            # Execute existing notification logic
-            try:
-                weather_service = WeatherService()
-                update_result = weather_service.update_weather()
-                if update_result["success"]:
-                    weather_service.update_weather_calculations()
-                logger.info("[SCHEDULER] Weather update completed successfully")
-            except Exception as e:
-                logger.error(f"[SCHEDULER] Weather update failed: {str(e)}")
-            
             push_service = PushService(bus_id)
             result = push_service.prepare_schedule_notifications()
             logger.info(f"[SCHEDULER] Notification completed for bus {bus_id}: {result}")

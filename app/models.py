@@ -4,6 +4,7 @@ from . import get_current_time
 
 
 class WalkingBus(db.Model):
+    revision = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
     password = db.Column(db.String(100), nullable=False)
@@ -44,6 +45,7 @@ class Participant(db.Model):
 
 
 class CalendarStatus(db.Model):
+    revision = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)
     participant_id = db.Column(db.Integer, db.ForeignKey('participant.id'), nullable=False)
