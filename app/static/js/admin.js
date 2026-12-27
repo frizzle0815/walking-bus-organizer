@@ -265,7 +265,7 @@
  </select></label><p class="sm smallHint" id="move" hidden>Wird an der neuen Station unten angefügt.</p>
  <fieldset><legend>Regelmäßige Teilnahme</legend><div class="days">
  ${day.map((d, i) => `<button type="button" class="day" data-day="${i}" aria-pressed="${days[i] && week[i].on}" ${!week[i].on ? 'disabled' : ''}>${d}</button>`).join('')}
- </div><p class="sm">Einzelne Änderungen im Kalender bleiben erhalten.</p></fieldset>`;
+ </div><p class="sm">Manuelle Zu- und Absagen bleiben unverändert</p></fieldset>`;
         } else {
             fields =
                 !s && stops.length
