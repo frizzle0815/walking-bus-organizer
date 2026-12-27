@@ -125,7 +125,7 @@
                         </tr>
                         <tr class="collapse" id="details-{{ sub.id }}">
                             <td colspan="6">
-                                <div class="card card-body bg-light">
+                                <div class="card card-body bg-body-tertiary">
                                     <small>
                                         <strong>Token ID:</strong> {{ sub.token_identifier }}<br>
                                         <strong>Endpoint:</strong> {{ sub.endpoint }}
@@ -241,7 +241,7 @@
                         </tr>
                         <tr class="collapse" id="log-details-{{ log.id }}">
                             <td colspan="8">
-                                <div class="card card-body bg-light">
+                                <div class="card card-body bg-body-tertiary">
                                     <small>
                                         <strong>Nachricht:</strong> {{ log.notification_data.body }}<br>
                                         {% if log.error_message %}

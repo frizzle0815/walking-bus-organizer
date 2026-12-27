@@ -168,22 +168,11 @@
         --nav-text: #212529;
         --nav-link: rgba(0, 0, 0, 0.65);
         --nav-link-hover: rgba(0, 0, 0, 0.8);
-    }
-
-    [data-theme="dark"] {
-        --bg-color: #212529;
-        --text-color: #f8f9fa;
-        --card-bg: #2c2c2c;
-        --card-text: #ffffff;
-        --participants-bg: #333333;
-        --nav-bg: #343a40;
-        --nav-text: #f8f9fa;
-        --nav-link: rgba(255, 255, 255, 0.85);
-        --nav-link-hover: rgba(255, 255, 255, 1);
-    }
-
-    :root {
+        --wb-header: #414141;
+        --wb-badge: #f8f9fa;
+        --wb-badge-text: #212529;
         --wb-green: #b6edc4;
+        --wb-green-text: #105635;
         --wb-red: #ffc5cc;
         --wb-gray: #e8ebef;
         --wb-blue: #1262d6;
@@ -193,15 +182,32 @@
         --wb-cover-bg: #f2ecff;
     }
 
-    [data-theme="dark"] {
-        --wb-green: #184c35;
-        --wb-red: #622532;
-        --wb-gray: #39434f;
-        --wb-blue: #72b5ff;
+    [data-bs-theme="dark"] {
+        --bg-color: #10161e;
+        --text-color: #f8fafc;
+        --card-bg: #1c2632;
+        --participants-bg: var(--card-bg);
+        --nav-bg: var(--card-bg);
+        --nav-text: var(--text-color);
+        --nav-link: rgba(255, 255, 255, 0.85);
+        --nav-link-hover: white;
+        --wb-header: #303e4f;
+        --wb-badge: #17212d;
+        --wb-badge-text: var(--text-color);
+        --wb-green: #00633d;
+        --wb-green-text: #d3ffe2;
+        --wb-green-border: #46bb86;
+        --wb-red: #992438;
+        --wb-green-accent: #79ffb2;
+        --wb-red-accent: #ffafb2;
+        --wb-gray: #354251;
+        --wb-blue: #86c3ff;
         --wb-focus: #62e1f3;
-        --wb-muted: #dae2ec;
+        --wb-muted: #ced9e6;
         --wb-cover: #e1cfff;
         --wb-cover-bg: #473260;
+        --bs-body-bg: var(--bg-color);
+        --bs-body-color: var(--text-color);
     }
 
     body {
@@ -250,18 +256,31 @@
         color: var(--nav-link-hover) !important;
     }
 
-    /* Style for the dark mode toggle in dark mode */
-    [data-theme="dark"] #darkModeToggle {
-        border-color: var(--nav-text);
+    [data-bs-theme="dark"] :is(#darkModeToggle, .navbar-toggler) {
+        background: var(--wb-header);
+        border-color: #637386;
         color: var(--nav-text);
     }
 
-    [data-theme="dark"] .navbar-toggler {
-        background-color: var(--nav-text);
+    [data-bs-theme="dark"] .navbar-toggler:focus {
+        box-shadow: none;
     }
 
-    [data-theme="dark"] .navbar-toggler-icon {
-        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='rgba%280, 0, 0, 0.75%29' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+    [data-bs-theme="dark"] .navbar-toggler:focus-visible {
+        outline: 2px solid var(--wb-focus);
+        outline-offset: 2px;
+    }
+
+    [data-bs-theme="dark"] .nav-divider { background: var(--bs-border-color); }
+
+    [data-bs-theme="dark"] .btn-outline-primary {
+        --bs-btn-color: var(--wb-blue);
+        --bs-btn-border-color: var(--wb-blue);
+    }
+
+    [data-bs-theme="dark"] .btn-outline-danger {
+        --bs-btn-color: var(--wb-red-accent);
+        --bs-btn-border-color: var(--wb-red-accent);
     }
 
 .notification-indicator {

@@ -16,7 +16,7 @@
     }
 
     .station-card {
-        background-color: #414141;
+        background-color: var(--wb-header);
         border-radius: 8px;
         margin-bottom: 12px;
         box-shadow: 0 4px 6px rgba(0,0,0,0.1);
@@ -26,7 +26,7 @@
         position: relative;
         padding: 8px 12px;
         border-bottom: 1px solid #555;
-        background-color: #414141;
+        background-color: var(--wb-header);
         border-radius: 8px 8px 0 0;
         color: white;
     }
@@ -38,6 +38,13 @@
         align-items: center;
         width: 100%;
         gap: 8px;  /* Consistent spacing */
+    }
+
+    [data-bs-theme="dark"] .station-header { border-color: var(--card-bg); }
+
+    .station-header .info-badge {
+        background: var(--wb-badge);
+        color: var(--wb-badge-text);
     }
 
     /* Bus und Haken belegen gleich viel Platz. */
@@ -165,6 +172,16 @@
     .participant-status-inactive, .day-red { background-color: var(--wb-red); }
     .participant-status-disabled, .day-gray { background-color: var(--wb-gray); }
 
+    [data-bs-theme="dark"] :is(.participant-status-active, .participant-status-attending, .day-green) {
+        --status-accent: var(--wb-green-accent);
+    }
+    [data-bs-theme="dark"] :is(.participant-status-inactive, .day-red) {
+        --status-accent: var(--wb-red-accent);
+    }
+    [data-bs-theme="dark"] :is(.participant-status-active, .participant-status-inactive) {
+        box-shadow: inset 3px 0 var(--status-accent);
+    }
+
     .participant-status-attending::before {
         content: "";
         position: absolute;
@@ -189,12 +206,12 @@
     /* Animation for transitioning from active to inactive */
     @keyframes fadeSlideActiveToInactive {
         0% {
-            background-color: #a9e6b7; /* Active color */
+            background-color: var(--wb-green); /* Active color */
             transform: translateX(0);
             opacity: 0.5;
         }
         100% {
-            background-color: #f8bfc3; /* Inactive color */
+            background-color: var(--wb-red); /* Inactive color */
             transform: translateX(10px);
             opacity: 1;
         }
@@ -203,12 +220,12 @@
     /* Animation for transitioning from inactive to active */
     @keyframes fadeSlideInactiveToActive {
         0% {
-            background-color: #f8bfc3; /* Inactive color */
+            background-color: var(--wb-red); /* Inactive color */
             transform: translateX(0);
             opacity: 0.5;
         }
         100% {
-            background-color: #a9e6b7; /* Active color */
+            background-color: var(--wb-green); /* Active color */
             transform: translateX(10px);
             opacity: 1;
         }
@@ -243,7 +260,7 @@
         align-items: center;
         padding: 10px 8px 10px 16px;
         color: white;
-        background: #414141;
+        background: var(--wb-header);
         overflow-wrap: anywhere;
     }
 
@@ -290,6 +307,7 @@
         opacity: 1;
     }
 
+    .calendar-day:disabled { -webkit-text-fill-color: currentColor; }
     #calendar .day-gray { color: var(--wb-muted); }
     #calendar .day-today, .selected-day .calendar-day {
         outline: 2px solid var(--wb-focus);
@@ -302,53 +320,38 @@
         font-size: 0.8rem;
         border-radius: 50%;
         border: 1px solid #ddd;
-        background-color: white;  /* Changed from transparent */
+        background-color: var(--card-bg);
         color: #666;
         box-shadow: 0 1px 3px rgba(0,0,0,0.1);  /* Adding subtle shadow */
-    }
-
-    /* Button Styles */
-    .btn-outline-secondary {
-        background-color: #e9ecef;
-        border-color: #e9ecef;
-        color: #6c757d;
-    }
-
-    .btn-outline-secondary:disabled {
-        cursor: not-allowed;
     }
 
     .status-button {
         font-size: 0.8rem;
         padding: 0.2rem 0.8rem;
-        background-color: white;  /* Adding white background */
-        box-shadow: 0 1px 3px rgba(0,0,0,0.1);  /* Adding subtle shadow */
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        --bs-btn-bg: white;
+        --bs-btn-disabled-bg: #e9ecef;
+        --bs-btn-disabled-border-color: #e9ecef;
+        --bs-btn-hover-bg: white;
+        --bs-btn-hover-color: var(--bs-btn-color);
     }
 
-    /* Override Bootstrap's background colors for outline buttons */
-    .btn-outline-success,
-    .btn-outline-danger {
-        background-color: white !important;
+    [data-bs-theme="dark"] .calendar-btn {
+        border-color: #8797aa;
+        color: var(--wb-muted);
     }
 
-    .btn-outline-success:hover,
-    .btn-outline-danger:hover {
-        color: inherit !important;  /* Maintain text/icon color */
-        background-color: white !important;  /* Keep solid white background */
-        border-color: currentColor !important;  /* Maintain border color */
-        opacity: 0.8;
-    }
-
-    .btn-outline-success:hover i {
-        color: #28a745 !important;  /* Bootstrap's success color */
-    }
-
-    .btn-outline-danger:hover i {
-        color: #dc3545 !important;  /* Bootstrap's danger color */
-    }
-
-    .status-button i {
-        color: inherit !important;
+    [data-bs-theme="dark"] .status-button {
+        --bs-btn-color: var(--status-accent, var(--wb-muted));
+        --bs-btn-border-color: var(--bs-btn-color);
+        --bs-btn-bg: var(--wb-badge);
+        --bs-btn-hover-bg: var(--wb-header);
+        --bs-btn-hover-border-color: var(--bs-btn-color);
+        --bs-btn-disabled-bg: var(--wb-badge);
+        --bs-btn-disabled-color: var(--bs-btn-color);
+        --bs-btn-disabled-border-color: var(--bs-btn-color);
+        --bs-btn-active-bg: var(--wb-header);
+        --bs-btn-active-border-color: var(--bs-btn-color);
     }
 
     .status-button:disabled {
@@ -375,8 +378,7 @@
     .icon-active { color: #087748; }
     .icon-inactive { color: #c32f43; }
     .icon-disabled { color: var(--wb-muted); }
-    [data-theme="dark"] .icon-active { color: #75efaf; }
-    [data-theme="dark"] .icon-inactive { color: #ff96a2; }
+    [data-bs-theme="dark"] :is(.icon-active, .icon-inactive) { color: var(--status-accent); }
 
     .traffic-light.icon-attending {
         color: white;
@@ -410,11 +412,13 @@
         width: 1em;
         height: 1em;
         box-sizing: border-box;
-        border: 2px solid #064899;
+        border: 2px solid var(--busy-color, #064899);
         border-right-color: transparent;
         border-radius: 50%;
         animation: spin .65s linear infinite;
     }
+
+    [data-bs-theme="dark"] { --busy-color: #fff; }
 
     .traffic-light.icon-attending[aria-busy="true"]::after {
         border-color: white transparent white white;
@@ -454,7 +458,7 @@
     /* Add this to your existing style section */
     @keyframes highlightChange {
         0% { transform: scale(1); }
-        50% { transform: scale(1.05); background-color: #fff3cd; }
+        50% { transform: scale(1.05); background-color: var(--bs-warning-bg-subtle); }
         100% { transform: scale(1); }
     }
 
@@ -464,7 +468,7 @@
 
     .warning-icon {
         color: #dc3545; /* Bootstrap's danger color */
-        background-color: #fff; /* White background for contrast */
+        background-color: var(--card-bg);
         padding: 2px; /* Padding for better visibility */
         margin-right: 8px; /* Space between icon and button */
         border-radius: 50%; /* Optional: round the icon */
@@ -556,9 +560,9 @@
 
     #alerts-container .alert i { margin-top: .2em; }
     #walkingbus-reason, #walkingbus-note { white-space: pre-line; }
-    [data-theme="dark"] #alerts-container .alert-info { background: #0e3949; color: #bcf3ff; }
-    [data-theme="dark"] #alerts-container .alert-warning { background: #473619; color: #ffe3a1; }
-    [data-theme="dark"] #alerts-container .alert-danger { background: #501d2a; color: #ffd1d7; }
+    [data-bs-theme="dark"] #alerts-container .alert-info { background: #0e3949; color: #bcf3ff; }
+    [data-bs-theme="dark"] #alerts-container .alert-warning { background: #473619; color: #ffe3a1; }
+    [data-bs-theme="dark"] #alerts-container .alert-danger { background: #501d2a; color: #ffd1d7; }
 
     /* Compact view */
     .compact-view .participant-item {
@@ -702,11 +706,12 @@
         box-shadow: 0 2px 4px rgb(23 40 62 / 12%);
     }
 
-    .week-container .day-green { background: #a5e8b6; color: #10502c; }
-    .week-container .day-red { background: #ffadb6; color: #841629; }
+    [data-bs-theme="light"] .week-container .day-green { background: #a5e8b6; color: #10502c; }
+    [data-bs-theme="light"] .week-container .day-red { background: #ffadb6; color: #841629; }
     .week-container .day-gray { color: var(--wb-muted); }
-    [data-theme="dark"] .week-container .day-green { background: #165c37; color: #bcfcd0; }
-    [data-theme="dark"] .week-container .day-red { background: #8b2a41; color: #ffe1e7; }
+    [data-bs-theme="dark"] .calendar-day:is(.day-green, .day-red) {
+        box-shadow: inset 0 0 0 1px var(--status-accent);
+    }
     .week-container .calendar-day .day-state { font-size: .78em; }
 
     .week-container :is(.override-icon, .note-icon, .companions-warning-icon) {
@@ -757,6 +762,11 @@
         justify-content: center;
         align-items: center;
         z-index: 9999;
+    }
+
+    [data-bs-theme="dark"] .loading-overlay {
+        background: var(--bg-color);
+        --bs-primary-rgb: 134, 195, 255;
     }
 
     .spinner-container {

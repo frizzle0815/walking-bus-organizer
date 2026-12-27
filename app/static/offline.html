@@ -12,7 +12,16 @@
     div { padding: .6rem; border-top: 1px solid #fff; background: #f8d7da }
     .active { background: #d4edda }
     .present { background: #6ed686 }
+    [data-bs-theme="dark"] body { background: #10161e }
+    [data-bs-theme="dark"] :is(header, h2) { background: #303e4f }
+    [data-bs-theme="dark"] div { background: #992438; color: #f8fafc; border-color: #10161e }
+    [data-bs-theme="dark"] .active, [data-bs-theme="dark"] .present { background: #00633d }
+    [data-bs-theme="dark"] .present { box-shadow: inset 0 0 0 2px #86c3ff }
 </style>
+<script>
+    document.documentElement.dataset.bsTheme = localStorage.getItem('theme') ||
+        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
 <header>Walking Bus</header>
 <main></main>
 <script>

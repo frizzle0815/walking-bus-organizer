@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="de">
     <head>
+        <!-- Apply the saved or system theme before the first paint. -->
+        <script>
+            document.documentElement.dataset.bsTheme = localStorage.getItem('theme') ||
+                (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        </script>
         <!-- PWA and Meta Tags -->
         <script>
             function generateShortToken() {
@@ -154,7 +159,7 @@
                               max="1.4" 
                               step="0.05">
                    </div>
-                   <button id="darkModeToggle" class="btn btn-sm btn-outline-secondary ms-3">
+                   <button id="darkModeToggle" aria-label="Nachtmodus" class="btn btn-sm btn-outline-secondary ms-3">
                        <i class="fas fa-moon"></i>
                    </button>
                </div>

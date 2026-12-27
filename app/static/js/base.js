@@ -254,42 +254,28 @@ if (installApp) {
          });
      }
 
-     // Dark mode initialization and handlers
-     if (darkModeToggle) {
-         const storedTheme = localStorage.getItem('theme');
-         if (storedTheme) {
-             document.documentElement.setAttribute('data-theme', storedTheme);
-             updateDarkModeIcon(storedTheme === 'dark');
-         } else if (prefersDarkScheme.matches) {
-             document.documentElement.setAttribute('data-theme', 'dark');
-             updateDarkModeIcon(true);
-         }
-
-         darkModeToggle.addEventListener('click', () => {
-             const currentTheme = document.documentElement.getAttribute('data-theme');
-             const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-             document.documentElement.setAttribute('data-theme', newTheme);
-             localStorage.setItem('theme', newTheme);
-             updateDarkModeIcon(newTheme === 'dark');
-         });
-
-         prefersDarkScheme.addEventListener('change', (e) => {
-             if (!localStorage.getItem('theme')) {
-                 const newTheme = e.matches ? 'dark' : 'light';
-                 document.documentElement.setAttribute('data-theme', newTheme);
-                 updateDarkModeIcon(e.matches);
-             }
-         });
+     const root = document.documentElement;
+     function applyTheme(theme) {
+         root.dataset.bsTheme = theme;
+         darkModeToggle?.setAttribute('aria-pressed', String(theme === 'dark'));
+         const icon = darkModeToggle?.querySelector('i');
+         icon?.classList.toggle('fa-sun', theme === 'dark');
+         icon?.classList.toggle('fa-moon', theme !== 'dark');
      }
+
+     applyTheme(root.dataset.bsTheme);
+     darkModeToggle?.addEventListener('click', () => {
+         const theme = root.dataset.bsTheme === 'dark' ? 'light' : 'dark';
+         applyTheme(theme);
+         localStorage.setItem('theme', theme);
+     });
+
+     prefersDarkScheme.addEventListener('change', (event) => {
+         if (!localStorage.getItem('theme')) applyTheme(event.matches ? 'dark' : 'light');
+     });
 
      if (window.location.pathname === '/login') updateNotificationIndicator();
  });
-
- function updateDarkModeIcon(isDark) {
-     const icon = darkModeToggle.querySelector('i');
-     icon.classList.remove('fa-sun', 'fa-moon');
-     icon.classList.add(isDark ? 'fa-sun' : 'fa-moon');
- }
 
 let indicatorRequest = 0;
 async function updateNotificationIndicator() {

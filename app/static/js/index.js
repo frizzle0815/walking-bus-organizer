@@ -657,7 +657,7 @@ function render_summaryCard(dailyStatus, statsTotal) {
                     <img src="/static/icons/weather/${dailyStatus.weather.data.icon}.svg"
                          alt="Weather icon"
                          class="weather-icon">
-                    <span class="badge bg-light text-dark" id="weather-info">
+                    <span class="badge info-badge" id="weather-info">
                         <span>${Math.round(dailyStatus.weather.data.pop * 100)}%</span>
                         <span>${Number(dailyStatus.weather.data.precipitation).toFixed(2)}mm</span>
                     </span>
@@ -667,7 +667,7 @@ function render_summaryCard(dailyStatus, statsTotal) {
                         Keine Wetter-Daten
                     </span>
                 `}
-                <span class="badge bg-light text-dark" id="stats-total">${statsTotal}</span>
+                <span class="badge info-badge" id="stats-total">${statsTotal}</span>
             </div>
         </h5>
     `;
@@ -755,12 +755,12 @@ function render_stationHeader(station, dailyStatus) {
             </div>
             <div class="d-flex align-items-center gap-2">
                 ${station.arrival_time ?
-                    `<span class="badge bg-light text-dark time-badge" data-station-id="${station.id}">
+                    `<span class="badge info-badge time-badge" data-station-id="${station.id}">
                         <i class="fas fa-clock"></i>
                         <span class="ms-1">${station.arrival_time}</span>
                     </span>`
                     : ''}
-                <span class="badge bg-light text-dark" id="stats-station-${station.id}">
+                <span class="badge info-badge" id="stats-station-${station.id}">
                     ${activeParticipants} / ${totalParticipants}
                 </span>
             </div>
@@ -1204,7 +1204,7 @@ async function updateWeatherDisplay() {
             weatherIcon.style.display = 'block';
             weatherIcon.src = `/static/icons/weather/${data.data.icon}.svg`;
 
-            weatherInfo.className = 'badge bg-light text-dark';
+            weatherInfo.className = 'badge info-badge';
             weatherInfo.innerHTML = `
                 <span>${Math.round(data.data.pop * 100)}%</span>
                 <span>${Number(data.data.precipitation).toFixed(2)}mm</span>

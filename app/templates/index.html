@@ -72,7 +72,7 @@
                 section.append(title);
                 for (const person of station.people) {
                     const row = document.createElement('div');
-                    row.className = 'p-2 border-bottom text-dark ' + (person.active ? 'bg-success-subtle' : 'bg-danger-subtle');
+                    row.className = 'p-2 border-bottom text-body ' + (person.active ? 'participant-status-active' : 'participant-status-inactive');
                     row.textContent = (person.active ? (person.present ? '✓ ' : '○ ') : '× ') + person.name;
                     section.append(row);
                 }

@@ -8,7 +8,6 @@
     --blue: var(--wb-blue);
     --pale: #e1eeff;
     --sky: #bddaff;
-    --green: #105635;
     --mint: var(--wb-green);
     --border: #9eddaf;
     --absent: #a43240;
@@ -19,13 +18,12 @@
     font-size: 0.94rem;
     line-height: 1.35;
 }
-[data-theme='dark'] #companions {
+[data-bs-theme='dark'] #companions {
     color-scheme: dark;
     --line: #45505d;
     --pale: #153861;
     --sky: #355884;
-    --green: #b7f4cb;
-    --border: #33664d;
+    --border: var(--wb-green-border);
     --absent: #ffc0c5;
     --blush: #482932;
     --rose: #bd727f;
@@ -129,7 +127,7 @@
     overflow: hidden;
 }
 #companions :is(.bar, .title) {
-    background: #414141;
+    background: var(--wb-header);
     color: white;
     font-size: clamp(1rem, 4.6vw, 1.2rem);
     font-weight: 600;
@@ -139,8 +137,8 @@
 #companions .bar strong {
     font-size: clamp(0.76rem, 3.6vw, 0.9rem);
     padding: 0.35em 0.52em;
-    background: #f8f9fa;
-    color: #212529;
+    background: var(--wb-badge);
+    color: var(--wb-badge-text);
     border-radius: 6px;
     white-space: nowrap;
 }
@@ -188,7 +186,7 @@
     align-items: stretch;
     text-align: left;
     background: var(--mint);
-    color: var(--green);
+    color: var(--wb-green-text);
     font-size: 0.8rem;
     min-height: 84px;
     gap: 4px;
@@ -350,7 +348,7 @@
 }
 #companions .avatar.custom {
     background: var(--mint);
-    color: var(--green);
+    color: var(--wb-green-text);
 }
 #companions .name {
     overflow-wrap: anywhere;
@@ -397,9 +395,9 @@
     color: white;
     font-weight: 700;
 }
-[data-theme='dark'] #companions .weekStrip .on {
-    background: #82e2aa;
-    color: #0c3625;
+[data-bs-theme='dark'] #companions .weekStrip .on {
+    background: var(--wb-green);
+    box-shadow: inset 0 0 0 1px var(--border);
 }
 #companions .peopleBar {
     gap: 7px;
@@ -500,7 +498,7 @@ html:has(#companions dialog[open]) {
     margin-bottom: 10px;
 }
 #companions .status.good {
-    color: var(--green);
+    color: var(--wb-green-text);
     background: var(--mint);
 }
 #companions .checkrow {
@@ -577,8 +575,8 @@ html:has(#companions dialog[open]) {
 }
 #companions .days [aria-pressed='true'] {
     background: var(--mint);
-    color: var(--green);
-    border-color: var(--green);
+    color: var(--wb-green-text);
+    border-color: var(--wb-green-text);
 }
 #companions .help {
     font-size: 0.86rem;
@@ -610,7 +608,7 @@ html:has(#companions dialog[open]) {
 }
 #companions .preview {
     font-size: 0.81rem;
-    color: var(--green);
+    color: var(--wb-green-text);
     font-weight: 600;
 }
 #companions :is(.dangerText, .error) {
@@ -626,8 +624,8 @@ html:has(#companions dialog[open]) {
     bottom: 15px;
     left: 50%;
     transform: translateX(-50%);
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--wb-header);
+    color: white;
     padding: 12px 16px;
     border-radius: 12px;
     text-align: center;

@@ -5,10 +5,8 @@
     --grey: var(--wb-gray);
     --mint: var(--wb-green);
     --blue: var(--wb-blue);
-    --bar: #414141;
     --line: #dce1e6;
     --pale: #e1eeff;
-    --green: #105635;
     --border: #b2e4c4;
     --danger: #bf2840;
     max-width: 590px;
@@ -16,12 +14,10 @@
     font-size: 0.94rem;
     line-height: 1.35;
 }
-[data-theme='dark'] #roster {
-    --bar: #3c4652;
+[data-bs-theme='dark'] #roster {
     --line: #45505d;
     --pale: #153861;
-    --green: #b7f4cb;
-    --border: #33664d;
+    --border: var(--wb-green-border);
     --danger: #ff99a7;
     color-scheme: dark;
 }
@@ -141,7 +137,7 @@
         0 0 0 1px var(--line);
 }
 #roster .bar {
-    background: var(--bar);
+    background: var(--wb-header);
     color: #fff;
     font-size: 1rem;
     min-height: 45px;
@@ -160,8 +156,8 @@
     gap: 4px;
     padding: 4px 7px;
     border-radius: 6px;
-    background: #fafafa;
-    color: #25282c;
+    background: var(--wb-badge);
+    color: var(--wb-badge-text);
 }
 #roster .bar strong i,
 #roster .time i {
@@ -217,7 +213,7 @@
 }
 #roster .week .yes,
 #roster .day[aria-pressed='true'] {
-    color: var(--green);
+    color: var(--wb-green-text);
     font-weight: 700;
     background: var(--mint);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -514,8 +510,8 @@ html:has(#roster dialog[open]) {
     bottom: 18px;
     left: 50%;
     transform: translateX(-50%);
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--wb-header);
+    color: white;
     font-size: 0.875rem;
     padding: 12px 18px;
     border-radius: 12px;

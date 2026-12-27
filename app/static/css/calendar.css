@@ -12,8 +12,8 @@
 
 .month-container {
     margin-bottom: 20px;
-    background: #fff;
-    color: #212529;
+    background: var(--card-bg);
+    color: var(--text-color);
     border-radius: 8px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
     width: 95%; /* Reduced from 98vw */
@@ -22,7 +22,7 @@
 }
 
 .month-header {
-    background: #414141;
+    background: var(--wb-header);
     color: white;
     padding: 10px;
     border-radius: 8px 8px 0 0;
@@ -159,14 +159,6 @@
         box-shadow: 0 2px 8px rgba(0,0,0,0.1);
     }
 
-    .calendar-day.day-active {
-        background-color: #a9e6b7;
-    }
-
-    .calendar-day.day-inactive {
-        background-color: #e9ecef;
-    }
-
     .day-number {
         font-size: 0.7rem;
         margin-bottom: 2px; /* Adjust spacing for smaller screens */
@@ -257,3 +249,37 @@
         line-height: 1.4;
     }
 }
+
+[data-bs-theme="dark"] .calendar-day.day-active {
+    background: var(--wb-green);
+    border-color: var(--wb-green-accent);
+}
+
+[data-bs-theme="dark"] .day-inactive {
+    background: var(--wb-gray);
+    color: var(--wb-muted);
+}
+
+[data-bs-theme="dark"] .calendar-day.manual-override.day-inactive {
+    background: var(--wb-red);
+    border-color: var(--wb-red-accent);
+    color: var(--text-color);
+}
+
+[data-bs-theme="dark"] .calendar-day.today:is(.day-active, .day-inactive) {
+    border-color: var(--wb-focus);
+    box-shadow: inset 0 0 0 1px var(--wb-focus);
+}
+
+[data-bs-theme="dark"] .day-note,
+[data-bs-theme="dark"] #saveNote {
+    color: #ffe3a1;
+    background: #473619;
+    border-color: #efbe61;
+}
+
+[data-bs-theme="dark"] #saveNote:is(:hover, :active) {
+    background: #604714;
+}
+
+[data-bs-theme="dark"] #saveError { color: var(--wb-red-accent) !important; }
