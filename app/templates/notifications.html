@@ -1,141 +1,82 @@
 {% extends "base.html" %}
 
 {% block page_styles %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/notifications.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/notifications.css') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-    <!-- Toast -->
-    <div class="toast-container position-fixed bottom-0 end-0 p-3">
-        <div id="notificationToast" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
-            <div class="toast-header">
-                <i id="toastIcon" class="fas me-2"></i>
-                <strong class="me-auto">Walking Bus</strong>
-                <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
-            </div>
-            <div class="toast-body"></div>
-        </div>
-    </div>
+<main id="reminders" class="mx-auto" aria-label="Erinnerungen">
+    <section class="notice" id="reminderStatus" role="status" aria-atomic="true">
+        <h1><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> <span>Erinnerungen werden geladen …</span></h1>
+        <p hidden></p>
+        <button id="retry" type="button" class="btn btn-outline-primary" hidden>Erneut prüfen</button>
+        <img id="iosGuide" src="{{ url_for('static', filename='images/ios-install-guide.png') }}"
+             alt="In Safari über Teilen zum Home-Bildschirm hinzufügen" loading="lazy" hidden>
+    </section>
 
-    <!-- Test Notification Modal -->
-    <div class="modal fade" id="testNotificationModal" tabindex="-1">
-        <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header bg-primary text-white">
-            <h5 class="modal-title">Test-Benachrichtigung gestartet</h5>
-            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-            <div class="alert alert-info">
-                <p><strong>Test-Benachrichtigung wird in 2 Minuten zugestellt.</strong></p>
-                <hr>
-                <p>Bitte die App jetzt <b>vollständig schließen</b>, um zu testen, ob Benachrichtigungen auch bei nicht geöffneter App zugestellt werden können.</p>
-            </div>
-            </div>
-        </div>
-        </div>
-    </div>
-    
-    <!-- Info Box -->
-    <div class="alert alert-info" role="alert">
-        <i class="fas fa-info-circle me-2"></i>
-        <div class="ms-4">
-            <p>Wähle hier die Teilnehmer, für die Du Erinnerungen erhalten möchtest.</p>
-            
-            <p>Du wirst automatisch etwa eine Stunde vor Beginn des Walking Bus eine Erinnerung erhalten.</p>
-            
-            <p>Erinnerungen gelten auch für zusätzlich im Kalender angemeldete Tage.</p>
-        </div>
-    </div>
+    <aside id="androidTip" class="notice" hidden>
+        <h2>Wichtig für Android</h2>
+        <p>Deaktiviere „App bei Nichtnutzung pausieren“ für <strong>Chrome</strong> und <strong>WalkBus</strong>, damit du auch nach längeren Pausen Erinnerungen erhältst.</p>
+        <p>Öffne <strong>Einstellungen → Apps</strong>. Wähle beide Apps nacheinander aus und schalte die Option jeweils aus.</p>
+        <details>
+            <summary>Beispiel anzeigen</summary>
+            <img src="{{ url_for('static', filename='images/android-inactivity-settings.png') }}"
+                 alt="Android-Einstellung „App bei Nichtnutzung pausieren“" loading="lazy">
+        </details>
+    </aside>
 
-    <!-- Requirements Check -->
-    <div class="card mb-4">
-        <div class="card-header">
-            <h5 class="mb-0">Systemvoraussetzungen</h5>
-        </div>
-        <div class="card-body">
-            <ul class="list-group">
-                <li class="list-group-item d-flex align-items-center" id="pwaCheck">
-                    <span class="status-icon me-2">
-                        <i class="fas fa-spinner fa-spin"></i>
-                    </span>
-                    <span class="flex-grow-1">App Installation Status</span>
-                </li>
-                <li class="list-group-item d-flex align-items-center" id="notificationCheck">
-                    <span class="status-icon me-2">
-                        <i class="fas fa-spinner fa-spin"></i>
-                    </span>
-                    <span class="flex-grow-1">Berechtigung für Benachrichtigungen</span>
-                </li>
-            </ul>
-        </div>
-    </div>
-
-    <!-- Test Notification -->
-    <div class="card mb-4">
-        <div class="card-header">
-            <h5 class="mb-0">Test Benachrichtigungen</h5>
-        </div>
-        <div class="card-body">
-            <p class="text-muted">Hier kannst Du die Benachrichtigungen für die ausgewählten Teilnehmer testen.</p>
-            <button id="testNotification" class="btn btn-secondary">
-                <i class="fas fa-bell me-2"></i>Test-Benachrichtigung senden
-            </button>
-        </div>
-    </div>
-
-    <!-- Participant Selection -->
-    <div class="card">
-        <div class="card-header">
-            <h5 class="mb-0">Teilnehmer auswählen</h5>
-        </div>
-            <div class="px-3 mt-3">
-                <button id="saveSubscriptions" class="btn btn-primary w-100" disabled>
-                    <i class="fas fa-save me-2"></i>Änderungen speichern
+    <section id="selection" aria-label="Teilnehmer auswählen" hidden>
+        <p class="hint">Für jedes ausgewählte Kind erhältst du 55 Minuten vor dem Start eine eigene Nachricht, wenn es an diesem Tag teilnimmt. Das gilt auch für zusätzliche Tage im Kalender.</p>
+        {% for station in stations if station.participants %}
+        <section class="reminder-station">
+            <h2>
+                <i class="fas fa-bus" aria-hidden="true"></i>
+                <span>{{ station.name }}</span>
+                <strong><span class="count">0</span> / {{ station.participants|length }}</strong>
+            </h2>
+            <div class="reminder-grid">
+                {% for participant in station.participants %}
+                <button type="button" class="child" aria-pressed="false" value="{{ participant.id }}">
+                    <span>{{ participant.name }}</span>
+                    <i class="fas fa-bell-slash" aria-hidden="true"></i>
                 </button>
-            </div>
-
-            <div class="card-body">
-                {% if stations %}
-                <!-- Debug info -->
-                <div class="d-none">
-                    Found {{ stations|length }} stations:
-                    {% for station in stations %}
-                        Station: {{ station.name }} ({{ station.participants|length }} participants)
-                    {% endfor %}
-                </div>
-            
-                <!-- Existing participant section -->
-                {% for station in stations %}
-                <div class="station-group mb-4">
-                    <h6 class="station-name mb-3">{{ station.name }}</h6>
-                    <div class="participant-list">
-                        {% for participant in station.participants %}
-                        <div class="form-check mb-2">
-                            <input class="form-check-input participant-checkbox" 
-                                type="checkbox" 
-                                value="{{ participant.id }}" 
-                                id="participant{{ participant.id }}">
-                            <label class="form-check-label" for="participant{{ participant.id }}">
-                                {{ participant.name }}
-                            </label>
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
                 {% endfor %}
-            {% else %}
-                <div class="alert alert-info">
-                    Keine Stationen oder Teilnehmer gefunden.
-                </div>
-            {% endif %}
-           
+            </div>
+        </section>
+        {% else %}
+        <p>Keine Teilnehmer vorhanden.</p>
+        {% endfor %}
+    </section>
+
+    <section id="testArea" hidden>
+        <button type="button" class="btn btn-outline-primary w-100" id="testNotification">
+            <i class="fas fa-bell me-1" aria-hidden="true"></i> Testnachricht senden
+        </button>
+        <p class="hint" role="status">Der Test startet nach zwei Minuten. Pro ausgewähltem Kind wird eine Nachricht eingeplant.</p>
+    </section>
+
+    <details id="reminderHelp" hidden>
+        <summary>Keine Nachricht erhalten?</summary>
+        <p>Prüfe, ob das Kind für den Tag angemeldet ist und der Bus stattfindet. Erlaube Mitteilungen für WalkBus in den Geräteeinstellungen.</p>
+    </details>
+
+    <div id="actions" hidden>
+        <p id="reminderError" role="alert" hidden></p>
+        <div class="d-flex gap-2">
+            <button type="button" id="undo" class="btn">Verwerfen</button>
+            <button type="button" id="saveSubscriptions" class="btn btn-primary flex-grow-1"></button>
         </div>
     </div>
 
-</div>
-
-<script src="/static/js/push-device.js"></script>
+    <dialog aria-labelledby="confirmTitle">
+        <h2 id="confirmTitle"></h2>
+        <p></p>
+        <div class="d-flex gap-2">
+            <button type="button" id="cancel" class="btn flex-fill" autofocus>Abbrechen</button>
+            <button type="button" id="confirm" class="btn flex-fill"></button>
+        </div>
+    </dialog>
+</main>
+<script src="{{ url_for('static', filename='js/push-device.js') }}"></script>
 <script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
 {% endblock %}

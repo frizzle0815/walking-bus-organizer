@@ -1,14 +1,12 @@
-let pendingChanges = new Set(); // Track changed participant IDs
-
 class NotificationManager {
     async init() {
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-            throw new Error('Push wird nicht unterstützt');
-        }
-        this.registration = await registerServiceWorker();
-        const response = await fetchWithAuth('/api/notifications/vapid-key');
+        const [registration, response] = await Promise.all([
+            registerServiceWorker(), fetchWithAuth('/api/notifications/vapid-key')
+        ]);
         if (!response?.ok) throw new Error('Push-Schlüssel fehlt');
+        this.registration = registration;
         this.publicKey = await response.text();
+        await this.loadExistingSubscriptions();
     }
 
     async loadExistingSubscriptions() {
@@ -16,19 +14,16 @@ class NotificationManager {
         if (!response?.ok) throw new Error('Abonnement nicht verfügbar');
         const {participantIds, subscription} = await response.json();
         this.saved = subscription;
-        for (const id of participantIds) {
-            const checkbox = document.getElementById('participant' + id);
-            if (checkbox) checkbox.checked = true;
-        }
-        const device = await this.registration.pushManager.getSubscription();
-        if (subscription && (!subscription.is_active || device?.endpoint !== subscription.endpoint)) {
-            // iOS may need another explicit user gesture to renew permission.
-            pendingChanges.add('restore');
-            document.getElementById('saveSubscriptions').disabled = false;
-        }
+        this.ids = new Set(participantIds);
+        const device = subscription && Notification.permission === 'granted'
+            ? await this.registration.pushManager.getSubscription() : null;
+        this.needsRestore = Boolean(subscription && (!subscription.is_active ||
+            !device || device.endpoint !== subscription.endpoint ||
+            [404, 410].includes(subscription.last_error_code)));
     }
 
     async subscribeUserToPush(participantIds) {
+        // iOS benötigt die Berechtigungsabfrage direkt beim Tippen auf Speichern.
         if (Notification.permission !== 'granted' &&
             await Notification.requestPermission() !== 'granted') {
             throw new Error('Berechtigung fehlt');
@@ -36,13 +31,16 @@ class NotificationManager {
         const expired = [404, 410].includes(this.saved?.last_error_code);
         const device = await ensurePushDevice(this.registration, this.publicKey,
             expired ? this.saved.endpoint : null);
+        const subscription = device.toJSON();
         const response = await fetchWithAuth('/api/notifications/subscription', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({subscription: device.toJSON(), participantIds})
+            body: JSON.stringify({subscription, participantIds})
         });
         if (!response?.ok) throw new Error('Speichern fehlgeschlagen');
-        this.saved = device.toJSON();
+        this.saved = subscription;
+        this.ids = new Set(participantIds);
+        this.needsRestore = false;
     }
 
     async unsubscribeFromPush() {
@@ -52,399 +50,232 @@ class NotificationManager {
             body: JSON.stringify({complete_removal: true})
         });
         if (!response?.ok) throw new Error('Abmelden fehlgeschlagen');
+        const endpoint = this.saved?.endpoint;
         this.saved = null;
-        const device = await this.registration.pushManager.getSubscription();
-        if (device) await device.unsubscribe();
-    }
-}
-
-// Create instance and initialize
-const notificationManager = new NotificationManager();
-
-document.addEventListener('DOMContentLoaded', async () => {
-    console.log('[NOTI.HTML] DOM Content Loaded');
-
-    // Check PWA status using PWAManager
-    await window.PWAManager.check();
-    const pwaCheckElement = document.getElementById('pwaCheck');
-    const env = detectEnvironment();
-
-    console.log('[NOTI.HTML] Environment:', env, 'PWA Status:', window.PWAManager.isInstalled());
-
-    // Update PWA status UI
-    updateStatusElement(
-        pwaCheckElement,
-        window.PWAManager.isInstalled() ? 'installed' : 'notInstalled',
-        'App ist installiert',
-        'App muss noch installiert werden (Android) bzw. dem Home Bildschirm hinzugefügt werden (iOS)'
-    );
-
-    // Handle non-installed state
-    if (!window.PWAManager.isInstalled()) {
-        const notificationCheckElement = document.getElementById('notificationCheck');
-        updateStatusElement(
-            notificationCheckElement,
-            'needsInstall',
-            '',
-            'Installation erforderlich für Benachrichtigungen'
-        );
-        return;
-    }
-
-    // Proceed with notification setup for installed apps
-    try {
-        await notificationManager.init();
-        await notificationManager.loadExistingSubscriptions();
-
-        const notificationCheckElement = document.getElementById('notificationCheck');
-        const notificationPermission = await checkNotificationPermission();
-
-        updateStatusElement(
-            notificationCheckElement,
-            notificationPermission,
-            'Berechtigung für Benachrichtigungen wurde erteilt.',
-            'Berechtigung für Benachrichtigungen muss noch erteilt werden.'
-        );
-
-        setupCheckboxListeners();
-        updateTestNotificationButtonState();
-    } catch (error) {
-        console.error('[NOTI.HTML] Notification setup error:', error);
-        showToast('Fehler bei der Benachrichtigungs-Initialisierung', 'error');
-    }
-});
-
-
-// Move checkbox setup to separate function
-function setupCheckboxListeners() {
-    document.querySelectorAll('.participant-checkbox').forEach(checkbox => {
-        checkbox.addEventListener('change', () => {
-            console.log('[NOTI.HTML] Checkbox changed, tracking for save');
-            pendingChanges.add(parseInt(checkbox.value));
-            document.getElementById('saveSubscriptions').disabled = false;
-        });
-    });
-}
-
-
-
-document.getElementById('saveSubscriptions').addEventListener('click', async () => {
-    const saveButton = document.getElementById('saveSubscriptions');
-    const originalContent = saveButton.innerHTML;
-
-    if (pendingChanges.size === 0) {
-        showToast('Keine Änderungen vorhanden', 'info');
-        return;
-    }
-
-    // Set loading state
-    saveButton.disabled = true;
-    saveButton.innerHTML = `
-        <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-        Speichere...
-    `;
-
-    try {
-        const selectedIds = Array.from(document.querySelectorAll('.participant-checkbox:checked'))
-            .map(cb => parseInt(cb.value));
-
-        // Check notification permission first
-        if (selectedIds.length && Notification.permission === 'denied') {
-            showToast('Benachrichtigungen sind blockiert. Bitte erlauben Sie Benachrichtigungen in Ihren Browser-Einstellungen.', 'error');
-            return;
+        this.ids = new Set();
+        this.needsRestore = false;
+        // Die Löschung auf dem Server gilt auch bei fehlender Geräteregistrierung.
+        try {
+            const device = await this.registration.pushManager.getSubscription();
+            if (device && device.endpoint === endpoint) await device.unsubscribe();
+        } catch (error) {
+            console.warn('Lokale Push-Registrierung konnte nicht entfernt werden', error);
         }
+    }
 
-        if (selectedIds.length === 0 && pendingChanges.size > 0) {
-            console.log('[NOTI.HTML] Removing all subscriptions');
-            await notificationManager.unsubscribeFromPush();
-            updateTestNotificationButtonState();
-            showToast('Alle Benachrichtigungen deaktiviert', 'info');
-        } else if (selectedIds.length > 0) {
-            console.log('[NOTI.HTML] Updating subscriptions with:', selectedIds);
-            await notificationManager.subscribeUserToPush(selectedIds);
-            updateTestNotificationButtonState();
-            showToast('Einstellungen gespeichert', 'success');
+    async sendTest() {
+        if (!this.saved || !this.ids.size || this.needsRestore || Notification.permission !== 'granted') {
+            throw new Error('Keine aktive Auswahl');
         }
-
-        // Update notification status display immediately
-        const notificationCheckElement = document.getElementById('notificationCheck');
-        const notificationPermission = await checkNotificationPermission();
-        updateStatusElement(
-            notificationCheckElement,
-            notificationPermission,
-            'Berechtigung für Benachrichtigungen wurde erteilt.',
-            'Berechtigung für Benachrichtigungen muss noch erteilt werden.'
-        );
-
-        pendingChanges.clear();
-        updateNotificationIndicator();
-
-    } catch (error) {
-        console.error('[NOTI.HTML] Error saving changes:', error);
-        showToast('Fehler beim Speichern', 'error');
-    } finally {
-        // Always restore button state
-        saveButton.innerHTML = originalContent;
-        saveButton.disabled = pendingChanges.size === 0;
-    }
-});
-
-
-
-// Enhanced device and browser detection
-function detectEnvironment() {
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-    const isAndroid = /Android/.test(navigator.userAgent);
-
-    // Browser detection
-    const isChrome = /Chrome/.test(navigator.userAgent);
-    const isSafari = /Safari/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent);
-    const isFirefox = /Firefox/.test(navigator.userAgent);
-
-    const browserName = isChrome ? 'Chrome' :
-                       isSafari ? 'Safari' :
-                       isFirefox ? 'Firefox' : 'Browser';
-
-    return {
-        platform: isIOS ? 'ios' : isAndroid ? 'android' : 'other',
-        browser: browserName
-    };
-}
-
-
-function updateStatusElement(element, status, successText, failureText) {
-    // Add debug logging
-    console.log('[STATUS] Element found:', element);
-    console.log('[STATUS] Element children:', {
-        iconSpan: element.querySelector('.status-icon'),
-        textSpan: element.querySelector('.flex-grow-1')
-    });
-
-    const env = detectEnvironment();
-    const iconSpan = element.querySelector('.status-icon');
-    const textSpan = element.querySelector('.flex-grow-1');
-
-    // Verify elements exist
-    if (!iconSpan || !textSpan) {
-        console.error('[STATUS] Required elements not found');
-        return;
-    }
-
-    // Force platform for testing
-    if (env.platform === 'other') {
-        env.platform = 'android'; // or 'ios' for testing
-        console.log('[STATUS] Platform override for testing:', env.platform);
-    }
-
-    console.log('[STATUS] Updating element:', {
-        element,
-        status,
-        successText,
-        failureText,
-        environment: detectEnvironment()
-    });
-
-    // Log for debugging
-    console.log('[PERMISSIONS] Status check:', status);
-    console.log('[PERMISSIONS] Environment:', env);
-
-    // Handle PWA installation status
-    if (status === 'installed' || status === 'notInstalled') {
-        iconSpan.innerHTML = status === 'installed'
-            ? '<i class="fas fa-check-circle text-success"></i>'
-            : '<i class="fas fa-exclamation-circle text-warning"></i>';
-
-        if (status === 'notInstalled') {
-            if (env.platform === 'ios') {
-                textSpan.innerHTML = `
-                    <div class="installation-guide">
-                        <p>Installation erforderlich: App zum Home-Bildschirm hinzufügen</p>
-                        <ol>
-                            <li>Safari-Browser verwenden</li>
-                            <li>Auf Teilen-Symbol tippen</li>
-                            <li>"Zum Home-Bildschirm hinzufügen" wählen</li>
-                        </ol>
-                        <img src="/static/images/ios-install-guide.png" class="ios-guide-image">
-                    </div>`;
-            } else if (env.platform === 'android') {
-                textSpan.innerHTML = `
-                    <div class="installation-guide">
-                        <p>Installation erforderlich - Siehe Link im Menü</p>
-                    </div>`;
-
-                // Setup click handler after button is added to DOM
-                setTimeout(() => {
-                    const installButton = textSpan.querySelector('.install-trigger');
-                    if (installButton && window.deferredPrompt) {
-                        installButton.addEventListener('click', async (e) => {
-                            e.preventDefault();
-                            window.deferredPrompt.prompt();
-                            const { outcome } = await window.deferredPrompt.userChoice;
-                            console.log('[INSTALL] User response:', outcome);
-                            window.deferredPrompt = null;
-
-                            if (outcome === 'accepted') {
-                                location.reload();
-                            }
-                        });
-                    }
-                });
-            }
-        } else {
-            textSpan.textContent = successText;
-        }
-        return;
-    }
-
-    // Handle notification permission status
-    switch(status) {
-        case 'needsInstall':
-            iconSpan.innerHTML = '<i class="fas fa-exclamation-circle text-warning"></i>';
-            textSpan.textContent = 'Bitte erst installieren.';
-            break;
-
-        case 'unsupported':
-            iconSpan.innerHTML = '<i class="fas fa-times-circle text-danger"></i>';
-            textSpan.textContent = 'Benachrichtigungen werden nicht unterstützt';
-            break;
-
-        case 'granted':
-            iconSpan.innerHTML = '<i class="fas fa-check-circle text-success"></i>';
-            textSpan.innerHTML = `
-                ${successText}
-                ${env.platform === 'android' ? getBatteryOptimizationWarning(env.browser) : ''}
-            `;
-            break;
-
-        case 'denied':
-            iconSpan.innerHTML = '<i class="fas fa-times-circle text-warning"></i>';
-            textSpan.innerHTML = getPermissionDeniedMessage(env);
-            break;
-
-        default:
-            iconSpan.innerHTML = '<i class="fas fa-exclamation-circle text-warning"></i>';
-            textSpan.innerHTML = 'Berechtigung fehlt. Wähle unten einen Teilnehmer, klicke "Änderungen speichern" und erlaube in der folgenden Abfrage die Benachrichtigungen.';
-    }
-}
-
-function getBatteryOptimizationWarning(browser) {
-    return `
-        <div class="alert alert-info mt-3">
-            <h6 class="fw-bold">Wichtiger Hinweis für zuverlässige Benachrichtigungen auf Android:</h6>
-            <p class="mb-2">Bitte deaktiviere "App bei Nichtnutzung pausieren" für:</p>
-            <ul class="mb-2">
-                <li>WalkBus</li>
-                <li>${browser}</li>
-            </ul>
-            <p>Einstellungen > Apps > App auswählen > App bei Nichtnutzung pausieren</p>
-            <img src="/static/images/android-inactivity-settings.png" class="battery-settings-image">
-        </div>`;
-}
-
-function getPermissionDeniedMessage(env) {
-    const baseMessage = `
-        <div class="text-danger mb-3">
-            Benachrichtigungen wurden blockiert. Die Einstellung muss manuell geändert werden:
-        </div>`;
-
-    if (env.platform === 'ios') {
-        return `
-            ${baseMessage}
-            <div class="ms-3">
-                Einstellungen > Datenschutz & Sicherheit > WalkBus
-            </div>`;
-    } else {
-        return `
-            ${baseMessage}
-            <div class="ms-3">
-                Einstellungen > Apps > WalkBus > Berechtigungen
-            </div>`;
-    }
-}
-
-
-function checkNotificationPermission() {
-    // First check if PWA is installed
-    if (!window.PWAManager.isInstalled()) {
-        return 'needsInstall';
-    }
-
-    // Check if notifications are supported
-    if (!('Notification' in window)) {
-        return 'unsupported';
-    }
-
-    // Return actual permission status
-    return Notification.permission; // returns 'granted', 'denied' or 'default'
-}
-
-function showToast(message, type) {
-    const toast = document.getElementById('notificationToast');
-    const toastIcon = document.getElementById('toastIcon');
-    const bsToast = new bootstrap.Toast(toast);
-
-    // Set icon and color based on type
-    switch(type) {
-        case 'success':
-            toastIcon.className = 'fas fa-check-circle text-success me-2';
-            break;
-        case 'error':
-            toastIcon.className = 'fas fa-exclamation-circle text-danger me-2';
-            break;
-        case 'info':
-            toastIcon.className = 'fas fa-info-circle text-info me-2';
-            break;
-        default:
-            toastIcon.className = 'fas fa-bell me-2';
-    }
-
-    // Set message
-    toast.querySelector('.toast-body').textContent = message;
-
-    // Show toast
-    bsToast.show();
-}
-
-
-function updateTestNotificationButtonState() {
-    const testButton = document.getElementById('testNotification');
-    const hasPermissions = Notification.permission === 'granted';
-    const hasSelectedParticipants = document.querySelectorAll('.participant-checkbox:checked').length > 0;
-    const isPWAInstalled = window.PWAManager.isInstalled();
-
-    testButton.disabled = !(hasPermissions && hasSelectedParticipants && isPWAInstalled);
-}
-
-document.getElementById('testNotification').addEventListener('click', async () => {
-    const selectedIds = Array.from(document.querySelectorAll('.participant-checkbox:checked'))
-        .map(cb => parseInt(cb.value));
-
-    if (selectedIds.length === 0) {
-        showToast('Bitte wählen Sie mindestens einen Teilnehmer aus', 'info');
-        return;
-    }
-
-    try {
-        // Send delayed notification request
         const response = await fetchWithAuth('/api/notifications/test', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                participantIds: selectedIds
-            })
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({participantIds: [...this.ids]})
         });
-
-        if (response.ok) {
-            // Show modal instead of toast
-            const modal = new bootstrap.Modal(document.getElementById('testNotificationModal'));
-            modal.show();
-        } else {
-            throw new Error('Fehler beim Senden der Test-Benachrichtigung');
-        }
-    } catch (error) {
-        showToast('Fehler beim Senden der Test-Benachrichtigung', 'error');
-        console.error(error);
+        if (!response?.ok) throw new Error('Testversand fehlgeschlagen');
     }
+}
+
+// Create instance after the shared PWA helpers have loaded.
+document.addEventListener('DOMContentLoaded', () => {
+    const manager = new NotificationManager();
+    const root = document.getElementById('reminders');
+    const find = selector => root.querySelector(selector);
+    const status = find('#reminderStatus');
+    const retry = find('#retry');
+    const androidTip = find('#androidTip');
+    const help = find('#reminderHelp');
+    const testArea = find('#testArea');
+    const selection = find('#selection');
+    const children = [...selection.querySelectorAll('.child')];
+    const actions = find('#actions');
+    const undo = find('#undo');
+    const save = find('#saveSubscriptions');
+    const test = find('#testNotification');
+    const testHint = find('#testArea p');
+    const initialHint = testHint.textContent;
+    const errorText = find('#reminderError');
+    const dialog = find('dialog');
+    const android = /Android/i.test(navigator.userAgent);
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    let busy = false;
+    let choice = new Set();
+
+    function showStatus(title, message, icon = 'fa-bell-slash', canRetry = false) {
+        status.classList.toggle('active', icon === 'fa-bell');
+        find('h1 i').className = 'fas ' + icon;
+        find('h1 span').textContent = title;
+        find('#reminderStatus p').textContent = message;
+        find('#reminderStatus p').hidden = !message;
+        retry.hidden = !canRetry;
+    }
+
+    function names() {
+        return children.filter(child => manager.ids.has(Number(child.value)))
+            .map(child => child.querySelector('span').textContent).join(', ');
+    }
+
+    function render() {
+        const blocked = Notification.permission === 'denied';
+        const paused = manager.saved && (manager.needsRestore || Notification.permission !== 'granted');
+        const emptySubscription = manager.saved && !manager.ids.size;
+        const active = !blocked && !paused && manager.ids.size > 0;
+        const changed = choice.size !== manager.ids.size || [...choice].some(id => !manager.ids.has(id));
+
+        if (blocked) {
+            const path = ios ? 'Einstellungen → Mitteilungen → WalkBus' :
+                android ? 'Einstellungen → Apps → WalkBus → Benachrichtigungen' : 'den Browsereinstellungen';
+            showStatus('Mitteilungen sind blockiert', 'Erlaube Mitteilungen unter ' + path + '.',
+                'fa-bell-slash', true);
+        } else if (emptySubscription) {
+            showStatus('Keine Auswahl mehr verfügbar', 'Wähle die Kinder erneut aus oder schalte die Erinnerungen aus.');
+        } else if (active) {
+            showStatus('Erinnerungen aktiv', (changed ? 'Bisher aktiv für ' : 'Auf diesem Gerät für ') +
+                names() + '.', 'fa-bell');
+        } else if (paused && manager.ids.size) {
+            showStatus('Erinnerungen pausiert', 'Deine Auswahl ist gespeichert. Aktiviere sie auf diesem Gerät erneut.');
+        } else {
+            showStatus('Erinnerungen einrichten', Notification.permission === 'granted'
+                ? 'Wähle die Kinder aus, für die du Erinnerungen erhalten möchtest.'
+                : 'Wähle die Kinder aus und erlaube anschließend Mitteilungen auf diesem Gerät.');
+        }
+
+        selection.hidden = blocked;
+        for (const child of children) {
+            const selected = choice.has(Number(child.value));
+            child.setAttribute('aria-pressed', String(selected));
+            child.querySelector('i').className = selected ? 'fas fa-bell' : 'fas fa-bell-slash';
+            child.disabled = busy;
+        }
+        for (const station of selection.querySelectorAll('.reminder-station')) {
+            station.querySelector('.count').textContent = station.querySelectorAll('[aria-pressed=true]').length;
+        }
+
+        const remove = blocked || !choice.size;
+        undo.hidden = blocked || !changed;
+        undo.disabled = save.disabled = test.disabled = retry.disabled = busy;
+        save.hidden = blocked ? !manager.saved : !changed && !paused && !emptySubscription;
+        save.classList.toggle('btn-danger', remove);
+        save.classList.toggle('btn-primary', !remove);
+        save.textContent = remove ? 'Alle Erinnerungen ausschalten' :
+            paused ? 'Erneut aktivieren' : manager.ids.size ? 'Auswahl speichern (' + choice.size + ')' :
+                'Erinnerungen aktivieren';
+        actions.hidden = save.hidden && errorText.hidden;
+        testArea.hidden = !active || changed;
+        help.hidden = blocked;
+        const beforeTip = active ? testArea : status;
+        if (androidTip.previousElementSibling !== beforeTip) beforeTip.after(androidTip);
+    }
+
+    async function init() {
+        if (busy) return;
+        busy = true;
+        androidTip.hidden = !android;
+        errorText.hidden = actions.hidden = selection.hidden = true;
+        testArea.hidden = help.hidden = true;
+        showStatus('Erinnerungen werden geladen …', '', 'fa-spinner fa-spin');
+        try {
+            await window.PWAManager.check();
+            if (!window.PWAManager.isInstalled()) {
+                find('#iosGuide').hidden = !ios;
+                showStatus(ios ? 'Zum Home-Bildschirm hinzufügen' : 'Walking Bus installieren',
+                    ios ? 'Öffne die Seite in Safari. Tippe auf Teilen und dann auf „Zum Home-Bildschirm“. Öffne WalkBus über das neue Symbol.' :
+                        'Wähle im Menü „Als App installieren“ und öffne WalkBus anschließend über das neue Symbol.');
+                return;
+            }
+            if (!navigator.serviceWorker || !window.PushManager || !window.Notification) {
+                showStatus('Keine Push-Unterstützung', 'Dieses Gerät oder dieser Browser unterstützt keine Push-Mitteilungen.');
+                return;
+            }
+            await manager.init();
+            // Gelöschte Kinder dürfen weder mitgesendet werden noch das Abmelden verhindern.
+            const available = new Set(children.map(child => Number(child.value)));
+            manager.ids = new Set([...manager.ids].filter(id => available.has(id)));
+            choice = new Set(manager.ids);
+        } catch (error) {
+            console.error('Erinnerungen konnten nicht geladen werden', error);
+            showStatus('Laden fehlgeschlagen', 'Prüfe deine Verbindung und versuche es erneut.', 'fa-circle-exclamation', true);
+            return;
+        } finally {
+            busy = false;
+        }
+        render();
+    }
+
+    selection.addEventListener('click', event => {
+        const child = event.target.closest('.child');
+        if (!child || busy) return;
+        const id = Number(child.value);
+        if (choice.has(id)) choice.delete(id);
+        else choice.add(id);
+        errorText.hidden = true;
+        render();
+    });
+    undo.onclick = () => {
+        choice = new Set(manager.ids);
+        errorText.hidden = true;
+        render();
+    };
+    retry.onclick = init;
+
+    async function submit(action) {
+        if (busy) return;
+        busy = true;
+        errorText.hidden = true;
+        render();
+        const button = action === 'test' ? test : save;
+        const original = button.innerHTML;
+        button.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ' +
+            (action === 'test' ? 'Wird geplant …' : 'Speichern …');
+        try {
+            if (action === 'test') {
+                await manager.sendTest();
+                testHint.textContent = 'Der Test startet in zwei Minuten. Schließe die App vollständig, um den Empfang im Hintergrund zu testen.';
+            } else {
+                if (action === 'remove') await manager.unsubscribeFromPush();
+                else await manager.subscribeUserToPush([...choice]);
+                choice = new Set(manager.ids);
+                testHint.textContent = initialHint;
+                updateNotificationIndicator();
+            }
+        } catch (error) {
+            console.error('Erinnerungen', error);
+            if (action === 'test') {
+                testHint.textContent = 'Test konnte nicht eingeplant werden. Bitte versuche es erneut.';
+            } else {
+                errorText.hidden = false;
+                errorText.textContent = action === 'save' && Notification.permission === 'default'
+                    ? 'Bitte erlaube Mitteilungen, um Erinnerungen zu aktivieren.'
+                    : 'Änderung nicht gespeichert. Bitte versuche es erneut.';
+            }
+        } finally {
+            button.innerHTML = original;
+            busy = false;
+            render();
+        }
+    }
+
+    function confirmAction(action) {
+        const remove = action === 'remove';
+        find('#confirmTitle').textContent = remove ? 'Erinnerungen ausschalten?' : 'Testnachricht senden?';
+        find('dialog p').textContent = remove ?
+            'Du erhältst auf diesem Gerät keine Erinnerungen mehr. Die Teilnahme der Kinder bleibt unverändert.' :
+            'Du erhältst in zwei Minuten je eine Testnachricht für ' + names() + '.';
+        const confirm = find('#confirm');
+        confirm.className = 'btn flex-fill ' + (remove ? 'btn-danger' : 'btn-primary');
+        confirm.textContent = remove ? 'Ausschalten' : 'Test starten';
+        confirm.onclick = () => {
+            dialog.close();
+            submit(action);
+        };
+        dialog.showModal();
+    }
+    find('#cancel').onclick = () => dialog.close();
+    test.onclick = () => confirmAction('test');
+    save.onclick = () => {
+        if (choice.size && Notification.permission !== 'denied') submit('save');
+        else confirmAction('remove');
+    };
+    init();
 });

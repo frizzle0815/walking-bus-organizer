@@ -67,3 +67,40 @@ test('Geräteabgleich registriert nur bei Bedarf und respektiert Abmeldungen', a
     await context.checkAndRestoreSubscription();
     assert.deepEqual(calls.slice(2, 4), ['unsubscribe', 'subscribe']);
 });
+
+test('Testversand nutzt nur die erfolgreich gespeicherte Auswahl', async () => {
+    const {context, calls} = setup();
+    const page = context.page;
+    await assert.rejects(page.sendTest());
+    await page.subscribeUserToPush([1, 2]);
+    const fetch = context.fetchWithAuth;
+    context.fetchWithAuth = async () => ({ok: false});
+    await assert.rejects(page.subscribeUserToPush([3]));
+    context.fetchWithAuth = fetch;
+    await page.sendTest();
+    assert.deepEqual(calls.at(-1), {participantIds: [1, 2]});
+    await page.unsubscribeFromPush();
+    assert.equal(calls.at(-1), 'unsubscribe');
+    await assert.rejects(page.sendTest());
+});
+
+test('Pausierte oder fehlende Registrierung erhält die Auswahl bis zur Reaktivierung', async () => {
+    const {context, calls} = setup();
+    const page = context.page;
+    context.server = {participantIds: [2], subscription: {endpoint: 'old', is_active: true}};
+    await page.loadExistingSubscriptions();
+    assert.equal(page.needsRestore, true);
+    assert.deepEqual([...page.ids], [2]);
+    await assert.rejects(page.sendTest());
+    await page.subscribeUserToPush([...page.ids]);
+    assert.equal(page.needsRestore, false);
+    context.server.subscription = {...calls.at(-1).subscription, is_active: false};
+    await page.loadExistingSubscriptions();
+    assert.equal(page.needsRestore, true);
+    await assert.rejects(page.sendTest());
+    context.server.subscription.is_active = true;
+    await page.loadExistingSubscriptions();
+    assert.equal(page.needsRestore, false);
+    context.Notification.permission = 'denied';
+    await assert.rejects(page.sendTest());
+});

@@ -1,36 +1,132 @@
-.img-fluid {
-    max-width: 100%;
-    height: auto;
-    margin: 10px 0;
-    border: 1px solid #ddd;
-    border-radius: 4px;
+#reminders {
+    --line: #dce1e6;
+    --pale: #e1eeff;
+    --green: #105635;
+    --danger: #ac2434;
+    display: flex;
+    flex-direction: column;
+    max-width: 600px;
+    padding: 6px clamp(0px, calc(10vw - 37px), 8px) 12px;
+    font-size: .94rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
 }
-
-.list-group-item {
-    align-items: flex-start !important; /* Override Bootstrap's center alignment */
+[data-theme='dark'] #reminders {
+    --line: #45505d;
+    --pale: #153861;
+    --green: #b7f4cb;
+    --danger: #ffafb8;
 }
-
-.status-icon {
-    padding-top: 3px; /* Fine-tune vertical position of icon */
+#reminders [hidden] { display: none !important; }
+#reminders :is(h1, h2, p) { margin: 0; }
+#reminders :is(h1, h2) {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 1rem;
+    font-weight: 600;
 }
-
-/* If you have multi-line content, this ensures proper text wrapping */
-.flex-grow-1 {
-    min-width: 0;
+#reminders button {
+    touch-action: manipulation;
+    min-height: 44px;
+    font-weight: 600;
+    border-radius: 8px;
 }
-
-.battery-settings-image {
-    max-width: 300px;  /* Limits width to 300px */
-    width: 100%;       /* Takes full width up to max-width */
-    height: auto;      /* Maintains aspect ratio */
-    display: block;    /* Removes any inline spacing */
-    margin: 1rem auto; /* Centers image with consistent spacing */
+#reminders :focus-visible {
+    outline: 2px solid var(--wb-focus);
+    outline-offset: -2px;
 }
-
-.ios-guide-image {
-    max-width: 300px;
-    width: 100%;
-    height: auto;
-    display: block;
-    margin: 1rem 0;
+#reminders .notice {
+    padding: 12px;
+    border-radius: 9px;
+    background: var(--pale);
+    font-size: .84rem;
+    margin-bottom: 12px;
 }
+#reminders .notice h1, #reminders #androidTip h2 { color: var(--wb-blue); }
+#reminders .notice.active, #reminders .active h1 {
+    background: var(--wb-green);
+    color: var(--green);
+}
+#reminders .notice p { margin-top: 5px; }
+#reminders img { display: block; width: min(100%, 300px); margin: 10px auto 0; }
+#reminders #retry { margin-top: 10px; }
+#reminders summary { padding: 10px 0; font-weight: 600; }
+#reminders #androidTip summary { padding-bottom: 0; }
+#reminders #reminderHelp { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+#reminders .hint {
+    margin: 0 2px 12px;
+    color: var(--wb-muted);
+    font-size: .83rem;
+}
+#reminders .reminder-station {
+    margin: 0 0 13px;
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--card-bg);
+    box-shadow: 0 3px 8px #0001, 0 0 0 1px var(--line);
+}
+#reminders .reminder-station h2, #reminders dialog h2 {
+    color: white;
+    background: #414141;
+    padding: 9px 11px;
+    font-size: 1.05rem;
+    min-height: 44px;
+}
+#reminders .reminder-station strong {
+    margin-left: auto;
+    border-radius: 6px;
+    font-size: .82rem;
+    padding: 4px 8px;
+    background: #fafafa;
+    color: #25282c;
+    white-space: nowrap;
+}
+#reminders .reminder-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    padding: 5px;
+}
+#reminders .child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    text-align: left;
+    background: var(--wb-gray);
+    color: var(--text-color);
+    min-height: 40px;
+    font-size: .89rem;
+    padding: 4px 9px;
+    border: 0;
+    border-radius: 6px;
+}
+#reminders .child i, #reminders #undo { color: var(--wb-muted); }
+#reminders .child[aria-pressed=true] { background: var(--wb-green); }
+#reminders .child[aria-pressed=true] i { color: var(--green); }
+#reminders .btn-outline-primary {
+    --bs-btn-color: var(--wb-blue);
+    --bs-btn-border-color: var(--wb-blue);
+}
+#reminders #testArea p { margin-top: 10px; }
+#reminders #actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg-color);
+    border-top: 1px solid var(--line);
+    padding: 10px 0 max(10px, env(safe-area-inset-bottom));
+}
+#reminders #actions button { padding-inline: 6px; font-size: .92rem; }
+#reminders #reminderError { color: var(--danger); margin-bottom: 8px; }
+#reminders dialog {
+    width: min(410px, 94vw);
+    background: var(--card-bg);
+    color: var(--text-color);
+    border: none;
+    border-radius: 12px;
+    padding: 0;
+}
+#reminders dialog::backdrop { background: #07112077; }
+#reminders dialog :is(p, div) { margin: 16px; }
+#reminders #cancel { background: var(--wb-gray); color: inherit; }
