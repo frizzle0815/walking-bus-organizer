@@ -176,6 +176,7 @@ const live = new LiveState({
         const spinner = state === 'saving' || state === 'reconnecting';
         icon.className = 'fas connection-indicator ' + (spinner ? 'fa-spinner ' : 'fa-circle ') + state;
         updateLocks(participantId);
+        if (participantId === undefined) updateStationProgress();
         if (state === 'disconnected') calendarRequest++;
     },
     render(snapshot) {
@@ -210,6 +211,7 @@ const live = new LiveState({
                 row.classList.add('arrival-confirmed');
             }
             updateAttendanceCount();
+            updateStationProgress(true);
             updateRowLock(row);
             if (wasRegistered !== event.status_today) {
                 updateStationStats(window.appState.participants.get(id).stationId);
@@ -319,6 +321,7 @@ function renderFullView(stations, dailyStatus, weekData, targetContainer = docum
     // Update companions display for the current date after the view is rendered
     updateCompanionsDisplay(dailyStatus);
     updateAttendanceCount();
+    updateStationProgress();
 }
 
 
@@ -568,6 +571,31 @@ async function openCalendar(participantId) {
 
 
 
+function updateStationProgress(animate = false) {
+    const day = globalDailyStatus;
+    const active = live.state === 'connected' && day?.isWalkingBusDay &&
+        isCurrentDay(day.currentDate) && !checkTimePassed(day.schedule?.end);
+    let nextFound = false;
+
+    // Die Karten stehen in Routenreihenfolge. Nur angemeldete Kinder zählen.
+    for (const card of document.querySelectorAll('#stations .station-card[data-station-id]')) {
+        const waiting = active && card.querySelector('.participant-status-active');
+        const ready = active && !waiting && card.querySelector('.participant-status-attending');
+        const next = waiting && !nextFound;
+        if (next) nextFound = true;
+
+        const header = card.querySelector('.station-header');
+        const progress = ready ? 'ready' : next ? 'next' : 'default';
+        if (header.dataset.progress === progress) continue;
+
+        header.dataset.progress = progress;
+        header.classList.toggle('station-completed', animate && progress === 'ready');
+        const icon = header.querySelector('.station-marker');
+        icon.className = 'station-marker fas me-2 ' + (ready ? 'fa-check' : next ? 'fa-arrow-right' : 'fa-bus-simple');
+        icon.setAttribute('aria-label', ready ? 'Alle Angemeldeten sind da' : next ? 'Nächste Station' : 'Station');
+    }
+}
+
 function updateStationStats(stationId) {
     const stationElement = document.querySelector(`[data-station-id="${stationId}"]`);
 
@@ -717,7 +745,7 @@ function render_stationHeader(station, dailyStatus) {
     header.innerHTML = `
         <h5 class="mb-0">
             <div class="station-title">
-                <i class="fas fa-bus-simple me-2"></i>
+                <i class="station-marker fas fa-bus-simple me-2" role="img" aria-label="Station"></i>
                 <span class="station-name">${station.name}</span>
             </div>
             <div class="d-flex align-items-center gap-2">

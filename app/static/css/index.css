@@ -23,6 +23,7 @@
     }
 
     .station-header {
+        position: relative;
         padding: 8px 12px;
         border-bottom: 1px solid #555;
         background-color: #414141;
@@ -31,11 +32,28 @@
     }
 
     .station-header h5 {
+        position: relative;
         display: flex;
         justify-content: space-between;
         align-items: center;
         width: 100%;
         gap: 8px;  /* Consistent spacing */
+    }
+
+    /* Alle drei Symbole belegen genau die Breite des bisherigen Bus-Symbols. */
+    .station-header .station-marker {
+        flex: 0 0 .875em;
+        font-size: inherit;
+        text-align: center;
+    }
+
+    .station-header[data-progress="ready"]::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background-color: #1262d6;
+        pointer-events: none;
     }
 
     /* Summary Card specific styles */
@@ -175,7 +193,8 @@
     }
 
     @media (prefers-reduced-motion: no-preference) {
-        .participant-status-attending.arrival-confirmed::before {
+        .participant-status-attending.arrival-confirmed::before,
+        .station-header.station-completed::before {
             animation: drawArrival .36s ease-out;
         }
     }
