@@ -628,6 +628,11 @@ class LiveTests(unittest.TestCase):
         days = self.client.get(url).json['days']
         self.assertCountEqual(days[0]['plannedIds'], planned)
         self.assertCountEqual([c['id'] for c in days[0]['companions']], selected)
+        with patch('app.routes.live.get_current_time', return_value=self.now.replace(year=2027, month=3, day=1)):
+            live = self.client.get('/api/live-state').json['days'][day.isoformat()]
+        for view in (days[0], live):
+            self.assertEqual({c['id']: c['is_cover'] for c in view['companions']},
+                             {substitute.id: True, alternating.id: False})
         self.assertEqual(days[7]['plannedIds'], [regular.id])
         self.assertCountEqual(days[14]['plannedIds'], planned)
         self.assertEqual(CompanionSchedule.query.filter_by(date=day, walking_bus_id=bus_id).count(), 2)

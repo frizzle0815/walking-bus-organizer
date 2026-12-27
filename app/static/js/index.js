@@ -381,17 +381,25 @@ function displayCompanions(companions, minCompanions, showAttendance) {
         const companionSpan = document.createElement('span');
         companionSpan.className = 'companion-name';
 
-        if (companion.is_substitute) {
-            companionSpan.classList.add('substitute');
+        // Ältere Offline-Daten enthalten noch keine tagesgenaue Vertretungsangabe.
+        if (companion.is_cover ?? (companion.is_manual || companion.is_substitute)) {
+            const badge = document.createElement('span');
+            badge.className = 'companion-cover';
+            badge.title = 'Vertretung';
+            const arrows = document.createElement('i');
+            arrows.className = 'fas fa-right-left';
+            arrows.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.className = 'visually-hidden';
+            label.textContent = 'Vertretung für diesen Tag: ';
+            badge.append(arrows, label, companion.name);
+            companionSpan.append(badge);
+        } else {
+            companionSpan.textContent = companion.name;
         }
-        if (companion.is_manual) {
-            companionSpan.classList.add('manual');
-        }
-
-        companionSpan.textContent = companion.name;
 
         if (index < companions.length - 1 || (minCompanions > 0 && companions.length < minCompanions)) {
-            companionSpan.textContent += ', ';
+            companionSpan.append(', ');
         }
 
         companionsList.appendChild(companionSpan);

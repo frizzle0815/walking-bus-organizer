@@ -14,8 +14,6 @@
     --absent: #a43240;
     --blush: #fff1f2;
     --rose: #dc929a;
-    --sub: #6440a2;
-    --lilac: #f2ecff;
     max-width: 600px;
     padding-inline: clamp(0px, calc(10vw - 37px), 8px);
     font-size: 0.94rem;
@@ -31,8 +29,6 @@
     --absent: #ffc0c5;
     --blush: #482932;
     --rose: #bd727f;
-    --sub: #e1cfff;
-    --lilac: #473260;
 }
 #companions [hidden] {
     display: none !important;
@@ -232,18 +228,8 @@
 #companions .top.first {
     font-size: 0.81rem;
 }
-#companions .count {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    font-size: 0.8rem;
-}
-#companions .count i {
-    font-size: 0.66rem;
-}
 #companions .change {
-    font-size: 0.6rem;
-    margin-left: 2px;
+    font-size: 0.72rem;
 }
 #companions :is(.personTag, .missing) {
     display: block;
@@ -281,8 +267,8 @@
     overflow: hidden;
 }
 #companions :is(.cover, .coverIcon) {
-    background: var(--lilac);
-    color: var(--sub);
+    background: var(--wb-cover-bg);
+    color: var(--wb-cover);
 }
 #companions .cover i {
     margin-right: 2px;
@@ -684,15 +670,8 @@ html:has(#companions dialog[open]) {
     #companions .many .day {
         padding-inline: 2px;
     }
-    #companions .many .top {
-        justify-content: center;
-        flex-direction: column;
-    }
     #companions .many .personTag {
         font-size: 0.7rem;
-    }
-    #companions .many .top {
-        min-height: 32px;
     }
     #companions .many .missing {
         font-size: 0.68rem;
@@ -724,18 +703,8 @@ html:has(#companions dialog[open]) {
         font-size: 0.8rem;
         gap: 1px;
     }
-    #companions .change {
-        font-size: 0.5rem;
-        margin-left: 1px;
-    }
-    #companions .count i {
-        font-size: 0.57rem;
-    }
     #companions .peopleHead {
         font-size: 0.85rem;
-    }
-    #companions .count {
-        font-size: 0.74rem;
     }
     #companions .top.first {
         font-size: 0.7rem;

@@ -189,6 +189,8 @@
         --wb-blue: #1262d6;
         --wb-focus: #02778e;
         --wb-muted: #505d6b;
+        --wb-cover: #6440a2;
+        --wb-cover-bg: #f2ecff;
     }
 
     [data-theme="dark"] {
@@ -198,6 +200,8 @@
         --wb-blue: #72b5ff;
         --wb-focus: #62e1f3;
         --wb-muted: #dae2ec;
+        --wb-cover: #e1cfff;
+        --wb-cover-bg: #473260;
     }
 
     body {

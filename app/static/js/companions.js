@@ -239,7 +239,9 @@
         return `<button type="button" data-action="date" data-date="${d}"
   class="day ${off ? 'off' : missing ? 'open' : ''} ${d === today ? 'today' : past ? 'past' : ''}"
   aria-label="${longDate(d)}, ${summary}" title="${summary}" ${d === today ? 'aria-current="date"' : ''}>
-  <span class="top${newMonth ? ' first' : ''}"><span>${label}${manual ? icon('edit', 'change') : ''}</span>${off ? icon('minus') : '<span class="count">' + icon('group') + names.length + '</span>'}</span>
+  <span class="top${newMonth ? ' first' : ''}">
+      <span>${label}</span>${manual ? icon('edit', 'change') : off ? icon('minus') : ''}
+  </span>
   ${off ? '<span class="holiday">' + esc(off) + '</span>' : list.map((p) => personTag(p, planned)).join('')}
   ${missing ? `<span class="missing">${missing} ${missing === 1 ? 'fehlt' : 'fehlen'}</span>` : ''}</button>`;
     }

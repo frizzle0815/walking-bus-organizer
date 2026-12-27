@@ -50,6 +50,7 @@ def scheduled_companions(date, companions, custom, assignments, planned=None):
         include = assignment.is_scheduled if assignment else person.id in planned
         if include:
             scheduled.append(dict(id=person.id, name=person.name, is_substitute=person.is_substitute,
+                                  is_cover=person.id not in planned,
                                   is_manual=bool(assignment and assignment.is_manual_override)))
     return scheduled
 

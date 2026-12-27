@@ -502,6 +502,9 @@
 
     .companions-list {
         display: flex;
+        align-items: center;
+        min-width: 0;
+        overflow-wrap: anywhere;
         flex-wrap: wrap;
         gap: 6px;
     }
@@ -511,9 +514,19 @@
         font-weight: 500;
     }
 
-    .companion-name.substitute,
-    .companion-name.manual {
-        font-style: italic;
+    .companion-cover {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px;
+        border-radius: 5px;
+        color: var(--wb-cover);
+        background: var(--wb-cover-bg);
+        font-weight: 600;
+    }
+
+    .companion-cover i {
+        font-size: .84em;
     }
 
     .companion-placeholder, #attendance-count {
