@@ -2,6 +2,7 @@
 
 {% block content %}
 <div class="container-fluid px-2 py-2">
+    <div id="calendar-container"></div>
     <div id="calendarLoading" class="text-center py-3" role="status">
         <span class="spinner-border" aria-hidden="true"></span>
         <span class="visually-hidden">Kalender wird geladen</span>
@@ -10,7 +11,11 @@
         Der Kalender konnte nicht geladen werden.
         <button type="button" class="btn btn-link p-0" id="retryCalendar">Erneut versuchen</button>
     </div>
-    <div id="calendar-container"></div>
+    <button type="button" class="btn btn-outline-primary w-100 mb-3" id="loadMoreMonths"
+            aria-controls="calendar-container" hidden>
+        <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
+        Weiteren Monat laden
+    </button>
 </div>
 
 <div class="modal fade" id="reasonModal" tabindex="-1" aria-labelledby="modalTitle" aria-hidden="true">
@@ -58,6 +63,7 @@
 .month-container {
     margin-bottom: 20px;
     background: #fff;
+    color: #212529;
     border-radius: 8px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
     width: 95%; /* Reduced from 98vw */
@@ -108,7 +114,8 @@
 
 .calendar-day:disabled {
     cursor: default;
-    background: transparent;
+    opacity: 1;
+    -webkit-text-fill-color: currentColor;
 }
 
 .calendar-day.manual-override {
@@ -197,7 +204,7 @@
         transition: all 0.2s ease;
     }
 
-    .calendar-day:hover {
+    .calendar-day:enabled:hover {
         transform: scale(1.05);
         box-shadow: 0 2px 8px rgba(0,0,0,0.1);
     }
@@ -309,6 +316,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const container = document.getElementById('calendar-container');
     const loading = document.getElementById('calendarLoading');
     const error = document.getElementById('calendarError');
+    const more = document.getElementById('loadMoreMonths');
+    const spinner = more.querySelector('.spinner-border');
+    const today = {{ today|tojson }};
+    const [firstYear, firstMonth] = today.split('-').map(Number);
+    let loadedMonths = 0;
+    let fetching = false;
     const monthFormat = new Intl.DateTimeFormat('de-DE', {month: 'long', year: 'numeric', timeZone: 'UTC'});
     const modal = document.getElementById('reasonModal');
     const editor = new bootstrap.Modal(modal);
@@ -422,12 +435,18 @@ document.addEventListener('DOMContentLoaded', () => {
         return {month, grid};
     }
 
-    function renderCalendar(days, today) {
+    function appendMonths(days, unknownHolidays) {
         const fragment = document.createDocumentFragment();
         let grid;
         for (const day of days) {
             if (day.date.endsWith('-01')) {
                 const section = createMonth(new Date(day.date));
+                if (unknownHolidays) {
+                    const hint = document.createElement('div');
+                    hint.className = 'small text-center p-2';
+                    hint.textContent = 'Ferien und Feiertage sind für diesen Monat noch nicht verfügbar.';
+                    section.month.insertBefore(hint, section.grid);
+                }
                 grid = section.grid;
                 fragment.append(section.month);
             }
@@ -438,35 +457,47 @@ document.addEventListener('DOMContentLoaded', () => {
             cell.classList.toggle('today', day.date === today);
             cell.innerHTML = '<span class="day-number"></span><span class="day-reason"></span><span class="day-note"></span>';
             cell.firstElementChild.textContent = Number(day.date.slice(-2));
-            if (day.date < today) {
-                cell.disabled = true;
-            } else {
-                updateDay(cell, day);
-                cell.addEventListener('click', () => openDay(cell, day));
-            }
+            updateDay(cell, day);
+            cell.disabled = day.date < today;
+            if (!cell.disabled) cell.addEventListener('click', () => openDay(cell, day));
             grid.append(cell);
         }
-        container.replaceChildren(fragment);
+        container.append(fragment);
     }
 
     async function loadCalendar() {
-        loading.hidden = false;
+        if (fetching) return;
+        fetching = true;
+        const initial = loadedMonths === 0;
+        const count = initial ? 12 : 1;
+        const offset = firstMonth - 1 + loadedMonths;
+        const year = firstYear + Math.floor(offset / 12);
+        const month = offset % 12;
+        loading.hidden = !initial;
         error.hidden = true;
+        more.disabled = true;
+        spinner.hidden = initial;
         try {
-            const today = {{ today|tojson }};
-            const [year, monthNumber] = today.split('-').map(Number);
-            const month = monthNumber - 1;
-            const response = await fetchWithAuth(`/api/calendar/months/${year}/${month}/12`, {cache: 'no-store'});
+            const response = await fetchWithAuth(`/api/calendar/months/${year}/${month}/${count}`, {cache: 'no-store'});
             if (!response.ok) throw new Error('HTTP ' + response.status);
-            renderCalendar(await response.json(), today);
+            const days = await response.json();
+            if (!days.length) throw new Error('Keine Kalendertage erhalten');
+            appendMonths(days, response.headers.get('X-Holiday-Coverage') === 'unknown');
+            loadedMonths += count;
+            more.hidden = false;
         } catch (err) {
             console.error('Kalender konnte nicht geladen werden', err);
             error.hidden = false;
+            more.hidden = true;
         } finally {
+            fetching = false;
             loading.hidden = true;
+            spinner.hidden = true;
+            more.disabled = false;
         }
     }
 
+    more.addEventListener('click', loadCalendar);
     document.getElementById('retryCalendar').addEventListener('click', loadCalendar);
     loadCalendar();
 });

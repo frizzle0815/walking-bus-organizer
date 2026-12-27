@@ -16,15 +16,16 @@ def weather_day_start(today):
 
 
 def cleanup_past_days():
-    """Nur abgeschlossene Tage löschen. Das Enddatum eines Zeitraums zählt mit."""
+    """Der große Kalender zeigt ganze Monate, die Tagesansicht beginnt heute."""
     today = get_current_date()
+    month_start = today.replace(day=1)
     cutoffs = (
         (CalendarStatus, CalendarStatus.date < today),
-        (WalkingBusOverride, WalkingBusOverride.date < today),
-        (DailyNote, DailyNote.date < today),
+        (WalkingBusOverride, WalkingBusOverride.date < month_start),
+        (DailyNote, DailyNote.date < month_start),
         (CompanionSchedule, CompanionSchedule.date < today),
         (CompanionCustomSchedule, CompanionCustomSchedule.end_date < today),
-        (SchoolHoliday, SchoolHoliday.end_date < today),
+        (SchoolHoliday, SchoolHoliday.end_date < month_start),
         (Weather, Weather.timestamp < weather_day_start(today)),
         (WeatherCalculation, WeatherCalculation.date < today),
     )

@@ -66,9 +66,12 @@ class LiveTests(unittest.TestCase):
         client.set_cookie('auth_token', self.token)
         return client
 
-    def test_cleanup_keeps_today_future_and_ongoing_periods(self):
+    @patch('app.services.cleanup_service.get_current_date', return_value=datetime(2027, 1, 15).date())
+    def test_cleanup_keeps_today_future_and_ongoing_periods(self, clock):
         from app.services.cleanup_service import cleanup_past_days, weather_day_start
-        today = self.now.date()
+        today = clock.return_value
+        first = today.replace(day=1)
+        previous = first - timedelta(days=1)
         yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
         midnight = weather_day_start(today)
         db.session.add(Companion(id=772, walking_bus_id=73, name='Test'))
@@ -83,6 +86,12 @@ class LiveTests(unittest.TestCase):
                 WeatherCalculation(walking_bus_id=73, date=day),
                 SchoolHoliday(start_date=yesterday, end_date=day, name='Test', last_update=today),
             ])
+        for day in (previous, first):
+            db.session.add_all([
+                DailyNote(walking_bus_id=73, date=day, note='Monatswechsel'),
+                WalkingBusOverride(walking_bus_id=73, date=day, is_active=True, reason='Extra'),
+                SchoolHoliday(start_date=previous, end_date=day, name='Test', last_update=first),
+            ])
         for end in [yesterday, today, tomorrow, None]:
             db.session.add(CompanionCustomSchedule(walking_bus_id=73, companion_id=772,
                            pattern_type='weekly', weekday=0, start_date=yesterday, end_date=end))
@@ -96,15 +105,29 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(len(counts), 8)
             self.assertTrue(all(n >= 1 for n in counts.values()), counts)
             self.assertFalse(any(cleanup_past_days().values()))
-        for model in (CalendarStatus, DailyNote, WalkingBusOverride, CompanionSchedule, WeatherCalculation):
+            days = self.client.get('/api/calendar/months/2027/0/1').json
+        for model in (CalendarStatus, CompanionSchedule, WeatherCalculation):
             dates = {row.date for row in model.query.filter_by(walking_bus_id=73)}
             self.assertEqual(dates, {today, tomorrow}, model.__name__)
         self.assertTrue(CalendarStatus.query.filter_by(participant_id=100, date=today).one().attendance)
         self.assertEqual({row.end_date for row in CompanionCustomSchedule.query.filter_by(companion_id=772)},
                          {today, tomorrow, None})
-        self.assertEqual({row.end_date for row in SchoolHoliday.query.filter_by(name='Test')}, {today, tomorrow})
+        kept = {first, yesterday, today, tomorrow}
+        for model in (DailyNote, WalkingBusOverride):
+            self.assertEqual({row.date for row in model.query.filter_by(walking_bus_id=73)}, kept)
+        self.assertEqual({row.end_date for row in SchoolHoliday.query.filter_by(name='Test')}, kept)
+        self.assertEqual(days[0]['reason'], 'Extra')
+        self.assertEqual(days[0]['note'], 'Monatswechsel')
+        self.assertEqual(days[13]['reason'], 'Test')
+        self.assertFalse(days[13]['is_active'])
         self.assertEqual({row.timestamp for row in Weather.query.filter_by(forecast_type='hourly')},
                          {midnight, midnight + timedelta(seconds=1)})
+        clock.return_value = datetime(2027, 2, 1).date()
+        with patch.object(db.session, 'commit', side_effect=db.session.flush):
+            cleanup_past_days()
+        for model in (DailyNote, WalkingBusOverride):
+            self.assertFalse(model.query.filter_by(walking_bus_id=73).count())
+        self.assertFalse(SchoolHoliday.query.filter_by(name='Test').count())
         db.session.rollback()
 
     def test_weather_cleanup_uses_local_midnight_on_dst_changes(self):
@@ -316,7 +339,7 @@ class LiveTests(unittest.TestCase):
     @patch('app.services.holiday_service.requests.get')
     def test_holiday_job(self, get, clock):
         from app.scheduler_worker import refresh_holidays
-        clock.return_value = datetime(2027, 1, 2).date()
+        clock.return_value = datetime(2027, 1, 20).date()
 
         def feed(start, end, name):
             response = Mock()
@@ -328,6 +351,8 @@ class LiveTests(unittest.TestCase):
         public = feed('2027-01-01', '2027-01-01', 'Neujahr')
         public.json.return_value.extend(feed('2026-12-01', '2026-12-01', 'Vergangen').json())
         public.json.return_value.extend(feed('2027-05-01', '2027-05-01', 'Mai').json())
+        public.json.return_value.extend(feed('2027-01-06', '2027-01-06', 'Feiertag').json())
+        public.json.return_value.extend(feed('2028-02-29', '2028-02-29', 'Schalttag').json())
         get.side_effect = [school, public]
         before = db.session.get(WalkingBus, 73).revision
 
@@ -340,8 +365,15 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
         params = get.call_args.kwargs['params']
         self.assertEqual(params['validFrom'], '2026-12-01')
-        self.assertEqual(params['validTo'], '2027-12-31')
-        self.assertEqual({h.name for h in SchoolHoliday.query.all()}, {'Ferien', 'Mai'})
+        self.assertEqual(params['validTo'], '2028-12-31')
+        self.assertEqual({h.name for h in SchoolHoliday.query.all()}, {'Ferien', 'Feiertag', 'Mai', 'Schalttag'})
+        february = self.client.get('/api/calendar/months/2028/1/1')
+        self.assertEqual(len(february.json), 29)
+        self.assertEqual(february.json[-1]['reason'], 'Schalttag')
+        self.assertNotIn('X-Holiday-Coverage', february.headers)
+        later = self.client.get('/api/calendar/months/2029/0/1')
+        self.assertEqual(later.headers['X-Holiday-Coverage'], 'unknown')
+        self.assertEqual(get.call_count, 2)
         self.assertEqual(db.session.get(WalkingBus, 73).revision, before + 1)
 
         clock.return_value = datetime(2027, 2, 1).date()
@@ -351,6 +383,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual({h.last_update.month for h in SchoolHoliday.query.all()}, {1})
         refresh_holidays(self.app)
         self.assertEqual({h.last_update.month for h in SchoolHoliday.query.all()}, {2})
+        self.assertEqual({h.name for h in SchoolHoliday.query.all()}, {'Mai', 'Schalttag'})
 
     @patch('app.routes.get_current_date', return_value=datetime(2027, 12, 1).date())
     def test_calendar_year_and_overrides(self, clock):

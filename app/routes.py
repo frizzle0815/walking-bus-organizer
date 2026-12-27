@@ -16,6 +16,7 @@ from .models import (
     PushNotificationLog, Companion,
     CompanionSchedule, CompanionCustomSchedule
 )
+from .services.holiday_service import HolidayService
 from .services.weather_service import WeatherService
 from .services.push_service import PushService
 from . import get_current_time, get_current_date, TIMEZONE, WEEKDAY_MAPPING
@@ -2550,7 +2551,13 @@ def get_calendar_months(year, month, count):
         base = base_day_status(date, schedule, holiday, True)
         days.append(dict(date=date.isoformat(), note=notes.get(date),
                          **calendar_status(base, overrides.get(date))))
-    return jsonify(days)
+    response = jsonify(days)
+    if count == 1:
+        # Einzelne Folgemonate können außerhalb des letzten Ferienabrufs liegen.
+        cached = db.session.query(db.func.max(SchoolHoliday.last_update)).scalar()
+        if not cached or end - timedelta(days=1) > HolidayService.coverage_end(cached):
+            response.headers['X-Holiday-Coverage'] = 'unknown'
+    return response
 
 
 @bp.route("/api/walking-bus-override", methods=["POST"])

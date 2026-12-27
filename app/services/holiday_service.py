@@ -29,10 +29,14 @@ class HolidayService:
             holidays.append((start, end, name))
         return holidays
 
+    @staticmethod
+    def coverage_end(month):
+        # Zwölf Monate beim Öffnen, zwölf weitere zum Nachladen.
+        return month.replace(year=month.year + 2, day=1) - timedelta(days=1)
+
     def update_holiday_cache(self):
         """Refresh both feeds together in the scheduler, at most once per successful month."""
-        today = get_current_date()
-        month = today.replace(day=1)
+        month = get_current_date().replace(day=1)
         latest = db.session.query(db.func.max(SchoolHoliday.last_update)).scalar()
         if latest == month:
             return False
@@ -40,7 +44,7 @@ class HolidayService:
         # Release the database connection while waiting for the external service.
         db.session.remove()
         start = (month - timedelta(days=1)).replace(day=1)
-        end = month.replace(year=month.year + 1) - timedelta(days=1)
+        end = self.coverage_end(month)
         params = dict(countryIsoCode=self.country, subdivisionCode=f'{self.country}-{self.subdivision}',
                       validFrom=start.isoformat(), validTo=end.isoformat(), languageIsoCode='DE')
         holidays = self._fetch('SchoolHolidays', params, 'Unbekannte Ferien')
@@ -49,7 +53,7 @@ class HolidayService:
             if not any(a <= last and b >= first for a, b, _ in holidays):
                 holidays.append((first, last, name))
 
-        holidays = [(a, b, name) for a, b, name in holidays if b >= today]
+        holidays = [(a, b, name) for a, b, name in holidays if b >= month]
         if not holidays:
             raise ValueError('Keine aktuellen Ferien oder Feiertage erhalten')
 

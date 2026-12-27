@@ -203,9 +203,13 @@ Bei einem Redis-Ausfall bleibt die Startseite im Lesemodus. Der Scheduler gleich
 Der Scheduler prüft beim Start und danach jede Minute, ob der nächste Abruf der [OpenWeather One Call API 3.0](https://openweathermap.org/api/one-call-3) fällig ist. Bei zehn Minuten Abstand sind das bis zu 144 Abrufe pro Tag und Installation für alle Busse zusammen. Der manuelle Abruf teilt sich das Limit über Redis. Bei gemeinsamem API-Schlüssel zählen die Abrufe aus Test- und Live-Umgebung zusammen. Ohne Schlüssel bleibt der Wetterdienst aus.
 
 
-### Ferien und Feiertage
+### Großer Kalender, Ferien und Feiertage
 
-Der Scheduler prüft beim Start und danach stündlich, ob die Daten für den aktuellen Monat vorliegen. Einmal pro Monat lädt er Schulferien und Feiertage von OpenHolidays für den Vormonat und die nächsten zwölf Monate einschließlich des laufenden Monats. Der Vormonat erfasst Ferien, die noch andauern. Bereits beendete Zeiträume werden beim Import ausgelassen. Bei einem Fehler bleiben die bisherigen aktuellen Daten erhalten. Die Kalender lesen ausschließlich aus der Datenbank.
+Der Kalender zeigt zunächst zwölf Monate ab dem Ersten des aktuellen Monats. „Weiteren Monat laden“ hängt jeweils einen Monat an. Vergangene Tage bleiben mit Farben, Begründungen und Notizen sichtbar und sind schreibgeschützt.
+
+Der Scheduler prüft beim Start und danach stündlich, ob der monatliche Abruf von OpenHolidays erfolgreich war. Er lädt 24 Monate ab dem aktuellen Monat sowie den Vormonat für übergreifende Ferien. Bei einem Fehler bleiben die vorhandenen Daten erhalten. Beim Nachladen außerhalb des abgerufenen Zeitraums erscheint ein Hinweis. Der Kalender greift ausschließlich auf die Datenbank zu.
+
+Nach dem Update lädt der Scheduler die Ferien und Feiertage einmal neu. Bereits gelöschte eigene Notizen und Busänderungen können nur aus einem Backup wiederhergestellt werden.
 
 Bei bestehenden Portainer-Stacks gehören `HOLIDAY_COUNTRY` und `HOLIDAY_SUBDIVISION` zum Dienst `scheduler`. Ohne Angaben gelten `DE` und `NW` (Nordrhein-Westfalen).
 
@@ -215,8 +219,10 @@ Beim Start und täglich um **03:00 Uhr deutscher Zeit** bereinigt der Scheduler 
 
 | Daten | Löschzeitpunkt |
 |---|---|
-| Anmeldungen, Abmeldungen und Anwesenheit pro Tag, Busausnahmen, Tagesnotizen, Begleitdienste, Wetterdaten und Wetterberechnungen | Beim ersten Lauf nach Ende des jeweiligen Tages in der App-Zeitzone (Standard `Europe/Berlin`) |
-| Ferien, Feiertage und befristete Dienstpläne | Nach Ablauf des letzten gültigen Tages |
+| Anmeldungen, Abmeldungen und Anwesenheit pro Tag, Begleitdienste, Wetterdaten und Wetterberechnungen | Beim ersten Lauf nach Ende des jeweiligen Tages in der App-Zeitzone (Standard `Europe/Berlin`) |
+| Busausnahmen und Tagesnotizen | Beim ersten Lauf im Folgemonat |
+| Ferien und Feiertage | Beim ersten Lauf nach Ende des Monats, in dem der Zeitraum endet |
+| Befristete Dienstpläne | Nach Ablauf des letzten gültigen Tages |
 | Temporäre Anmelde- und PWA-Tokens | Nach Ablauf der Gültigkeit |
 | Inaktive Auth-Tokens | Nach `AUTH_TOKEN_RETENTION_DAYS` ab Deaktivierung, standardmäßig 90 Tage |
 | Push-Abos | Ohne gültige Sitzung oder nach 30 Tagen Pause |
