@@ -1,5 +1,6 @@
 from app import create_app, db, redis_client, WEEKDAY_MAPPING
 from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
+from app.services.cleanup_service import cleanup_past_days
 from app.services.push_service import PushService
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
@@ -28,15 +29,27 @@ logger.addHandler(logging.StreamHandler())
 scheduler = None
 
 
-def cleanup_tokens(app):
-    from app.auth import cleanup_expired_auth_tokens, cleanup_old_tokens
+def cleanup_database(app):
+    from app.auth import cleanup_expired_auth_tokens, cleanup_expired_tokens, cleanup_old_tokens
+
+    # Jeder Schritt bestätigt seine eigenen Änderungen. Bei einem Fehler sollen
+    # die übrigen Fristen weiterhin eingehalten werden.
+    tasks = (
+        ("Tagesdaten gelöscht", cleanup_past_days),
+        ("Temporäre Tokens gelöscht", cleanup_expired_tokens),
+        ("Auth-Tokens deaktiviert", cleanup_expired_auth_tokens),
+        ("Auth-Tokens gelöscht", cleanup_old_tokens),
+        ("Push-Abos gelöscht", PushService.cleanup_expired_subscriptions),
+        ("Push-Protokolle gelöscht", PushService.cleanup_old_logs),
+    )
     with app.app_context():
-        disabled = cleanup_expired_auth_tokens()
-        deleted = cleanup_old_tokens()
-        removed = PushService.cleanup_expired_subscriptions()
-        logger.info("Push-Abos gelöscht: %d", removed)
-        PushService.cleanup_old_logs()
-        logger.info("Auth-Tokens deaktiviert: %d, gelöscht: %d", disabled, deleted)
+        for label, cleanup in tasks:
+            try:
+                result = cleanup()
+                logger.info("[Bereinigung] %s: %s", label, result)
+            except Exception:
+                db.session.rollback()
+                logger.exception("[Bereinigung] Fehler bei %s", label)
 
 
 def refresh_holidays(app):
@@ -97,7 +110,8 @@ def init_scheduler(app):
             next_run_time=datetime.now(pytz.utc), coalesce=True
         )
         scheduler.add_job(
-            cleanup_tokens, 'cron', hour=3, minute=0, id='auth-token-cleanup',
+            cleanup_database, 'cron', hour=3, minute=0, id='database-cleanup',
+            misfire_grace_time=None,
             args=[app], jobstore='maintenance', executor='maintenance',
             next_run_time=datetime.now(pytz.utc), coalesce=True
         )

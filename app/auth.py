@@ -473,8 +473,9 @@ def temp_login(token):
 # Temp Token 
 def cleanup_expired_tokens():
     """Remove expired temporary tokens from database"""
-    TempToken.query.filter(TempToken.expiry < datetime.now()).delete()
+    deleted = TempToken.query.filter(TempToken.expiry <= datetime.now()).delete()
     db.session.commit()
+    return deleted
 
 
 # Permanent Token 

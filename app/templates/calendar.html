@@ -106,6 +106,11 @@
     border: none; /* Reset any border */
 }
 
+.calendar-day:disabled {
+    cursor: default;
+    background: transparent;
+}
+
 .calendar-day.manual-override {
     position: relative;
     border: 2px dashed #666;  /* Dashed border indicates manual intervention */
@@ -433,8 +438,12 @@ document.addEventListener('DOMContentLoaded', () => {
             cell.classList.toggle('today', day.date === today);
             cell.innerHTML = '<span class="day-number"></span><span class="day-reason"></span><span class="day-note"></span>';
             cell.firstElementChild.textContent = Number(day.date.slice(-2));
-            updateDay(cell, day);
-            cell.addEventListener('click', () => openDay(cell, day));
+            if (day.date < today) {
+                cell.disabled = true;
+            } else {
+                updateDay(cell, day);
+                cell.addEventListener('click', () => openDay(cell, day));
+            }
             grid.append(cell);
         }
         container.replaceChildren(fragment);
@@ -444,10 +453,9 @@ document.addEventListener('DOMContentLoaded', () => {
         loading.hidden = false;
         error.hidden = true;
         try {
-            const now = new Date();
-            const year = now.getFullYear();
-            const month = now.getMonth();
-            const today = [year, month + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+            const today = {{ today|tojson }};
+            const [year, monthNumber] = today.split('-').map(Number);
+            const month = monthNumber - 1;
             const response = await fetchWithAuth(`/api/calendar/months/${year}/${month}/12`, {cache: 'no-store'});
             if (!response.ok) throw new Error('HTTP ' + response.status);
             renderCalendar(await response.json(), today);

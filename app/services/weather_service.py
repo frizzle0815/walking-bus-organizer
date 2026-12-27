@@ -1,5 +1,6 @@
 from .. import WEEKDAY_MAPPING, get_current_time, get_current_date, TIMEZONE, redis_client
 from ..models import db, Weather, WeatherCalculation, WalkingBusSchedule
+from .cleanup_service import weather_day_start
 from datetime import datetime, timedelta, time, timezone
 from flask import current_app as app
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -250,10 +251,10 @@ class WeatherService:
                     records_to_save.append(weather)
 
             # Keep raw forecasts and all buses' calculations in one transaction.
-            self.cleanup_old_records()
-            self.cleanup_old_calculations()
+            cutoff = weather_day_start(get_current_date())
             for record in records_to_save:
-                db.session.merge(record)
+                if record.timestamp >= cutoff:
+                    db.session.merge(record)
             db.session.flush()
             self.update_weather_calculations()
             db.session.commit()
@@ -289,20 +290,6 @@ class WeatherService:
                     walking_bus_id=schedule.walking_bus_id, date=date, **values)
                 db.session.execute(statement.on_conflict_do_update(
                     index_elements=['walking_bus_id', 'date'], set_=values))
-
-    def cleanup_old_records(self):
-        """Remove weather records older than 12 hours"""
-        cutoff_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=12)
-        deleted_count = Weather.query.filter(Weather.timestamp < cutoff_time).delete()
-        app.logger.info(f"[WEATHER][CLEANUP] Removed {deleted_count} weather records older than {cutoff_time}")
-
-    def cleanup_old_calculations(self):
-        """Remove outdated weather calculations"""
-        cutoff_date = get_current_date() - timedelta(days=1)
-        deleted_count = WeatherCalculation.query.filter(
-            WeatherCalculation.date < cutoff_date
-        ).delete()
-        app.logger.debug(f"[WEATHER][CLEANUP] Removed {deleted_count} calculations older than {cutoff_date}")
 
     def get_weather_for_timeframe(self, date, schedule, include_details=False):
         """Calculate weather data for a specific timeframe with daily fallback"""

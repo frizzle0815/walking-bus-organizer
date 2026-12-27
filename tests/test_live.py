@@ -66,6 +66,64 @@ class LiveTests(unittest.TestCase):
         client.set_cookie('auth_token', self.token)
         return client
 
+    def test_cleanup_keeps_today_future_and_ongoing_periods(self):
+        from app.services.cleanup_service import cleanup_past_days, weather_day_start
+        today = self.now.date()
+        yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
+        midnight = weather_day_start(today)
+        db.session.add(Companion(id=772, walking_bus_id=73, name='Test'))
+        db.session.flush()
+        for day in [yesterday, today, tomorrow]:
+            db.session.add_all([
+                CalendarStatus(walking_bus_id=73, date=day, participant_id=100, status=True,
+                               attendance=True, is_manual_override=True),
+                DailyNote(walking_bus_id=73, date=day, note='Test'),
+                WalkingBusOverride(walking_bus_id=73, date=day, is_active=False, reason='Test'),
+                CompanionSchedule(walking_bus_id=73, date=day, companion_id=772),
+                WeatherCalculation(walking_bus_id=73, date=day),
+                SchoolHoliday(start_date=yesterday, end_date=day, name='Test', last_update=today),
+            ])
+        for end in [yesterday, today, tomorrow, None]:
+            db.session.add(CompanionCustomSchedule(walking_bus_id=73, companion_id=772,
+                           pattern_type='weekly', weekday=0, start_date=yesterday, end_date=end))
+        for offset in (-1, 0, 1):
+            db.session.add(Weather(timestamp=midnight + timedelta(seconds=offset), forecast_type='hourly'))
+        db.session.flush()
+
+        # Keep the global cleanup in this test's transaction.
+        with patch.object(db.session, 'commit', side_effect=db.session.flush):
+            counts = cleanup_past_days()
+            self.assertEqual(len(counts), 8)
+            self.assertTrue(all(n >= 1 for n in counts.values()), counts)
+            self.assertFalse(any(cleanup_past_days().values()))
+        for model in (CalendarStatus, DailyNote, WalkingBusOverride, CompanionSchedule, WeatherCalculation):
+            dates = {row.date for row in model.query.filter_by(walking_bus_id=73)}
+            self.assertEqual(dates, {today, tomorrow}, model.__name__)
+        self.assertTrue(CalendarStatus.query.filter_by(participant_id=100, date=today).one().attendance)
+        self.assertEqual({row.end_date for row in CompanionCustomSchedule.query.filter_by(companion_id=772)},
+                         {today, tomorrow, None})
+        self.assertEqual({row.end_date for row in SchoolHoliday.query.filter_by(name='Test')}, {today, tomorrow})
+        self.assertEqual({row.timestamp for row in Weather.query.filter_by(forecast_type='hourly')},
+                         {midnight, midnight + timedelta(seconds=1)})
+        db.session.rollback()
+
+    def test_weather_cleanup_uses_local_midnight_on_dst_changes(self):
+        from zoneinfo import ZoneInfo
+        from app.services.cleanup_service import weather_day_start
+        with patch('app.services.cleanup_service.TIMEZONE', ZoneInfo('Europe/Berlin')):
+            self.assertEqual(weather_day_start(datetime(2027, 3, 28).date()), datetime(2027, 3, 27, 23))
+            self.assertEqual(weather_day_start(datetime(2027, 10, 31).date()), datetime(2027, 10, 30, 22))
+
+    def test_closed_days_cannot_be_recreated(self):
+        past = (self.now.date() - timedelta(days=1)).isoformat()
+        for path, data in [
+            ('/api/daily-note', dict(note='Test')),
+            ('/api/walking-bus-override', dict(reason='Test')),
+            ('/api/companions/schedule', dict(companion_id=1, action='add')),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.post(path, json=dict(date=past, **data)).status_code, 409)
+
     def test_snapshot_and_conflict(self):
         queries = []
         def count(conn, cursor, statement, *args):
@@ -268,6 +326,7 @@ class LiveTests(unittest.TestCase):
 
         school = feed('2026-12-22', '2027-01-05', 'Ferien')
         public = feed('2027-01-01', '2027-01-01', 'Neujahr')
+        public.json.return_value.extend(feed('2026-12-01', '2026-12-01', 'Vergangen').json())
         public.json.return_value.extend(feed('2027-05-01', '2027-05-01', 'Mai').json())
         get.side_effect = [school, public]
         before = db.session.get(WalkingBus, 73).revision
@@ -293,7 +352,8 @@ class LiveTests(unittest.TestCase):
         refresh_holidays(self.app)
         self.assertEqual({h.last_update.month for h in SchoolHoliday.query.all()}, {2})
 
-    def test_calendar_year_and_overrides(self):
+    @patch('app.routes.get_current_date', return_value=datetime(2027, 12, 1).date())
+    def test_calendar_year_and_overrides(self, clock):
         start = datetime(2027, 12, 1).date()
         holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start,
                                 name='Ferien', last_update=start)
@@ -546,7 +606,8 @@ class LiveTests(unittest.TestCase):
         def record(hour):
             timestamp = datetime.combine(self.now.date(), time(hour), tzinfo=TIMEZONE).timestamp()
             return dict(dt=timestamp, weather=[dict(id=800, icon='01d')], pop=0)
-        get.return_value.json.return_value = dict(hourly=[record(7)], daily=[record(12)])
+        expired = dict(record(7), dt=record(7)['dt'] - 86400)
+        get.return_value.json.return_value = dict(hourly=[expired, record(7)], daily=[record(12)])
         self.client.post('/api/weather/trigger-update')
         self.client.get('/api/live-state')
         get.assert_not_called()
@@ -560,6 +621,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/live-state').json['days'][self.date]['weather']['data']['icon'],
                          calculation.icon)
         before = Weather.query.count()
+        self.assertEqual(before, 2)
         redis.set.side_effect = None
         with patch.object(WeatherService, 'update_weather_calculations', side_effect=ValueError), \
                 self.assertLogs(self.app.logger, level='ERROR'):

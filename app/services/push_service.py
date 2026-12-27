@@ -309,6 +309,10 @@ class PushService:
         # A renewal leaves an inactive predecessor with the same identifier.
         # Only remove orphans or devices that have been paused for 30 days.
         now = get_current_time()
+        # Legacy paused devices without a timestamp get the full grace period.
+        PushSubscription.query.filter_by(is_active=False, paused_at=None).update(
+            {PushSubscription.paused_at: now}, synchronize_session=False
+        )
         stale = PushSubscription.query.filter(or_(
             ~PushService.valid_session(),
             and_(PushSubscription.is_active.is_(False),

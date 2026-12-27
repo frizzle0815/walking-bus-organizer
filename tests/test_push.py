@@ -13,7 +13,7 @@ from sqlalchemy import event, text
 
 from app import auth, db, get_current_date, WEEKDAY_MAPPING
 from app.models import (AuthToken, DailyNote, Participant, PushNotificationLog, PushSubscription,
-                        SchoolHoliday, WalkingBus, WeatherCalculation)
+                        SchoolHoliday, TempToken, WalkingBus, WeatherCalculation)
 
 
 class PushTests(unittest.TestCase):
@@ -108,6 +108,36 @@ class PushTests(unittest.TestCase):
         self.client.delete(self.url, json={'complete_removal': True})
         self.assertEqual(self.client.post(self.url, json=data).status_code, 409)
         self.assertFalse(self.service.get_subscriptions())
+
+    def test_daily_maintenance(self):
+        from app import scheduler_worker as worker
+        now = datetime.now()
+        sub = self.service.get_subscriptions()[0]
+        sub.is_active = False
+        sub.paused_at = None
+        for key, minutes in [('old-link', -1), ('old-pwa', -1), ('valid-pwa', 5)]:
+            db.session.add(TempToken(id=key, expiry=now + timedelta(minutes=minutes),
+                           walking_bus_id=92, walking_bus_name='Demo', bus_password_hash='pw',
+                           is_pwa_token=key.endswith('pwa'), created_by=92))
+        for days in (6, 8):
+            db.session.add(PushNotificationLog(walking_bus_id=92, subscription_id=sub.id,
+                           timestamp=now - timedelta(days=days), success=True))
+        db.session.commit()
+        with patch.object(worker, 'cleanup_past_days', side_effect=RuntimeError('test')), \
+                self.assertLogs('scheduler', level='ERROR'):
+            worker.cleanup_database(self.app)
+        db.session.expire_all()
+        self.assertEqual([t.id for t in TempToken.query.filter_by(walking_bus_id=92)], ['valid-pwa'])
+        self.assertEqual(PushNotificationLog.query.filter_by(subscription_id=sub.id).count(), 1)
+        self.assertIsNotNone(sub.paused_at)
+        self.assertTrue(self.token.is_active)
+        sub.paused_at = now - timedelta(days=31)
+        db.session.commit()
+        worker.cleanup_database(self.app)
+        self.assertFalse(PushSubscription.query.filter_by(walking_bus_id=92).count())
+        self.assertEqual(self.client.get('/subscriptions').status_code, 200)
+        TempToken.query.filter_by(walking_bus_id=92).delete()
+        db.session.commit()
 
     def test_delivery_errors(self):
         sub = self.service.get_subscriptions()[0]

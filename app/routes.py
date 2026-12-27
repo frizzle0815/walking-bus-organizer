@@ -70,7 +70,7 @@ def companions():
 
 @bp.route("/calendar")
 def calendar_view():
-    return render_template("calendar.html")
+    return render_template("calendar.html", today=get_current_date().isoformat())
 
 
 @bp.route("/weather")
@@ -211,7 +211,7 @@ def subscription_overview():
                 log.historical_endpoint = 'Unknown'
                 log.historical_client_info = 'Unknown'
 
-            details = log.notification_data
+            details = log.notification_data or {}
             payload = details.get('data', {})
             ids = payload.get('participantIds') or [payload.get('participantId') or details.get('participant_id')]
             log.participant_names = [participants[i] for i in ids if i in participants]
@@ -1714,15 +1714,6 @@ def initialize_daily_status():
         
         current_app.logger.info(f"Initializing daily status for {target_date} at {current_time}")
 
-        # Clean up past entries for current date only
-        if not requested_date:
-            deleted_count = CalendarStatus.query.filter(
-                CalendarStatus.date < target_date,
-                CalendarStatus.walking_bus_id == walking_bus_id
-            ).delete()
-            current_app.logger.info(f"Deleted {deleted_count} past calendar entries")
-            db.session.commit()
-
         # Get schedule information
         schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
         schedule_data = None
@@ -2568,6 +2559,8 @@ def toggle_walking_bus_override():
     walking_bus_id = get_current_walking_bus_id()
     data = request.get_json()
     date = datetime.strptime(data['date'], '%Y-%m-%d').date()
+    if date < get_current_date():
+        return jsonify(error="Vergangene Tage können nicht mehr geändert werden"), 409
     base = check_walking_bus_day_base(date, include_reason=True, walking_bus_id=walking_bus_id)
     override = WalkingBusOverride.query.filter_by(date=date, walking_bus_id=walking_bus_id).first()
     if override:
@@ -2592,6 +2585,8 @@ def update_daily_note():
     walking_bus_id = get_current_walking_bus_id()
     data = request.get_json()
     date = datetime.strptime(data['date'], '%Y-%m-%d').date()
+    if date < get_current_date():
+        return jsonify(error="Vergangene Tage können nicht mehr geändert werden"), 409
     note = data.get('note', '').strip()
     
     daily_note = DailyNote.query.filter_by(
@@ -3018,6 +3013,9 @@ def update_companion_schedule():
     except ValueError:
         return jsonify({"error": "Ungültiges Datum"}), 400
     
+    if schedule_date < get_current_date():
+        return jsonify(error="Vergangene Tage können nicht mehr geändert werden"), 409
+
     # Check if companion exists and belongs to current walking bus
     companion = Companion.query.filter_by(id=companion_id, walking_bus_id=walking_bus_id).first()
     if not companion:
@@ -3198,6 +3196,9 @@ def create_companion_custom_schedule(companion_id):
     except ValueError:
         return jsonify({"error": "Ungültiges Datumsformat"}), 400
     
+    if end_date and end_date < get_current_date():
+        return jsonify(error="Der Dienstplan ist bereits abgelaufen"), 409
+
     # Validate pattern_type
     valid_patterns = ['weekly', 'biweekly', 'custom']
     if data['pattern_type'] not in valid_patterns:
@@ -3286,6 +3287,9 @@ def update_companion_custom_schedule(companion_id, schedule_id):
     if 'is_active' in data:
         custom_schedule.is_active = bool(data['is_active'])
     
+    if custom_schedule.end_date and custom_schedule.end_date < get_current_date():
+        return jsonify(error="Der Dienstplan ist bereits abgelaufen"), 409
+
     custom_schedule.updated_at = get_current_time()
     commit_bus_change(walking_bus_id)
     

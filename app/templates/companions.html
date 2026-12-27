@@ -733,14 +733,16 @@ document.addEventListener('DOMContentLoaded', function() {
         const cell = document.createElement('div');
         cell.className = 'day-cell';
         cell.dataset.date = day.date;
-        cell.classList.toggle('cancelled', !day.isActive);
+        const past = day.date < today;
+        cell.classList.toggle('cancelled', !past && !day.isActive);
         cell.classList.toggle('current-day', day.date === today);
         const number = document.createElement('div');
         number.className = 'day-number';
-        number.classList.toggle('day-inactive', !day.isActive);
-        number.classList.toggle('manual-override', day.reasonType === 'MANUAL_OVERRIDE');
+        number.classList.toggle('day-inactive', past || !day.isActive);
+        number.classList.toggle('manual-override', !past && day.reasonType === 'MANUAL_OVERRIDE');
         number.textContent = Number(day.date.slice(-2));
         cell.append(number);
+        if (past) return cell;
 
         if (!day.isActive) {
             const message = document.createElement('div');

@@ -205,6 +205,23 @@ Der Scheduler prüft beim Start und danach jede Minute, ob der nächste Abruf de
 
 ### Ferien und Feiertage
 
-Der Scheduler prüft beim Start und danach stündlich, ob die Daten für den aktuellen Monat vorliegen. Einmal pro Monat lädt er Schulferien und Feiertage von OpenHolidays für den Vormonat und die nächsten zwölf Monate einschließlich des laufenden Monats. Bei einem Fehler bleiben die bisherigen Daten erhalten. Die Kalender lesen ausschließlich aus der Datenbank.
+Der Scheduler prüft beim Start und danach stündlich, ob die Daten für den aktuellen Monat vorliegen. Einmal pro Monat lädt er Schulferien und Feiertage von OpenHolidays für den Vormonat und die nächsten zwölf Monate einschließlich des laufenden Monats. Der Vormonat erfasst Ferien, die noch andauern. Bereits beendete Zeiträume werden beim Import ausgelassen. Bei einem Fehler bleiben die bisherigen aktuellen Daten erhalten. Die Kalender lesen ausschließlich aus der Datenbank.
 
 Bei bestehenden Portainer-Stacks gehören `HOLIDAY_COUNTRY` und `HOLIDAY_SUBDIVISION` zum Dienst `scheduler`. Ohne Angaben gelten `DE` und `NW` (Nordrhein-Westfalen).
+
+### Automatische Datenbereinigung
+
+Beim Start und täglich um **03:00 Uhr deutscher Zeit** bereinigt der Scheduler alle Busse. Beim ersten Start nach dem Update löscht er auch ältere Bestände. Der Vorgang benötigt weder Seitenaufrufe noch erfolgreiche Wetter- oder Ferienabrufe. Die Anzahl gelöschter Datensätze steht im Scheduler-Log unter `[Bereinigung]`.
+
+| Daten | Löschzeitpunkt |
+|---|---|
+| Anmeldungen, Abmeldungen und Anwesenheit pro Tag, Busausnahmen, Tagesnotizen, Begleitdienste, Wetterdaten und Wetterberechnungen | Beim ersten Lauf nach Ende des jeweiligen Tages in der App-Zeitzone (Standard `Europe/Berlin`) |
+| Ferien, Feiertage und befristete Dienstpläne | Nach Ablauf des letzten gültigen Tages |
+| Temporäre Anmelde- und PWA-Tokens | Nach Ablauf der Gültigkeit |
+| Inaktive Auth-Tokens | Nach `AUTH_TOKEN_RETENTION_DAYS` ab Deaktivierung, standardmäßig 90 Tage |
+| Push-Abos | Ohne gültige Sitzung oder nach 30 Tagen Pause |
+| Push-Versandprotokolle | Nach 7 Tagen |
+
+Stammdaten wie Teilnehmer, Begleiter, Interessenten, Stationen und Routen bleiben bis zur manuellen Löschung erhalten. Wiederkehrende Pläne ohne Enddatum bleiben gültig. Vergangene Tage können nicht mehr bearbeitet werden.
+
+PostgreSQL kann den freigewordenen Platz nach dem automatischen Vacuum wiederverwenden. Die Größe des Datenordners auf der Synology muss dadurch nicht sofort sinken.
