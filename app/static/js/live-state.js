@@ -91,7 +91,7 @@ class LiveState {
             if (this.connection !== connection) return;
             if (error.status === 401) {
                 try {
-                    const token = await tokenManager.getToken();
+                    const token = await tokenManager.getToken({force: true});
                     if (this.connection !== connection) return;
                     if (!token || this.restored) {
                         this.stop();

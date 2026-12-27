@@ -2,71 +2,65 @@
 <script>
 (function() {
     window.TokenManager = class TokenManager {
-        async getToken() {
-            try {
-                // First try cookie-based auth
-                const response = await fetch('/api/check-auth-cookie', {
-                    method: 'GET',
-                    headers: {
-                        'Accept': 'application/json'
-                    }
-                });
+        // Share simultaneous checks and briefly reuse a verified token in this tab.
+        // Every protected request still goes through require_auth on the server.
+        async getToken({force = false} = {}) {
+            if (this.pending) return this.pending;
+            if (!force && this.token && Date.now() < this.validUntil &&
+                localStorage.getItem('auth_token') === this.token) return this.token;
 
-                if (!response.ok) throw new Error("Cookie check unavailable");
-                const data = await response.json();
-                
-                if (data.authenticated && data.auth_token) {
-                    console.log('[AUTH.HTML] Cookie token found');
-                    // Add this: Ensure localStorage backup matches cookie
-                    localStorage.setItem('auth_token', data.auth_token);
-                    console.log('[AUTH.HTML] Backup cookie in localStorage');
-                    return data.auth_token;
-                }
-                
-                // If cookie auth failed, try localStorage backup
-                const localToken = localStorage.getItem('auth_token');
-                if (localToken) {
-                    console.log('[AUTH.HTML] Found token in localStorage, attempting validation');
-                    
-                    const backupResponse = await fetch('/api/check-auth-localstorage', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json'
-                        },
-                        body: JSON.stringify({ token: localToken })
-                    });
-                    
-                    if (!backupResponse.ok) throw new Error("Token check unavailable");
-                    const backupData = await backupResponse.json();
-                    
-                    if (backupData.success && backupData.auth_token) {
-                        console.log('[AUTH.HTML] localStorage token validated');
-                        return backupData.auth_token;
-                    }
-                    
-                    // Clear invalid localStorage token
-                    localStorage.removeItem('auth_token');
-                }
-                
-                console.log('[AUTH.HTML] No valid token found');
-                return null;
-                
-            } catch (error) {
-                console.error('[AUTH.HTML] GetToken error:', error);
-                throw error;
-            }
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            const pending = this.checkToken(controller.signal).then(token => {
+                if (this.pending !== pending) return this.token || null;
+                if (token) this.storeToken(token);
+                else this.invalidate();
+                return token;
+            }).finally(() => {
+                clearTimeout(timer);
+                if (this.pending === pending) this.pending = null;
+            });
+            this.pending = pending;
+            return pending;
         }
 
-        async storeToken(token) {
-            // Store in localStorage as backup
+        async checkToken(signal) {
+            const response = await fetch('/api/check-auth-cookie', {
+                headers: {Accept: 'application/json'}, cache: 'no-store', signal
+            });
+            if (!response.ok) throw new Error('Cookie check unavailable');
+            const data = await response.json();
+            if (data.authenticated && data.auth_token) return data.auth_token;
+
+            const backup = localStorage.getItem('auth_token');
+            if (!backup) return null;
+            const restored = await fetch('/api/check-auth-localstorage', {
+                method: 'POST', signal,
+                headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+                body: JSON.stringify({token: backup})
+            });
+            if (!restored.ok) throw new Error('Token check unavailable');
+            const result = await restored.json();
+            if (result.success && result.auth_token) return result.auth_token;
+            if (localStorage.getItem('auth_token') === backup) localStorage.removeItem('auth_token');
+            return null;
+        }
+
+        invalidate() {
+            this.pending = null;
+            this.token = null;
+        }
+
+        storeToken(token) {
+            this.pending = null;
+            this.token = token;
+            this.validUntil = Date.now() + 30000;
             localStorage.setItem('auth_token', token);
         }
 
-        async clearToken() {
-            // Clear cookie
+        clearToken() {
+            this.invalidate();
             document.cookie = 'auth_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; secure; samesite=Strict';
-            // Clear backup
             localStorage.removeItem('auth_token');
         }
     }
@@ -75,6 +69,12 @@
 })();
 
 window.tokenManager = new TokenManager();
+window.addEventListener('storage', event => {
+    if (!event.key || event.key === 'auth_token') tokenManager.invalidate();
+});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) tokenManager.validUntil = 0;
+});
 
 (function() {
     // Make auth functions globally available
@@ -107,6 +107,7 @@ window.tokenManager = new TokenManager();
         }
     };
 
+    if (!window.axios) return;
     // Initialize Axios interceptor
     axios.interceptors.request.use(async (config) => {
         console.log(`[AUTH] Intercepting ${config.method?.toUpperCase()} request to: ${config.url}`);
@@ -209,67 +210,15 @@ async function loginUser() {
 
 
 async function attemptAutoLogin() {
-    console.log('[AUTH.HTML] Starting auto-login attempt...');
-    
     try {
-        // First try cookie-based auth
-        const response = await fetch('/api/check-auth-cookie', {
-            method: 'GET',
-            headers: {
-                'Accept': 'application/json'
-            }
-        });
-
-        const data = await response.json();
-        
-        if (data.authenticated) {
-            console.log('[AUTH.HTML] Cookie-based auto-login successful');
-            if (data.auth_token) {
-                await tokenManager.storeToken(data.auth_token);
-            }
-            window.location.replace(data.redirect_url);
-            return true;
-        }
-        
-        // If cookie auth failed, try localStorage backup
-        const localToken = localStorage.getItem('auth_token');
-        if (localToken) {
-            console.log('[AUTH.HTML] Found token in localStorage, attempting validation');
-            
-            const backupResponse = await fetch('/api/check-auth-localstorage', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json'
-                },
-                body: JSON.stringify({ token: localToken })
-            });
-            
-            const backupData = await backupResponse.json();
-            
-            if (backupData.success) {
-                console.log('[AUTH.HTML] localStorage token validation successful');
-                if (backupData.auth_token) {
-                    await tokenManager.storeToken(backupData.auth_token);
-                }
-                window.location.replace(backupData.redirect_url);
-                return true;
-            }
-            
-            // Clear invalid localStorage token
-            localStorage.removeItem('auth_token');
-        }
-        
-        console.log('[AUTH.HTML] No valid authentication found');
-        return false;
-        
+        if (!await tokenManager.getToken()) return false;
+        window.location.replace('/');
+        return true;
     } catch (error) {
-        console.error('[AUTH.HTML] Auto-login error:', error);
+        console.warn('Automatische Anmeldung nicht verfügbar', error);
         return false;
     }
 }
-
-
 
 
 // Helper function for error display
@@ -291,6 +240,7 @@ function showErrorMessage(form, message) {
 window.handleLogout = async function() {
     try {
         // Clear localStorage first
+        tokenManager.invalidate();
         localStorage.clear();
         
         // Call backend logout route
@@ -321,7 +271,7 @@ window.handleLogout = async function() {
 }
 
 
-navigator.serviceWorker.addEventListener('message', async (event) => {
+navigator.serviceWorker?.addEventListener('message', async (event) => {
     if (event.data.type === 'AUTH_ERROR' && event.data.status === 401) {
         await tokenManager.clearToken();
         window.location.href = '/login';

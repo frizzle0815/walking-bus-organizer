@@ -83,19 +83,3 @@
 </div>
 
 {% endblock %}
-
-{% block scripts %}
-<!-- Include auth.html first to get TokenManager definition -->
-{% include 'auth.html' %}
-
-<script>
-document.addEventListener('DOMContentLoaded', async () => {
-    if (window.location.pathname === '/login') {
-        const autoLoginSuccessful = await attemptAutoLogin();
-        if (!autoLoginSuccessful) {
-            loginUser();
-        }
-    }
-});
-</script>
-{% endblock %}

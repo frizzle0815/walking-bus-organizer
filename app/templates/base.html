@@ -782,7 +782,6 @@ if (installApp) {
  // Main initialization
  document.addEventListener('DOMContentLoaded', async () => {
      console.log('[BASE.HTML] fetchWithAuth available:', typeof window.fetchWithAuth);
-     console.log('[BASE.HTML] axios interceptors initialized:', axios.interceptors.request.handlers.length > 0);
 
     // Register service worker
     if (window.location.pathname !== '/login') {
@@ -887,6 +886,7 @@ function SSE_updateTimeDisplay(time) {
  async function logout() {
     try {
         // Clear localStorage first
+        tokenManager.invalidate();
         localStorage.clear();
         
         // Call backend logout route
