@@ -209,8 +209,8 @@ class LiveTests(unittest.TestCase):
         self.assertTrue(entries[0].status)
         self.assertFalse(any(e.status for e in entries[1:]))
 
-    @patch('app.routes.refresh_calendar_holidays')
-    def test_participant_calendar(self, refresh):
+    @patch('requests.get')
+    def test_participant_calendar(self, get):
         today = datetime(2026, 12, 30).date()
         start = today - timedelta(days=2)
         holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start + timedelta(days=1),
@@ -237,6 +237,7 @@ class LiveTests(unittest.TestCase):
                 days = self.client.get('/api/calendar-data/117').json
             finally:
                 event.remove(db.engine, 'before_cursor_execute', count)
+        get.assert_not_called()
         self.assertLessEqual(queries.count('SELECT'), 6)
         self.assertEqual(set(queries), {'SELECT'})
         self.assertEqual(len(days), 28)
@@ -252,6 +253,45 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(days[-1]['status'])
         self.assertEqual(days[-1]['version'], 19)
         self.assertEqual(self.client.get('/api/calendar-data/99999').status_code, 404)
+
+    @patch('app.services.holiday_service.get_current_date')
+    @patch('app.services.holiday_service.requests.get')
+    def test_holiday_job(self, get, clock):
+        from app.scheduler_worker import refresh_holidays
+        clock.return_value = datetime(2027, 1, 2).date()
+
+        def feed(start, end, name):
+            response = Mock()
+            response.json.return_value = [dict(startDate=start, endDate=end,
+                                               name=[dict(language='DE', text=name)])]
+            return response
+
+        school = feed('2026-12-22', '2027-01-05', 'Ferien')
+        public = feed('2027-01-01', '2027-01-01', 'Neujahr')
+        public.json.return_value.extend(feed('2027-05-01', '2027-05-01', 'Mai').json())
+        get.side_effect = [school, public]
+        before = db.session.get(WalkingBus, 73).revision
+
+        def cleanup():
+            SchoolHoliday.query.delete()
+            db.session.commit()
+        self.addCleanup(cleanup)
+        refresh_holidays(self.app)
+        refresh_holidays(self.app)
+        self.assertEqual(get.call_count, 2)
+        params = get.call_args.kwargs['params']
+        self.assertEqual(params['validFrom'], '2026-12-01')
+        self.assertEqual(params['validTo'], '2027-12-31')
+        self.assertEqual({h.name for h in SchoolHoliday.query.all()}, {'Ferien', 'Mai'})
+        self.assertEqual(db.session.get(WalkingBus, 73).revision, before + 1)
+
+        clock.return_value = datetime(2027, 2, 1).date()
+        get.side_effect = [school, HTTPError('offline'), school, public]
+        with self.assertLogs('scheduler', level='ERROR'):
+            refresh_holidays(self.app)
+        self.assertEqual({h.last_update.month for h in SchoolHoliday.query.all()}, {1})
+        refresh_holidays(self.app)
+        self.assertEqual({h.last_update.month for h in SchoolHoliday.query.all()}, {2})
 
     def test_calendar_year_and_overrides(self):
         start = datetime(2027, 12, 1).date()

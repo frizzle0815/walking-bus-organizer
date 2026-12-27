@@ -44,8 +44,6 @@ services:
       REDIS_URL: redis://redis:6379
       SECRET_KEY: ${SECRET_KEY}
       WALKING_BUSES: ${WALKING_BUSES}
-      HOLIDAY_COUNTRY: ${HOLIDAY_COUNTRY}
-      HOLIDAY_SUBDIVISION: ${HOLIDAY_SUBDIVISION}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
       WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
       WEATHER_LAT: ${WEATHER_LAT}
@@ -77,6 +75,8 @@ services:
       FLASK_ENV: production
       SECRET_KEY: ${SECRET_KEY}
       VAPID_EMAIL: ${VAPID_EMAIL}
+      HOLIDAY_COUNTRY: ${HOLIDAY_COUNTRY:-DE}
+      HOLIDAY_SUBDIVISION: ${HOLIDAY_SUBDIVISION:-NW}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
       WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
       WEATHER_LAT: ${WEATHER_LAT}
@@ -199,3 +199,10 @@ Beim Öffnen und bei der Rückkehr zur App startet die Live-Verbindung parallel 
 Der Reverse Proxy muss die Antworten von `/stream` ohne Pufferung weiterreichen. Der Server sendet alle zehn Sekunden ein Lebenszeichen. Nach zwanzig Sekunden ohne Signal sperrt die App Änderungen und verbindet sich erneut.
 
 Der Scheduler prüft beim Start und danach jede Minute, ob der nächste Abruf der [OpenWeather One Call API 3.0](https://openweathermap.org/api/one-call-3) fällig ist. Bei zehn Minuten Abstand sind das bis zu 144 Abrufe pro Tag und Installation für alle Busse zusammen. Der manuelle Abruf teilt sich das Limit über Redis. Bei gemeinsamem API-Schlüssel zählen die Abrufe aus Test- und Live-Umgebung zusammen. Ohne Schlüssel bleibt der Wetterdienst aus.
+
+
+### Ferien und Feiertage
+
+Der Scheduler prüft beim Start und danach stündlich, ob die Daten für den aktuellen Monat vorliegen. Einmal pro Monat lädt er Schulferien und Feiertage von OpenHolidays für den Vormonat und die nächsten zwölf Monate einschließlich des laufenden Monats. Bei einem Fehler bleiben die bisherigen Daten erhalten. Die Kalender lesen ausschließlich aus der Datenbank.
+
+Bei bestehenden Portainer-Stacks gehören `HOLIDAY_COUNTRY` und `HOLIDAY_SUBDIVISION` zum Dienst `scheduler`. Ohne Angaben gelten `DE` und `NW` (Nordrhein-Westfalen).

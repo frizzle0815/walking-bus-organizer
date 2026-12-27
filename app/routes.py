@@ -16,7 +16,6 @@ from .models import (
     PushNotificationLog, Companion,
     CompanionSchedule, CompanionCustomSchedule
 )
-from .services.holiday_service import HolidayService
 from .services.weather_service import WeatherService
 from .services.push_service import PushService
 from . import get_current_time, get_current_date, TIMEZONE, WEEKDAY_MAPPING
@@ -1717,9 +1716,6 @@ def initialize_daily_status():
         
         current_app.logger.info(f"Initializing daily status for {target_date} at {current_time}")
 
-        # Update holiday cache
-        refresh_calendar_holidays()
-
         # Clean up past entries for current date only
         if not requested_date:
             deleted_count = CalendarStatus.query.filter(
@@ -1966,20 +1962,11 @@ def get_calendar_status(participant_id):
 
 
 
-def refresh_calendar_holidays():
-    try:
-        HolidayService().update_holiday_cache()
-    except Exception:
-        db.session.rollback()
-        current_app.logger.exception("Holiday refresh failed, using stored holidays")
-
-
 @bp.route("/api/calendar-data/<int:participant_id>", methods=["GET"])
 @require_auth
 def get_calendar_data(participant_id):
     bus_id = get_current_walking_bus_id()
     person = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
-    refresh_calendar_holidays()
     today = get_current_date()
     start = today - timedelta(days=today.weekday())
     end = start + timedelta(days=27)
@@ -2460,11 +2447,6 @@ def check_walking_bus_day(date, include_reason=False, walking_bus_id=None):
                 "MANUAL_OVERRIDE") if include_reason else override.is_active
 
     return check_walking_bus_day_base(date, include_reason, walking_bus_id)
-
-
-def update_holiday_cache():
-    service = HolidayService()
-    service.update_holiday_cache()
 
 
 @bp.route('/api/calendar/schedule-overview')

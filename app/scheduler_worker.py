@@ -7,6 +7,7 @@ from apscheduler.executors.pool import ProcessPoolExecutor
 from apscheduler.jobstores.base import JobLookupError
 from datetime import datetime, timedelta
 from app.services.weather_service import WeatherService
+from app.services.holiday_service import HolidayService
 import time
 import pytz
 import logging
@@ -38,6 +39,15 @@ def cleanup_tokens(app):
         logger.info("Push-Abos gelöscht: %d", removed)
         PushService.cleanup_old_logs()
         logger.info("Auth-Tokens deaktiviert: %d, gelöscht: %d", disabled, deleted)
+
+
+def refresh_holidays(app):
+    with app.app_context():
+        try:
+            if HolidayService().update_holiday_cache():
+                logger.info("Ferien und Feiertage aktualisiert")
+        except Exception:
+            logger.exception("Ferienabruf fehlgeschlagen. Nächster Versuch in einer Stunde.")
 
 
 def refresh_weather(app):
@@ -79,6 +89,11 @@ def init_scheduler(app):
         # Lokaler Job ohne serialisierte Flask-Instanz im persistenten Jobstore.
         scheduler.add_jobstore('memory', alias='maintenance')
         scheduler.add_executor('threadpool', alias='maintenance', max_workers=2)
+        scheduler.add_job(
+            refresh_holidays, 'interval', hours=1, id='holiday-refresh',
+            args=[app], jobstore='maintenance', executor='maintenance',
+            next_run_time=datetime.now(pytz.utc), coalesce=True
+        )
         scheduler.add_job(
             refresh_weather, 'interval', minutes=1, id='weather-refresh',
             args=[app], jobstore='maintenance', executor='maintenance',
