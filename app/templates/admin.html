@@ -1,220 +1,42 @@
 {% extends "base.html" %}
 
 {% block page_styles %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
 {% endblock %}
 
 {% block content %}
-
-<div class="container-fluid px-2">
-    <h1 class="h3 text-center my-3">Walking Bus Administration</h1>
-
-    <!-- Walking Bus Schedule -->
-    <div class="card mb-4">
-        <div class="card-header bg-primary text-white">
-            <h5 class="mb-0">Walking Bus Schedule</h5>
+<main id="roster" class="mx-auto" aria-busy="true">
+    <nav class="tabs" aria-label="Verwaltung">
+        <button data-act="tab" data-id="0" aria-pressed="true"><i class="fas fa-users" aria-hidden="true"></i>Teilnehmer</button>
+        <button data-act="tab" data-id="1" aria-pressed="false"><i class="fas fa-bus" aria-hidden="true"></i>Stationen</button>
+        <button data-act="tab" data-id="2" aria-pressed="false"><i class="fas fa-calendar-days" aria-hidden="true"></i>Fahrplan</button>
+    </nav>
+    <div id="rosterError" class="note" role="alert" hidden>
+        <span></span>
+        <button data-act="retry">Erneut laden</button>
+    </div>
+    <section id="view">
+        <p class="pad" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Lade Teilnehmer …</p>
+    </section>
+    <template id="scheduleTemplate">
+        <section class="box">
+            <h2 class="bar flex"><i class="fas fa-calendar-days" aria-hidden="true"></i>Fahrplan</h2>
+            <div class="timeLabels"><span>Fahrtag</span><span>Start</span><span>Ende</span></div>
+        </section>
+        <p class="sm">Die ausgewählten Tage erscheinen in der Teilnehmerliste.</p>
+        <aside class="note">
+            <strong>Wetter und Ankunft</strong>
+            <p>Die App nutzt Start und Ende für die Wetterprognose während der Fahrt.</p>
+            <p>Nach der Endzeit gilt der Walking Bus als angekommen. Die Teilnahme an dieser Fahrt lässt sich dann nicht mehr ändern.</p>
+        </aside>
+        <div class="foot flex" hidden>
+            <p class="error" role="alert" hidden></p>
+            <button class="secondary" data-act="undo">Verwerfen</button>
+            <button class="primary" data-act="saveWeek">Speichern</button>
         </div>
-            <div class="card-body">
-             <div class="schedule-container">
-                 <div class="days-row d-flex justify-content-between mb-3">
-                     <!-- Monday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-monday" data-day="monday">
-                             <label class="form-check-label" for="schedule-monday">Mo</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="monday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="monday" 
-                                    id="monday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="monday" 
-                                    id="monday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-         
-                     <!-- Tuesday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-tuesday" data-day="tuesday">
-                             <label class="form-check-label" for="schedule-tuesday">Di</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="tuesday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="tuesday" 
-                                    id="tuesday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="tuesday" 
-                                    id="tuesday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-         
-                     <!-- Wednesday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-wednesday" data-day="wednesday">
-                             <label class="form-check-label" for="schedule-wednesday">Mi</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="wednesday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="wednesday" 
-                                    id="wednesday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="wednesday" 
-                                    id="wednesday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-         
-                     <!-- Thursday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-thursday" data-day="thursday">
-                             <label class="form-check-label" for="schedule-thursday">Do</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="thursday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="thursday" 
-                                    id="thursday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="thursday" 
-                                    id="thursday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-         
-                     <!-- Friday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-friday" data-day="friday">
-                             <label class="form-check-label" for="schedule-friday">Fr</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="friday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="friday" 
-                                    id="friday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="friday" 
-                                    id="friday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-         
-                     <!-- Saturday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-saturday" data-day="saturday">
-                             <label class="form-check-label" for="schedule-saturday">Sa</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="saturday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="saturday" 
-                                    id="saturday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="saturday" 
-                                    id="saturday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-         
-                     <!-- Sunday -->
-                     <div class="day-column text-center">
-                         <div class="form-check">
-                             <input type="checkbox" class="form-check-input schedule-day" id="schedule-sunday" data-day="sunday">
-                             <label class="form-check-label" for="schedule-sunday">So</label>
-                         </div>
-                         <div class="time-inputs mt-2" id="sunday-times">
-                             <input type="time" class="form-control time-input start-time mb-1" 
-                                    data-day="sunday" 
-                                    id="sunday-start"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                             <input type="time" class="form-control time-input end-time" 
-                                    data-day="sunday" 
-                                    id="sunday-end"
-                                    pattern="[0-9]{2}:[0-9]{2}"
-                                    required>
-                         </div>
-                     </div>
-                 </div>
-             </div>
-         </div>
-    </div>
-   
-    <!-- Order Mode Toggle Button -->
-    <div class="d-grid mb-2">
-        <button id="toggleOrderMode" class="btn btn-outline-secondary btn-lg">
-            <i class="fas fa-arrows-alt"></i> Reihenfolge ändern
-        </button>
-    </div>
-
-    <!-- Add Station Button -->
-    <div class="d-grid mb-3">
-        <button id="addStationBtn" class="btn btn-primary btn-lg">
-            <i class="fas fa-plus"></i> Neue Station
-        </button>
-    </div>
-
-    <!-- Stations Container -->
-    <div id="stationsContainer">
-        <!-- Station Template -->
-        <div class="station-template d-none station-card">
-            <div class="card mb-3">
-                <div class="card-header d-flex align-items-center bg-light py-2">
-                    <input type="text" class="form-control station-name" placeholder="Stationsname">
-                    <input type="time" class="form-control station-time ms-2" style="width: auto;" placeholder="Ankunftszeit">
-                    <button class="btn btn-danger btn-sm ms-2 delete-station">
-                        <i class="fa-solid fa-trash-can"></i>
-                    </button>
-                </div>
-                <div class="card-body p-2 participants-container">
-                    <!-- Participants will be inserted here -->
-                </div>
-                <div class="card-footer p-2">
-                    <button class="btn btn-secondary btn-sm w-100 add-participant">
-                        <i class="fas fa-plus"></i> Teilnehmer
-                    </button>
-                </div>
-            </div>
-        </div>
-          <!-- Participant Template -->
-          <div class="participant-template d-none">
-           <div class="participant-card mb-2 border rounded p-2">
-               <div class="d-flex align-items-center mb-2">
-                   <div class="flex-grow-1 d-flex align-items-center">
-                       <input type="text" class="form-control participant-name" placeholder="Name">
-                       <button class="btn btn-danger btn-sm ms-2 delete-participant">
-                           <i class="fa-solid fa-trash-can"></i>
-                       </button>
-                   </div>
-               </div>
-               <div class="days-container d-flex justify-content-between mt-2"></div>
-           </div>
-       </div>
-           
-    </div>
-</div>
-<!-- Include necessary scripts -->
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
+    </template>
+    <dialog aria-labelledby="heading"><form></form></dialog>
+    <div class="notice" role="status" hidden></div>
+</main>
 <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
 {% endblock %}

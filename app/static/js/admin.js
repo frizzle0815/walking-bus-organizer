@@ -1,434 +1,601 @@
- document.addEventListener('DOMContentLoaded', async () => {
-    const toggleOrderModeBtn = document.getElementById('toggleOrderMode');
-    let sortableInstances = [];
-    let globalSchedule = null;
-     const stationsContainer = document.getElementById('stationsContainer');
-     const stationTemplate = document.querySelector('.station-template');
-     const participantTemplate = document.querySelector('.participant-template');
+(() => {
+    'use strict';
+    const root = document.getElementById('roster');
+    const $ = (selector) => root.querySelector(selector);
+    const view = $('#view'),
+        dialog = $('dialog'),
+        form = $('form');
+    const keys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+    const full = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+    const day = full.map((label) => label.slice(0, 2));
+    const icons = {
+        user: 'user',
+        bus: 'bus',
+        group: 'users',
+        edit: 'pen',
+        clock: 'clock',
+        plus: 'plus',
+        trash: 'trash-can',
+        x: 'xmark',
+        grip: 'grip-vertical',
+        up: 'chevron-up',
+        arrow: 'chevron-down',
+        sort: 'arrow-down-up-across-line',
+    };
+    const icon = (key) => `<i class="fas fa-${icons[key]}" aria-hidden="true"></i>`;
+    const esc = (value) =>
+        String(value)
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;');
+    let tab = 0,
+        stops = [],
+        unassigned,
+        week,
+        timer,
+        busy = false;
+    const station = (id) => [unassigned, ...stops].find((s) => s.id === Number(id));
+    const snapshot = () => ({ before: stops.map((s) => s.id), beforeTimes: stops.map((s) => s.time) });
+    const timesValid = (times) => times.every((t, i) => t && (!i || t > times[i - 1]));
 
-    const addStationBtn = document.getElementById('addStationBtn');
-    let orderMode = false;
-    let pendingEdits = Promise.resolve();
-
+    function notice(text) {
+        clearTimeout(timer);
+        $('.notice').textContent = text;
+        $('.notice').hidden = false;
+        timer = setTimeout(() => ($('.notice').hidden = true), 2400);
+    }
     async function request(url, method = 'GET', data) {
         const response = await fetchWithAuth(url, {
-            method, cache: 'no-store',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(data)
+            method,
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
         });
-        if (!response.ok) {
-            const error = new Error('HTTP ' + response.status);
-            error.status = response.status;
+        if (!response?.ok) {
+            const info = await response?.json().catch(() => null);
+            const error = new Error(info?.error || 'Anfrage fehlgeschlagen');
+            error.status = response?.status;
             throw error;
         }
         return response.json();
     }
-
-    // Only switch views or accept another drag once the previous change is saved.
-    async function changeRoster(action, indicator = toggleOrderModeBtn) {
-        if (toggleOrderModeBtn.disabled) return;
-        toggleOrderModeBtn.disabled = addStationBtn.disabled = true;
-        stationsContainer.inert = true;
-        stationsContainer.setAttribute('aria-busy', 'true');
-        const spinner = document.createElement('span');
-        spinner.className = 'spinner-border spinner-border-sm me-2';
-        spinner.setAttribute('role', 'status');
-        spinner.setAttribute('aria-label', 'Bitte warten');
-        indicator.prepend(spinner);
+    function setBusy(value) {
+        busy = value;
+        root.setAttribute('aria-busy', String(value));
+        view.inert = form.inert = $('.tabs').inert = value;
+    }
+    async function load(focusId) {
+        setBusy(true);
+        $('#rosterError').hidden = true;
         try {
-            await pendingEdits;
-            await action();
+            const [data, schedule] = await Promise.all([
+                request('/api/stations?admin=1'),
+                request('/api/walking-bus-schedule'),
+            ]);
+            week = keys.map((k) => ({
+                on: schedule[k].active,
+                start: schedule[k].start,
+                end: schedule[k].end,
+            }));
+            stops = [];
+            unassigned = { id: 0, name: 'Ohne Station', people: [] };
+            for (const entry of data) {
+                const people = entry.participants.map((p) => ({
+                    id: p.id,
+                    name: p.name,
+                    days: keys.map((k) => p[k]),
+                }));
+                if (entry.id === 'unassigned') unassigned.people = people;
+                else stops.push({ id: entry.id, name: entry.name, time: entry.arrival_time, people });
+            }
+            render();
+            if (focusId) $(`.entry[data-id="${focusId}"]`)?.scrollIntoView({ block: 'nearest' });
         } catch (error) {
             console.error('Teilnehmerverwaltung', error);
-            alert(error.status === 409
-                ? 'Die Reihenfolge wurde zwischenzeitlich geändert. Die aktuelle Liste wird geladen.'
-                : 'Die Änderung konnte nicht bestätigt werden. Die Liste wird neu geladen.');
-            try {
-                await loadStations(orderMode);
-            } catch {
-                location.reload();
-            }
+            $('#rosterError span').textContent = 'Die aktuelle Liste konnte nicht geladen werden.';
+            $('#rosterError').hidden = false;
+            view.replaceChildren();
         } finally {
-            spinner.remove();
-            stationsContainer.inert = false;
-            stationsContainer.removeAttribute('aria-busy');
-            toggleOrderModeBtn.disabled = addStationBtn.disabled = false;
+            setBusy(false);
         }
     }
+    async function saveChange(url, method, data, message) {
+        if (busy) return;
+        const container = dialog.open ? form : view;
+        container.querySelector('.foot .error').hidden = true;
+        const button = container.querySelector('.primary');
+        const original = button.innerHTML;
+        button.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Speichern …';
+        setBusy(true);
+        let result;
+        try {
+            result = await request(url, method, data);
+        } catch (error) {
+            if (error.status === 400) {
+                const hint = container.querySelector('.foot .error');
+                hint.textContent = error.message;
+                hint.hidden = false;
+                return;
+            }
+            // Bei Verbindungsabbruch kann der Schreibvorgang bereits abgeschlossen sein.
+            if (dialog.open) dialog.close();
+            await load();
+            notice(
+                error.status === 409
+                    ? 'Die Liste wurde inzwischen geändert. Bitte erneut prüfen.'
+                    : 'Speichern konnte nicht bestätigt werden. Bitte prüfe die Liste.'
+            );
+            return;
+        } finally {
+            button.innerHTML = original;
+            setBusy(false);
+        }
+        if (dialog.open) dialog.close();
+        await load(result.id);
+        notice(message);
+    }
+    function actions(id, count) {
+        return `<div class="actions">
+ ${count > 1 ? `<button class="order" data-act="sort" data-id="${id}">${icon('sort')}Reihenfolge</button>` : ''}
+ ${id !== 0 ? `<button data-act="add" data-id="${id}">${icon('plus')}${id === 'all' ? 'Station' : 'Teilnehmer'}</button>` : ''}
+ </div>`;
+    }
+    function roster(s) {
+        const active = keys.map((_, i) => i).filter((i) => week[i].on);
+        const rows = s.people.map((p) => {
+            const days = active
+                .map(
+                    (i) =>
+                        `<span class="${p.days[i] ? 'yes' : ''}" aria-label="${full[i]} ${p.days[i] ? 'dabei' : 'frei'}">${day[i]}</span>`
+                )
+                .join('');
+            return `<button class="entry line" data-act="person" data-id="${p.id}">
+ <span class="name">${esc(p.name)}</span><span class="week" style="--n:${active.length}">${days}</span>${icon('edit')}</button>`;
+        });
+        return `<article class="box" data-stop="${s.id}">
+ <h2 class="bar flex">${icon(s.id ? 'bus' : 'user')}<span class="name">${esc(s.name)}</span>
+ ${s.time ? `<strong>${icon('clock')}${esc(s.time)}</strong>` : ''}
+ <strong>${icon('group')}${s.people.length}</strong></h2>
+ ${rows.join('') || '<p class="sm pad">Noch keine Teilnehmer</p>'}
+ ${actions(s.id, s.people.length)}</article>`;
+    }
+    function render() {
+        $('.tabs')
+            .querySelectorAll('button')
+            .forEach((b, i) => b.setAttribute('aria-pressed', String(i === tab)));
+        if (tab === 0) {
+            view.innerHTML =
+                (unassigned.people.length ? roster(unassigned) : '') +
+                stops.map(roster).join('') +
+                (!stops.length
+                    ? `<button class="add" data-act="add" data-id="all">${icon('plus')}Station anlegen</button>`
+                    : '');
+        } else if (tab === 1) {
+            const needsFix = !timesValid(snapshot().beforeTimes);
+            const rows = stops.map(
+                (s, i) => `<button class="entry stop line" data-act="stop" data-id="${s.id}">
+ <span class="num">${i + 1}</span><span class="name">${esc(s.name)}<span class="sm">${s.people.length} Teilnehmer</span></span>
+ <span class="time">${icon('clock')}${esc(s.time || '–')}</span>${icon('edit')}</button>`
+            );
+            view.innerHTML =
+                (needsFix
+                    ? `<div class="note">Bitte ergänze fehlende Uhrzeiten und prüfe, ob jede Station später erreicht wird als die vorherige.
+ <button class="repair" data-act="repair">Zeiten korrigieren</button></div>`
+                    : '') +
+                `<section class="box"><h2 class="bar flex">${icon('bus')}<span class="name">Stationen</span><strong>${stops.length}</strong></h2>
+ ${rows.join('')}${needsFix ? '' : actions('all', stops.length)}</section>`;
+        } else {
+            view.replaceChildren($('#scheduleTemplate').content.cloneNode(true));
+            $('#view .box').insertAdjacentHTML(
+                'beforeend',
+                week
+                    .map(
+                        (d, i) => `<div class="sched">
+ <label><input type="checkbox" ${d.on ? 'checked' : ''}>${day[i]}</label>
+ ${['start', 'end'].map((k) => `<input type="time" aria-label="${full[i]} ${k === 'start' ? 'Start' : 'Ende'}" value="${esc(d[k] || '')}" ${d.on ? '' : 'disabled'} aria-describedby="issue${i}">`).join('')}
+ <p class="error" role="alert" id="issue${i}" hidden></p></div>`
+                    )
+                    .join('')
+            );
+            validateWeek();
+        }
+    }
+    function modal(title, body, save, submit, danger = false) {
+        $('.notice').hidden = true;
+        form.innerHTML = `<h2 class="bar flex" id="heading"><span class="name">${esc(title)}</span>
+ <button type="button" class="tool" aria-label="Schließen" data-act="close">${icon('x')}</button></h2>
+ ${body}<div class="foot flex"><p class="error" role="alert" hidden></p>
+ <button type="button" class="secondary" data-act="close">Abbrechen</button>
+ <button class="primary ${danger ? 'danger' : ''}">${save}</button></div>`;
+        form.onsubmit = (e) => {
+            e.preventDefault();
+            if (!busy && !$('form .primary').disabled) submit();
+        };
+        if (!dialog.open) dialog.showModal();
+    }
+    function repairTimes() {
+        const fields = stops
+            .map(
+                (s) =>
+                    `<label>${esc(s.name)}<input type="time" required value="${esc(s.time || '')}"></label>`
+            )
+            .join('');
+        modal(
+            'Stationszeiten',
+            `<div class="content">${fields}<p class="sm smallHint">Jede Uhrzeit muss später sein als die vorherige.</p></div>`,
+            'Speichern',
+            () => {
+                const times = validate();
+                if (timesValid(times))
+                    saveChange(
+                        '/api/stations/order',
+                        'PUT',
+                        { ...snapshot(), after: stops.map((s) => s.id), times },
+                        'Zeiten gespeichert'
+                    );
+            }
+        );
+        function validate() {
+            const times = Array.from(form.querySelectorAll('input'), (input) => input.value);
+            form.querySelectorAll('input').forEach((input, i) =>
+                input.setAttribute(
+                    'aria-invalid',
+                    String(!times[i] || Boolean(i && times[i] <= times[i - 1]))
+                )
+            );
+            $('form .primary').disabled = !timesValid(times);
+            return times;
+        }
+        $('.content').oninput = validate;
+        validate();
+    }
 
-    stationsContainer.addEventListener('click', event => {
-        const button = event.target.closest('button');
-        if (!button) return;
-        const station = button.closest('.station-card');
-        if (!station) return;
-        const stationId = Number(station.dataset.stationId);
-        if (button.classList.contains('add-participant')) {
-            changeRoster(async () => {
-                const person = await request('/api/participants', 'POST', {
-                    name: 'Neuer Teilnehmer', station_id: stationId
-                });
-                station.querySelector('.participants-container').append(createParticipantCard(person));
-            }, button);
-        } else if (button.classList.contains('delete-participant')) {
-            const person = button.closest('.participant-card');
-            if (!confirm(`Teilnehmer "${person.querySelector('.participant-name').value}" wirklich löschen?`)) return;
-            changeRoster(async () => {
-                await request(`/api/participants/${person.dataset.participantId}`, 'DELETE');
-                person.remove();
-                if (station.classList.contains('unassigned-section') && !station.querySelector('.participant-card')) {
-                    station.remove();
+    function edit(s, p, person) {
+        const item = person ? p : s,
+            adding = !item;
+        const key = person ? 'Teilnehmer' : 'Station';
+        const days = p ? p.days.slice() : week.map((d) => d.on);
+        const name = `<label>Name<input id="name" autocomplete="off" maxlength="100" required pattern=".*\\S.*" value="${esc(item?.name || '')}"></label>`;
+        let fields;
+        if (person) {
+            const destinations = p ? [unassigned, ...stops] : stops;
+            fields = `<label>Station<select id="dest">
+ ${destinations.map((t) => `<option value="${t.id}" ${t === s ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+ </select></label><p class="sm smallHint" id="move" hidden>Wird an der neuen Station unten angefügt.</p>
+ <fieldset><legend>Regelmäßige Teilnahme</legend><div class="days">
+ ${day.map((d, i) => `<button type="button" class="day" data-day="${i}" aria-pressed="${days[i] && week[i].on}" ${!week[i].on ? 'disabled' : ''}>${d}</button>`).join('')}
+ </div><p class="sm">Einzelne Änderungen im Kalender bleiben erhalten.</p></fieldset>`;
+        } else {
+            fields =
+                !s && stops.length
+                    ? `<label>Position<select id="position"><option value="0">Am Anfang</option>
+ ${stops.map((stop, i) => `<option value="${i + 1}" ${i === stops.length - 1 ? 'selected' : ''}>Nach ${esc(stop.name)}</option>`).join('')}</select></label>`
+                    : '';
+            fields += `<label>Uhrzeit an der Station<input id="time" type="time" required aria-describedby="range" value="${esc(s?.time || '')}"></label>
+ <p class="sm smallHint" id="range" aria-live="polite"></p>`;
+        }
+        const url = (person ? '/api/participants' : '/api/stations') + (item ? '/' + item.id : '');
+        const remove = item
+            ? `<button class="remove" type="button">${icon('trash')}${key} löschen</button>`
+            : '';
+        modal(
+            key + (adding ? ' hinzufügen' : ' bearbeiten'),
+            `<div class="content">${name}${fields}${remove}</div>`,
+            adding ? 'Hinzufügen' : 'Speichern',
+            () => {
+                const name = $('#name').value.trim();
+                if (!name) return;
+                const data = {};
+                if (!item || name !== item.name) data.name = name;
+                if (person) {
+                    const destination = Number($('#dest').value);
+                    if (!p || s.id !== destination) {
+                        data.station_id = destination || null;
+                        if (p) data.previous_station_id = s.id || null;
+                    }
+                    keys.forEach((key, i) => {
+                        if (!p || days[i] !== p.days[i]) data[key] = days[i];
+                    });
+                } else {
+                    if (!validateTime()) return;
+                    Object.assign(data, snapshot(), { arrival_time: $('#time').value });
+                    if (!s) data.position = position();
                 }
-            }, button);
-        } else if (button.classList.contains('delete-station')) {
-            if (!confirm(`Station "${station.querySelector('.station-name').value}" wirklich löschen?`)) return;
-            changeRoster(async () => {
-                await request(`/api/stations/${stationId}`, 'DELETE');
-                await loadStations(false);
-            }, button);
-        }
-    });
-
-    // A name or weekday edit must never move a participant back to an old station.
-    stationsContainer.addEventListener('change', event => {
-        const input = event.target;
-        if (!input.matches('input')) return; // Sortable also emits change events on the lists.
-        const person = input.closest('.participant-card');
-        const station = input.closest('.station-card');
-        const field = person
-            ? (input.matches('.participant-name') ? 'name' : Object.keys(globalSchedule).find(day => input.classList.contains(day)))
-            : (input.matches('.station-name') ? 'name' : 'arrival_time');
-        if (!field) return;
-        const value = input.type === 'checkbox' ? input.checked : input.value;
-        const id = person ? person.dataset.participantId : station.dataset.stationId;
-        pendingEdits = pendingEdits.then(async () => {
-            if (person && input.type === 'checkbox') {
-                await request('/api/update-future-entries', 'PUT', {participant_id: Number(id), day: field, status: value});
-            } else {
-                await request(person ? `/api/participants/${id}` : `/api/stations/${id}`, 'PUT', {[field]: value});
+                saveChange(
+                    url,
+                    adding ? 'POST' : 'PUT',
+                    data,
+                    key + (adding ? ' hinzugefügt' : ' gespeichert')
+                );
             }
-        }).catch(error => {
-            console.error('Speichern fehlgeschlagen', error);
-            alert('Die Änderung konnte nicht gespeichert werden. Bitte die Liste neu laden.');
-        });
-    });
-
-    addStationBtn.addEventListener('click', () => changeRoster(async () => {
-        const station = await request('/api/stations', 'POST', {name: 'Neue Station'});
-        const first = stationsContainer.querySelector('.station-card:not(.unassigned-section)');
-        stationsContainer.insertBefore(createStationCard(station), first);
-    }, addStationBtn));
-
-    toggleOrderModeBtn.addEventListener('click', () => changeRoster(() => loadStations(!orderMode)));
-
-    try {
-        toggleOrderModeBtn.disabled = addStationBtn.disabled = true;
-        const [schedule, stations] = await Promise.all([
-            request('/api/walking-bus-schedule'), request('/api/stations?admin=1')
-        ]);
-        globalSchedule = schedule;
-        Object.entries(schedule).forEach(([day, settings]) => {
-            document.getElementById(`schedule-${day}`).checked = settings.active;
-            for (const key of ['start', 'end']) {
-                const input = document.getElementById(`${day}-${key}`);
-                input.dataset.savedValue = settings[key] || '';
-                input.value = settings.active ? settings[key] : '';
-                input.disabled = !settings.active;
-            }
-        });
-        renderStations(stations, false);
-        toggleOrderModeBtn.disabled = addStationBtn.disabled = false;
-    } catch (error) {
-        console.error('Laden fehlgeschlagen', error);
-        stationsContainer.innerHTML = '<button type="button" class="btn btn-outline-primary">Liste erneut laden</button>';
-        stationsContainer.firstElementChild.onclick = () => location.reload();
-        return;
-    }
-
-     // Add event listeners to schedule checkboxes
-     document.querySelectorAll('.schedule-day').forEach(checkbox => {
-         checkbox.addEventListener('change', async () => {
-             const day = checkbox.dataset.day;
-             const startInput = document.getElementById(`${day}-start`);
-             const endInput = document.getElementById(`${day}-end`);
-
-             if (checkbox.checked) {
-                 // Restore saved values and enable inputs
-                 startInput.value = startInput.dataset.savedValue;
-                 endInput.value = endInput.dataset.savedValue;
-                 startInput.disabled = false;
-                 endInput.disabled = false;
-
-                 // Remove empty-time class since we're restoring valid values
-                 startInput.classList.remove('empty-time');
-                 endInput.classList.remove('empty-time');
-             } else {
-                 // Clear visible values but keep saved values, disable inputs
-                 startInput.value = '';
-                 endInput.value = '';
-                 startInput.disabled = true;
-                 endInput.disabled = true;
-
-                 // Remove empty-time class since disabled fields don't need validation
-                 startInput.classList.remove('empty-time');
-                 endInput.classList.remove('empty-time');
-             }
-
-             // Update all participant checkboxes for this day
-             document.querySelectorAll(`.participant-card .${day}`).forEach(participantCheckbox => {
-                 participantCheckbox.disabled = !checkbox.checked;
-                 // Update the label color
-                 const label = participantCheckbox.nextElementSibling;
-                 if (label) {
-                     if (checkbox.checked) {
-                         label.classList.remove('text-muted');
-                     } else {
-                         label.classList.add('text-muted');
-                     }
-                 }
-             });
-
-             // Rest of the update logic remains the same
-             const newSchedule = {};
-             document.querySelectorAll('.schedule-day').forEach(cb => {
-                 const d = cb.dataset.day;
-                 const start = document.getElementById(`${d}-start`);
-                 const end = document.getElementById(`${d}-end`);
-                 newSchedule[d] = {
-                     active: cb.checked,
-                     start: start.dataset.savedValue || start.value,
-                     end: end.dataset.savedValue || end.value
-                 };
-             });
-
-             try {
-                 await fetchWithAuth('/api/walking-bus-schedule', {
-                     method: 'PUT',
-                     headers: { 'Content-Type': 'application/json' },
-                     body: JSON.stringify(newSchedule)
-                 });
-                 globalSchedule = newSchedule;
-             } catch (error) {
-                 console.error('Failed to update schedule:', error);
-                 alert('Failed to update schedule. Please try again.');
-             }
-         });
-     });
-
-     // Add event listeners to time inputs
-     document.querySelectorAll('.time-input').forEach(timeInput => {
-         // Check on blur (when input loses focus) instead of onChange
-         timeInput.addEventListener('blur', async () => {
-             const day = timeInput.dataset.day;
-             const startTime = document.getElementById(`${day}-start`).value;
-             const endTime = document.getElementById(`${day}-end`).value;
-
-             // Only validate if both times are completely entered
-             if (startTime && endTime && startTime >= endTime) {
-                 alert('Die Startzeit muss vor der Endzeit liegen.');
-                 timeInput.value = timeInput.dataset.savedValue || '';
-                 return;
-             }
-
-             // Update schedule only after complete valid entry
-             const newSchedule = {};
-             document.querySelectorAll('.schedule-day').forEach(cb => {
-                 const day = cb.dataset.day;
-                 newSchedule[day] = {
-                     active: cb.checked,
-                     start: document.getElementById(`${day}-start`).value,
-                     end: document.getElementById(`${day}-end`).value
-                 };
-             });
-
-             try {
-                 await fetchWithAuth('/api/walking-bus-schedule', {
-                     method: 'PUT',
-                     headers: { 'Content-Type': 'application/json' },
-                     body: JSON.stringify(newSchedule)
-                 });
-             } catch (error) {
-                 console.error('Failed to update schedule times:', error);
-                 alert('Failed to update schedule times. Please try again.');
-             }
-         });
-     });
-
-
-    function createStationCard(station) {
-        const newStation = stationTemplate.cloneNode(true);
-        newStation.classList.remove('d-none', 'station-template');
-        newStation.dataset.stationId = station.id;
-
-        // Special handling for unassigned section
-        if (station.id === "unassigned") {
-            const header = newStation.querySelector('.card-header');
-            header.querySelector('.delete-station').remove();
-            newStation.querySelector('.card-footer').remove();
-
-            const nameField = header.querySelector('.station-name');
-            nameField.value = station.name;
-            nameField.readOnly = true;
-
-            // Remove time input for unassigned section
-            header.querySelector('.station-time')?.remove();
-
-            newStation.classList.add('unassigned-section');
+        );
+        if (person) {
+            $('#dest').onchange = () => {
+                $('#move').hidden = Number($('#dest').value) === s.id || $('#dest').value === '0';
+            };
+            $('.days').onclick = (e) => {
+                const b = e.target.closest('button');
+                if (!b) return;
+                const i = +b.dataset.day;
+                days[i] = !days[i];
+                b.setAttribute('aria-pressed', String(days[i]));
+            };
         } else {
-            newStation.querySelector('.station-name').value = station.name;
-            // Set arrival time if it exists
-            const timeInput = newStation.querySelector('.station-time');
-            if (timeInput && station.arrival_time) {
-                timeInput.value = station.arrival_time;
+            const input = $('#time');
+            input.oninput = () => {
+                input.dataset.touched = 'true';
+                validateTime();
+            };
+            if ($('#position')) $('#position').onchange = validateTime;
+            validateTime();
+        }
+        function position() {
+            return s ? stops.indexOf(s) : Number($('#position')?.value || 0);
+        }
+        function validateTime() {
+            const at = position(),
+                before = stops[at - 1]?.time,
+                after = stops[at + (s ? 1 : 0)]?.time;
+            const input = $('#time'),
+                value = input.value;
+            const bounds = [before && 'nach ' + before + ' Uhr', after && 'vor ' + after + ' Uhr']
+                .filter(Boolean)
+                .join(' und ');
+            const valid = !!value && (!before || value > before) && (!after || value < after);
+            const invalid = !valid && (!!value || input.dataset.touched === 'true');
+            input.setAttribute('aria-invalid', String(invalid));
+            const hint = $('#range');
+            hint.textContent =
+                !value && invalid
+                    ? 'Bitte gib eine Uhrzeit ein.'
+                    : bounds
+                      ? 'Die Uhrzeit muss ' + bounds + ' liegen.'
+                      : '';
+            hint.classList.toggle('error', invalid);
+            $('form .primary').disabled = !valid;
+            return valid;
+        }
+        if (item)
+            $('.remove').onclick = () => {
+                const extra =
+                    !person && s.people.length
+                        ? ' Die Teilnehmer bleiben unter „Ohne Station“ erhalten.'
+                        : '';
+                modal(
+                    key + ' löschen?',
+                    `<p class="content">„${esc(item.name)}“ wirklich löschen?${extra}</p>`,
+                    'Löschen',
+                    () => {
+                        saveChange(url, 'DELETE', undefined, key + ' gelöscht');
+                    },
+                    true
+                );
+            };
+    }
+    function reorder(s) {
+        const items = s ? s.people : stops;
+        const rows = items
+            .map(
+                (x) => `<div class="orderRow" data-key="${x.id}">
+ <span class="grip" aria-hidden="true">${icon('grip')}</span><span class="num"></span>
+ <span class="name">${esc(x.name)}${s ? '' : '<span class="sm"></span>'}</span>
+ ${[-1, 1].map((n) => `<button type="button" aria-label="${esc(x.name)} ${n < 0 ? 'nach oben' : 'nach unten'}" data-step="${n}">${icon(n < 0 ? 'up' : 'arrow')}</button>`).join('')}</div>`
+            )
+            .join('');
+        modal(
+            s ? s.name : 'Stationen ordnen',
+            `<p class="orderHint">Am Griff ziehen oder mit den Pfeilen verschieben.${s ? '' : ' Die Zeiten bleiben an ihrer Position. Prüfe die neue Zuordnung vor dem Speichern.'}</p><div class="orderBody">${rows}</div>`,
+            'Speichern',
+            () => {
+                const after = Array.from(list.children, (r) => +r.dataset.key);
+                if (s) {
+                    saveChange(
+                        '/api/participants/order',
+                        'PUT',
+                        [{ id: s.id || null, before: items.map((x) => x.id), after }],
+                        'Reihenfolge gespeichert'
+                    );
+                } else {
+                    saveChange(
+                        '/api/stations/order',
+                        'PUT',
+                        { ...snapshot(), after },
+                        'Reihenfolge gespeichert'
+                    );
+                }
             }
-        }
+        );
 
-        const participantsContainer = newStation.querySelector('.participants-container');
-
-        if (station.participants) {
-            const fragment = document.createDocumentFragment();
-            for (const participant of station.participants) {
-                const participantCard = createParticipantCard(participant);
-                fragment.appendChild(participantCard);
-            }
-            participantsContainer.appendChild(fragment);
-        }
-
-        return newStation;
-    }
-
-
-    function createParticipantCard(participant) {
-         const schedule = globalSchedule;
-         const newParticipant = participantTemplate.querySelector('.participant-card').cloneNode(true);
-         newParticipant.dataset.participantId = participant.id;
-         newParticipant.querySelector('.participant-name').value = participant.name;
-         const daysContainer = newParticipant.querySelector('.days-container');
-
-         const days = [
-             { key: 'monday', label: 'Mo' },
-             { key: 'tuesday', label: 'Di' },
-             { key: 'wednesday', label: 'Mi' },
-             { key: 'thursday', label: 'Do' },
-             { key: 'friday', label: 'Fr' },
-             { key: 'saturday', label: 'Sa' },
-             { key: 'sunday', label: 'So' }
-         ];
-
-         days.forEach(({ key, label }) => {
-             const dayCheck = document.createElement('div');
-             dayCheck.className = 'form-check';
-             // Check schedule enabled state
-             const isEnabled = schedule[key] && schedule[key].active;
-             // Check participant's actual schedule for this day
-             const isScheduled = participant[key];
-
-             dayCheck.innerHTML = `
-                 <input type="checkbox" class="form-check-input ${key}"
-                        id="${key}-${participant.id}"
-                        ${isEnabled ? '' : 'disabled'}
-                        ${isScheduled ? 'checked' : ''}>
-                 <label class="form-check-label ${isEnabled ? '' : 'text-muted'}"
-                        for="${key}-${participant.id}">${label}</label>
-             `;
-             daysContainer.appendChild(dayCheck);
-         });
-
-         return newParticipant;
-     }
-
-
-
-    async function loadStations(reorder) {
-        const stations = await request('/api/stations?admin=1');
-        renderStations(stations, reorder);
-    }
-
-    function renderStations(stations, reorder) {
-        if (reorder && typeof Sortable === 'undefined') throw new Error('Sortable nicht verfügbar');
-        const cards = stations.map(reorder ? createOrderCard : createStationCard);
-        sortableInstances.forEach(instance => instance.destroy());
-        sortableInstances = [];
-        stationsContainer.replaceChildren(...cards);
-        orderMode = reorder;
-        stationsContainer.classList.toggle('reordering', reorder);
-        addStationBtn.hidden = reorder;
-        toggleOrderModeBtn.classList.toggle('btn-success', reorder);
-        toggleOrderModeBtn.innerHTML = reorder
-            ? '<i class="fas fa-check"></i> Fertig'
-            : '<i class="fas fa-arrows-alt"></i> Reihenfolge ändern';
-        if (reorder) initializeOrder(stations);
-    }
-
-    function createOrderCard(station) {
-        const card = document.createElement('div');
-        card.className = 'station-card card mb-3';
-        card.dataset.stationId = station.id;
-        card.innerHTML = `
-            <div class="card-header d-flex align-items-center">
-                <span class="drag-handle">⋮⋮</span><span class="station-name"></span>
-            </div>
-            <div class="card-body participants-container"></div>`;
-        card.querySelector('.station-name').textContent = station.name;
-        if (station.id === 'unassigned') {
-            card.classList.add('unassigned-section');
-            card.querySelector('.drag-handle').remove();
-        } else {
-            card.querySelector('.card-header').classList.add('station-header');
-        }
-        const list = card.querySelector('.participants-container');
-        for (const participant of station.participants) {
-            const row = document.createElement('div');
-            row.className = 'participant-card border rounded d-flex align-items-center';
-            row.dataset.participantId = participant.id;
-            row.innerHTML = '<span class="drag-handle">⋮⋮</span><span class="participant-name"></span>';
-            row.querySelector('.participant-name').textContent = participant.name;
-            list.append(row);
-        }
-        return card;
-    }
-
-    function initializeOrder(stations) {
-        const options = {animation: 150, delayOnTouchOnly: true, delay: 250, touchStartThreshold: 5};
-        const lists = new Map();
-        const stationCards = '.station-card:not(.unassigned-section)';
-        let stationIds = stations.filter(s => s.id !== 'unassigned').map(s => s.id);
-
-        sortableInstances.push(new Sortable(stationsContainer, {
-            ...options, draggable: stationCards, handle: '.station-header',
-            onMove: event => !event.related.classList.contains('unassigned-section'),
-            onEnd(event) {
-                if (event.oldIndex === event.newIndex) return;
-                const after = Array.from(stationsContainer.querySelectorAll(stationCards), card => Number(card.dataset.stationId));
-                changeRoster(async () => {
-                    await request('/api/stations/order', 'PUT', {before: stationIds, after});
-                    stationIds = after;
-                }, event.item.querySelector('.station-header'));
-            }
-        }));
-
-        function participantMoved(event) {
-            if (event.from === event.to && event.oldIndex === event.newIndex) return;
-            const affected = [...new Set([event.from, event.to])];
-            const changes = affected.map(container => ({
-                id: lists.get(container).id,
-                before: lists.get(container).ids,
-                after: Array.from(container.children, row => Number(row.dataset.participantId))
-            }));
-            changeRoster(async () => {
-                await request('/api/participants/order', 'PUT', changes);
-                affected.forEach((container, i) => lists.get(container).ids = changes[i].after);
-            }, event.item);
-        }
-
-        stationsContainer.querySelectorAll('.participants-container').forEach((container, i) => {
-            const station = stations[i];
-            lists.set(container, {
-                id: station.id === 'unassigned' ? null : station.id,
-                ids: station.participants.map(p => p.id)
+        const list = $('.orderBody'),
+            save = $('form .primary');
+        function update(mark) {
+            let changed = false;
+            Array.from(list.children).forEach((r, i) => {
+                changed ||= +r.dataset.key !== items[i].id;
+                r.classList.toggle('moved', r === mark);
+                r.querySelector('.num').textContent = i + 1;
+                if (!s) {
+                    const label = r.querySelector('.sm'),
+                        original = station(r.dataset.key).time;
+                    label.textContent = items[i].time + ' Uhr';
+                    label.classList.toggle('reassigned', original !== items[i].time);
+                }
+                r.querySelector('[data-step="-1"]').disabled = !i;
+                r.querySelector('[data-step="1"]').disabled = i === items.length - 1;
             });
-            sortableInstances.push(new Sortable(container, {
-                ...options, group: 'participants', draggable: '.participant-card', onEnd: participantMoved
-            }));
-        });
+            save.disabled = !changed;
+        }
+        update();
+        // Nur der Griff übernimmt die Touch-Geste. Die restliche Zeile bleibt scrollbar.
+        let drag = null;
+        list.onclick = (e) => {
+            const b = e.target.closest('button');
+            if (!b || drag) return;
+            const r = b.closest('.orderRow'),
+                up = b.dataset.step === '-1';
+            if (up) r.previousElementSibling?.before(r);
+            else r.nextElementSibling?.after(r);
+            update(r);
+            (b.disabled ? r.querySelector('button:enabled') : b).focus({ preventScroll: true });
+            r.scrollIntoView({ block: 'nearest' });
+        };
+        function move() {
+            if (!drag) return;
+            const { r, y, offset } = drag,
+                rect = list.getBoundingClientRect();
+            const delta = y < rect.top + 20 ? -7 : y > rect.bottom - 20 ? 7 : 0;
+            if (delta) list.scrollTop += delta;
+            // Lücke ohne die gezogene Zeile berechnen, auch bei mehrzeiligen Namen.
+            let cursor = rect.top - list.scrollTop;
+            const next = Array.from(list.children).find((el) => {
+                if (el === r) return false;
+                const height = el.getBoundingClientRect().height;
+                cursor += height;
+                return cursor - height / 2 > y - offset;
+            });
+            if (next !== r.nextElementSibling) {
+                list.insertBefore(r, next || null);
+                update(r);
+            }
+            const top = r.getBoundingClientRect().top - (drag.shift || 0);
+            drag.shift = Math.max(rect.top, Math.min(rect.bottom - r.offsetHeight, y - offset)) - top;
+            r.style.transform = 'translateY(' + drag.shift + 'px)';
+            drag.frame = requestAnimationFrame(move);
+        }
+        list.onpointerdown = (e) => {
+            if (!e.target.closest('.grip') || drag || e.button !== 0) return;
+            const r = e.target.closest('.orderRow');
+            list.setPointerCapture(e.pointerId);
+            drag = {
+                r,
+                id: e.pointerId,
+                y: e.clientY,
+                offset: e.clientY - r.getBoundingClientRect().top,
+                next: r.nextElementSibling,
+            };
+            r.classList.add('dragging');
+        };
+        list.onpointermove = (e) => {
+            if (drag && drag.id === e.pointerId) {
+                drag.y = e.clientY;
+                if (!drag.frame) move();
+            }
+        };
+        function release(e) {
+            if (!drag || drag.id !== e.pointerId) return;
+            const { r, next, frame } = drag;
+            cancelAnimationFrame(frame);
+            if (e.type === 'pointercancel') list.insertBefore(r, next);
+            r.classList.remove('dragging');
+            r.style.transform = '';
+            drag = null;
+            update(r);
+        }
+        list.onpointerup = list.onpointercancel = list.onlostpointercapture = release;
+        dialog.addEventListener(
+            'close',
+            () => {
+                if (drag) cancelAnimationFrame(drag.frame);
+            },
+            { once: true }
+        );
     }
-});
+    function validateWeek() {
+        let invalid = false;
+        const next = Array.from(view.querySelectorAll('.sched'), (r, i) => {
+            const [on, a, b] = r.querySelectorAll('input');
+            if (!on.checked) {
+                a.value = week[i].start;
+                b.value = week[i].end;
+            }
+            a.disabled = b.disabled = !on.checked;
+            const problem = on.checked && (!a.value || !b.value || a.value >= b.value);
+            invalid ||= problem;
+            const message = r.querySelector('.error');
+            message.hidden = !problem;
+            message.textContent = problem
+                ? !a.value || !b.value
+                    ? 'Bitte gib Start und Ende an.'
+                    : 'Das Ende muss nach dem Start liegen.'
+                : '';
+            for (const t of [a, b]) t.setAttribute('aria-invalid', String(problem));
+            return { on: on.checked, start: a.value, end: b.value };
+        });
+        const dirty = JSON.stringify(next) !== JSON.stringify(week);
+        $('#view .foot').hidden = !dirty;
+        $('[data-act=saveWeek]').disabled = invalid || !dirty;
+        return invalid ? null : next;
+    }
+    view.oninput = view.onchange = (e) => {
+        if (tab === 2 && e.target.closest('.sched')) validateWeek();
+    };
+    dialog.oncancel = (e) => {
+        if (busy) e.preventDefault();
+    };
+    root.onclick = (e) => {
+        const b = e.target.closest('[data-act]');
+        if (!b || busy) return;
+        if (b.dataset.act === 'retry') {
+            load();
+            return;
+        }
+        if (!$('#rosterError').hidden) return;
+        const id = b.dataset.id,
+            s = station(id);
+        switch (b.dataset.act) {
+            case 'tab':
+                if (tab === +id) return;
+                if (
+                    tab === 2 &&
+                    !$('#view .foot').hidden &&
+                    !window.confirm('Ungespeicherte Änderungen am Fahrplan verwerfen?')
+                )
+                    return;
+                $('.notice').hidden = true;
+                tab = +id;
+                render();
+                break;
+            case 'close':
+                dialog.close();
+                break;
+            case 'add':
+                edit(s, null, id !== 'all');
+                break;
+            case 'repair':
+                repairTimes();
+                break;
+            case 'stop':
+                edit(s, null, false);
+                break;
+            case 'person': {
+                const origin = station(b.closest('article').dataset.stop);
+                edit(
+                    origin,
+                    origin.people.find((p) => p.id === +id),
+                    true
+                );
+                break;
+            }
+            case 'sort':
+                reorder(s);
+                break;
+            case 'undo':
+                render();
+                break;
+            case 'saveWeek': {
+                const next = validateWeek();
+                if (!next) return;
+                const data = Object.fromEntries(
+                    keys.map((key, i) => [
+                        key,
+                        { active: next[i].on, start: next[i].start, end: next[i].end },
+                    ])
+                );
+                saveChange('/api/walking-bus-schedule', 'PUT', data, 'Fahrplan gespeichert');
+                break;
+            }
+        }
+    };
+    load();
+})();

@@ -1,6 +1,6 @@
 """Verwaltung der Stationen und Stationsübersicht."""
 
-from datetime import datetime, time as datetime_time
+from datetime import datetime
 
 from flask import current_app, jsonify, render_template, request
 from sqlalchemy.orm import selectinload
@@ -11,7 +11,7 @@ from ..models import CalendarStatus, Participant, Station, db
 
 from . import bp
 from .calendar import check_walking_bus_day
-from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, valid_ids
+from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock, valid_ids
 
 
 @bp.route("/admin")
@@ -50,8 +50,7 @@ def get_stations():
     else:
         target_date = get_current_date()
 
-    stations = Station.query.filter_by(walking_bus_id=walking_bus_id).order_by(
-        Station.position, Station.id).all()
+    stations = ordered_stations(walking_bus_id)
     participants = Participant.query.filter_by(walking_bus_id=walking_bus_id)
     if not is_admin:
         participants = participants.filter(Participant.station_id.isnot(None))
@@ -102,68 +101,77 @@ def create_participant_data(participant, status, is_admin):
     return data
 
 
+def ordered_stations(bus_id):
+    return Station.query.filter_by(walking_bus_id=bus_id).order_by(Station.position, Station.id).all()
+
+
+def station_times(stations):
+    return [s.arrival_time.strftime('%H:%M') if s.arrival_time else None for s in stations]
+
+
+def valid_times(times):
+    return all(times) and all(a < b for a, b in zip(times, times[1:]))
+
+
+def station_list_changed(data, stations):
+    return (('before' in data and data['before'] != [s.id for s in stations])
+            or ('beforeTimes' in data and data['beforeTimes'] != station_times(stations)))
+
+
 @bp.route("/api/stations", methods=["POST"])
 @require_auth
 def create_station():
-    walking_bus_id = get_current_walking_bus_id()
-    lock_roster(walking_bus_id)
+    bus_id = get_current_walking_bus_id()
     data = request.get_json()
-
-    # First update positions of existing stations to make room
-    existing_stations = Station.query.filter_by(walking_bus_id=walking_bus_id).filter(Station.position >= 0).order_by(Station.position, Station.id).all()
-    for station in existing_stations:
-        station.position += 1
-
-    # Create new station at position 0
-    new_station = Station(name=data['name'], position=0, walking_bus_id=walking_bus_id)
-    db.session.add(new_station)
-    commit_bus_change(walking_bus_id)
-
-    current_app.logger.info(f"Neue Haltestelle erstellt: {new_station.name} (ID: {new_station.id})")
-    return jsonify({
-        "id": new_station.id,
-        "name": new_station.name,
-        "position": new_station.position,
-        "participants": []
-    })
+    if not isinstance(data, dict):
+        return jsonify(error="Ungültige Stationsdaten"), 400
+    lock_roster(bus_id)
+    stations = ordered_stations(bus_id)
+    if station_list_changed(data, stations):
+        return jsonify(error="Die Stationen wurden inzwischen geändert."), 409
+    position = data.get('position', len(stations))
+    if type(position) is not int or not 0 <= position <= len(stations):
+        return jsonify(error="Ungültige Position"), 400
+    name = data.get('name')
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        return jsonify(error="Bitte gib einen Stationsnamen ein."), 400
+    station = Station(name=name.strip(), walking_bus_id=bus_id, arrival_time=parse_clock(data.get('arrival_time')))
+    stations.insert(position, station)
+    if not valid_times([s.arrival_time for s in stations]):
+        return jsonify(error="Jede Station benötigt eine spätere Uhrzeit als die vorherige."), 400
+    for i, stop in enumerate(stations):
+        stop.position = i
+    db.session.add(station)
+    commit_bus_change(bus_id)
+    return jsonify(id=station.id, name=station.name, position=position,
+                   arrival_time=station.arrival_time.strftime('%H:%M'), participants=[])
 
 
 @bp.route("/api/stations/<int:station_id>", methods=["PUT"])
 @require_auth
 def update_station(station_id):
-    try:
-        walking_bus_id = get_current_walking_bus_id()
-        lock_roster(walking_bus_id)
-        station = Station.query.filter_by(id=station_id, walking_bus_id=walking_bus_id).first_or_404()
-
-        data = request.get_json()
-        old_name = station.name
-
-        # Add debug logging
-        current_app.logger.debug(f"Received update data: {data}")
-
-        if 'name' in data:
-            station.name = data['name']
-
-        if 'arrival_time' in data:
-            current_app.logger.debug(f"Processing arrival time: {data['arrival_time']}")
-            if data['arrival_time']:
-                hours, minutes = map(int, data['arrival_time'].split(':'))
-                station.arrival_time = datetime_time(hours, minutes)
-                current_app.logger.debug(f"Set arrival time to: {station.arrival_time}")
-            else:
-                station.arrival_time = None
-
-        commit_bus_change(walking_bus_id)
-
-        # Log the final state
-        current_app.logger.info(f"Station updated - Name: {station.name}, Time: {station.arrival_time}")
-        return jsonify({'status': 'success'})
-
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error(f"Error updating station: {str(e)}")
-        return jsonify({'error': str(e)}), 400
+    bus_id = get_current_walking_bus_id()
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error="Ungültige Stationsdaten"), 400
+    lock_roster(bus_id)
+    stations = ordered_stations(bus_id)
+    if station_list_changed(data, stations):
+        return jsonify(error="Die Stationen wurden inzwischen geändert."), 409
+    station = next((s for s in stations if s.id == station_id), None)
+    if not station:
+        return jsonify(error="Station nicht gefunden"), 404
+    name = data.get('name', station.name)
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        return jsonify(error="Bitte gib einen Stationsnamen ein."), 400
+    if 'arrival_time' in data:
+        arrival = parse_clock(data['arrival_time'])
+        if not valid_times([arrival if s == station else s.arrival_time for s in stations]):
+            return jsonify(error="Jede Station benötigt eine spätere Uhrzeit als die vorherige."), 400
+        station.arrival_time = arrival
+    station.name = name.strip()
+    commit_bus_change(bus_id)
+    return jsonify(status='success')
 
 
 @bp.route("/api/stations/<int:station_id>", methods=["DELETE"])
@@ -232,7 +240,7 @@ def update_stations_order():
     bus_id = get_current_walking_bus_id()
     data = request.get_json()
     lock_roster(bus_id)
-    stations = Station.query.filter_by(walking_bus_id=bus_id).order_by(Station.position, Station.id).all()
+    stations = ordered_stations(bus_id)
     current = [station.id for station in stations]
     if isinstance(data, list):
         # Older clients send one {id, position} per station, including the hidden template.
@@ -241,15 +249,27 @@ def update_stations_order():
             return jsonify(error="Ungültige Reihenfolge"), 400
         after = [item['id'] for item in sorted(ordered, key=lambda item: item['position'])]
     elif isinstance(data, dict) and valid_ids(data.get('before')):
-        if data['before'] != current:
+        if station_list_changed(data, stations):
             return jsonify(error="Stationen wurden inzwischen geändert"), 409
         after = data.get('after')
     else:
         return jsonify(error="Ungültige Reihenfolge"), 400
     if not valid_ids(after) or set(after) != set(current):
         return jsonify(error="Ungültige Stationsliste"), 400
-    positions = {station_id: index for index, station_id in enumerate(after)}
-    for station in stations:
-        station.position = positions[station.id]
+    # Die Zeiten bleiben an der Position, auch wenn Stationen den Platz tauschen.
+    times = [s.arrival_time for s in stations]
+    if isinstance(data, dict) and 'times' in data:
+        # Alte Installationen können fehlende oder doppelte Zeiten gemeinsam korrigieren.
+        if (after != current or not isinstance(data['times'], list)
+                or len(data['times']) != len(stations)):
+            return jsonify(error="Ungültige Stationszeiten"), 400
+        times = [parse_clock(value) for value in data['times']]
+    if not valid_times(times):
+        return jsonify(error="Bitte korrigiere zuerst die Stationszeiten."), 400
+    by_id = {s.id: s for s in stations}
+    for position, station_id in enumerate(after):
+        station = by_id[station_id]
+        station.position = position
+        station.arrival_time = times[position]
     commit_bus_change(bus_id)
     return jsonify(success=True)

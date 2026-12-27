@@ -1,17 +1,16 @@
 """Fahrplan und Scheduler-Übersicht."""
 
 import json
-from datetime import datetime
 
 from flask import current_app, jsonify, render_template, request
 from redis.exceptions import RedisError
 
-from .. import redis_client
+from .. import WEEKDAY_MAPPING, redis_client
 from ..auth import require_auth
 from ..models import SchedulerJob, WalkingBusSchedule, db
 
 from . import bp
-from .common import commit_bus_change, get_current_walking_bus_id
+from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock
 
 
 @bp.route("/scheduler")
@@ -157,31 +156,30 @@ def update_schedule():
 
     current_app.logger.info(f"[SCHEDULE] Starting schedule update for bus {walking_bus_id}")
 
+    if not isinstance(data, dict):
+        return jsonify(error="Ungültiger Fahrplan"), 400
+    values = {}
+    for day in WEEKDAY_MAPPING.values():
+        settings = data.get(day)
+        if not isinstance(settings, dict) or type(settings.get('active')) is not bool:
+            return jsonify(error="Der Fahrplan muss alle sieben Tage enthalten."), 400
+        values[day] = settings['active']
+        start = parse_clock(settings.get('start'))
+        end = parse_clock(settings.get('end'))
+        if not values[day] and not (settings.get('start') or settings.get('end')):
+            continue
+        if not start or not end or start >= end:
+            return jsonify(error="Die Startzeit muss vor der Endzeit liegen."), 400
+        values[f'{day}_start'] = start
+        values[f'{day}_end'] = end
+
+    lock_roster(walking_bus_id)
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
     if not schedule:
         schedule = WalkingBusSchedule(walking_bus_id=walking_bus_id)
         db.session.add(schedule)
-
-    for day in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']:
-        day_data = data.get(day, {})
-        setattr(schedule, day, day_data.get('active', False))
-
-        start_time = day_data.get('start')
-        end_time = day_data.get('end')
-
-        # Time validation
-        if start_time and end_time:
-            start = datetime.strptime(start_time, "%H:%M").time()
-            end = datetime.strptime(end_time, "%H:%M").time()
-
-            if start >= end:
-                return jsonify({
-                    "error": f"Die Startzeit muss vor der Endzeit liegen ({day})"
-                }), 400
-
-            setattr(schedule, f"{day}_start", start)
-            setattr(schedule, f"{day}_end", end)
-
+    for field, value in values.items():
+        setattr(schedule, field, value)
     commit_bus_change(walking_bus_id)
     current_app.logger.info(f"[SCHEDULE] Schedule update completed for bus {walking_bus_id}")
 

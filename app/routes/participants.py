@@ -72,12 +72,22 @@ def next_participant_position(bus_id, station_id):
     return last + 1 if last is not None else 0
 
 
+def valid_participant(data):
+    if not isinstance(data, dict):
+        return False
+    name = data.get('name', '')
+    return (isinstance(name, str) and 1 <= len(name.strip()) <= 100
+            and all(type(data[k]) is bool for k in WEEKDAY_MAPPING.values() if k in data))
+
+
 @bp.route("/api/participants", methods=["POST"])
 @require_auth
 def create_participant():
     walking_bus_id = get_current_walking_bus_id()
     lock_roster(walking_bus_id)
     data = request.get_json()
+    if not valid_participant(data) or type(data.get('station_id')) is not int:
+        return jsonify(error="Ungültige Teilnehmerdaten"), 400
     today = get_current_date()
     weekday = WEEKDAY_MAPPING[today.weekday()]
 
@@ -88,11 +98,14 @@ def create_participant():
     ).first_or_404()
 
     new_participant = Participant(
-        name=data['name'],
+        name=data['name'].strip(),
         station_id=station.id,
         position=next_participant_position(walking_bus_id, station.id),
         walking_bus_id=walking_bus_id  # Add walking bus association
     )
+    for key in WEEKDAY_MAPPING.values():
+        if key in data:
+            setattr(new_participant, key, data[key])
     db.session.add(new_participant)
     db.session.flush()
     current_app.logger.info(f"Neuer Teilnehmer erstellt: {new_participant.name} (ID: {new_participant.id})")
@@ -129,12 +142,20 @@ def create_participant():
 def update_participant(participant_id):
     bus_id = get_current_walking_bus_id()
     data = request.get_json()
-    lock_roster(bus_id)
+    bus = lock_roster(bus_id)
     participant = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
+    if not isinstance(data, dict) or not valid_participant({'name': participant.name, **data}):
+        return jsonify(error="Ungültige Teilnehmerdaten"), 400
+    if 'previous_station_id' in data and data['previous_station_id'] != participant.station_id:
+        return jsonify(error="Die Station wurde inzwischen geändert."), 409
 
     # A single participant can also change stations without a full reorder.
     destination = participant.station_id
-    if 'station_id' in data:
+    if 'station_id' in data and data['station_id'] is None:
+        destination = None
+    elif 'station_id' in data:
+        if type(data['station_id']) is not int:
+            return jsonify(error="Ungültige Station"), 400
         destination = Station.query.filter_by(id=data['station_id'], walking_bus_id=bus_id).first_or_404().id
     if 'position' in data:
         position = data['position']
@@ -149,9 +170,12 @@ def update_participant(participant_id):
         participant.position = next_participant_position(bus_id, destination)
     participant.station_id = destination
 
-    for field in ['name', *WEEKDAY_MAPPING.values()]:
-        if field in data:
-            setattr(participant, field, data[field])
+    if 'name' in data:
+        participant.name = data['name'].strip()
+    changes = {key: data[key] for key in WEEKDAY_MAPPING.values()
+               if key in data and data[key] != getattr(participant, key)}
+    if changes:
+        apply_weekdays(bus, participant, changes)
 
     commit_bus_change(bus_id)
     return jsonify({"success": True})
@@ -387,32 +411,42 @@ def update_future_entries():
     if day not in WEEKDAY_MAPPING.values() or type(status) is not bool:
         return jsonify(error="Ungültiger Wochentag oder Status"), 400
 
-    # Store the weekly default and its 90-day projection together.
-    setattr(participant, day, status)
+    apply_weekdays(bus, participant, {day: status})
+    commit_bus_change(walking_bus_id)
+    return jsonify({"success": True})
+
+
+def apply_weekdays(bus, participant, changes):
+    """Wochenplan und die nächsten 90 Tage zusammen aktualisieren."""
+    walking_bus_id = bus.id
+    participant_id = participant.id
     today = get_current_date()
+    today_key = WEEKDAY_MAPPING[today.weekday()]
+    old_status = getattr(participant, today_key)
+    finished = False
+    if today_key in changes:
+        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
+        end = getattr(schedule, f'{today_key}_end', None)
+        finished = end is not None and get_current_time().time() > end
+
+    for day, status in changes.items():
+        setattr(participant, day, status)
     future_dates = [today + timedelta(days=i) for i in range(90)
-                    if WEEKDAY_MAPPING[(today.weekday() + i) % 7] == day]
+                    if WEEKDAY_MAPPING[(today.weekday() + i) % 7] in changes]
     entries = {entry.date: entry for entry in CalendarStatus.query.filter_by(
         participant_id=participant_id, walking_bus_id=walking_bus_id
     ).filter(CalendarStatus.date.in_(future_dates)).order_by(CalendarStatus.id.desc())}
     for date in future_dates:
-        calendar_entry = entries.get(date)
-        if not calendar_entry or not calendar_entry.is_manual_override:
-            if calendar_entry:
-                calendar_entry.status = status
-                calendar_entry.revision = bus.revision + 1
-                if not status:
-                    calendar_entry.attendance = False
-            else:
-                new_entry = CalendarStatus(
-                    revision=bus.revision + 1,
-                    participant_id=participant_id,
-                    walking_bus_id=walking_bus_id,
-                    date=date,
-                    status=status,
-                    is_manual_override=False
-                )
-                db.session.add(new_entry)
-
-    commit_bus_change(walking_bus_id)
-    return jsonify({"success": True})
+        entry = entries.get(date)
+        if entry and (entry.is_manual_override or (date == today and finished)):
+            continue
+        # Ohne Tagesdatensatz würde der neue Wochenplan die abgeschlossene Fahrt ändern.
+        status = old_status if date == today and finished else changes[WEEKDAY_MAPPING[date.weekday()]]
+        if not entry:
+            entry = CalendarStatus(participant_id=participant_id, walking_bus_id=walking_bus_id,
+                                   date=date, is_manual_override=False)
+            db.session.add(entry)
+        entry.status = status
+        entry.revision = bus.revision + 1
+        if not status:
+            entry.attendance = False

@@ -268,6 +268,94 @@ class LiveTests(unittest.TestCase):
             db.session.commit()
         self.addCleanup(cleanup)
 
+    def test_station_times_follow_positions_and_reject_stale_changes(self):
+        self.setup_order_stations()
+        url = '/api/stations'
+        order = url + '/order'
+        before = [73, 74, 75]
+        snapshot = dict(before=before, after=before, beforeTimes=[None, None, None])
+
+        def restore():
+            db.session.rollback()
+            first = db.session.get(Station, 73)
+            first.position, first.arrival_time = 0, None
+            db.session.commit()
+
+        self.addCleanup(restore)
+        times = ['07:20', '07:25', '07:30']
+        for invalid in [None, '', '25:01', '07:20', '07:19', '07:30']:
+            data = dict(snapshot, times=['07:20', invalid, '07:30'])
+            self.assertEqual(self.client.put(order, json=data).status_code, 400)
+        self.assertEqual(self.client.put(order, json=dict(snapshot, times=times)).status_code, 200)
+        self.assertEqual(self.client.put(order, json=dict(snapshot, times=times)).status_code, 409)
+        for t in ['', '07:19', '07:20', '07:30', '07:31']:
+            self.assertEqual(self.client.put(url + '/74', json=dict(arrival_time=t)).status_code, 400)
+        data = dict(before=before, beforeTimes=times, after=[75, 73, 74])
+        self.assertEqual(self.client.put(order, json=data).status_code, 200)
+        self.assertEqual(self.client.put(order, json=data).status_code, 409)
+        stations = self.client.get(url).json
+        self.assertEqual([s['id'] for s in stations], data['after'])
+        self.assertEqual([s['arrival_time'] for s in stations], times)
+        self.assertEqual(stations[0]['participants'][0]['id'], 204)
+        insert = dict(name='Zugstieg', position=1, arrival_time='07:25')
+        self.assertEqual(self.client.post(url, json=insert).status_code, 400)
+        created = self.client.post(url, json=dict(insert, arrival_time='07:22'))
+        self.assertEqual(created.status_code, 200)
+        try:
+            self.assertEqual([s['arrival_time'] for s in self.client.get(url).json],
+                             ['07:20', '07:22', '07:25', '07:30'])
+        finally:
+            self.client.delete(f"{url}/{created.json['id']}")
+
+    def test_schedule_rejects_missing_reversed_or_equal_times(self):
+        url = '/api/walking-bus-schedule'
+        previous = self.client.get(url).json
+        for start, end in [('07:40', '07:40'), ('07:41', '07:40'), ('', ''), ('07:40', None), ('7:aa', '08:00')]:
+            data = {**previous, 'sunday': dict(active=True, start=start, end=end)}
+            self.assertEqual(self.client.put(url, json=data).status_code, 400)
+        self.assertEqual(self.client.get(url).json, previous)
+        self.redis.publish.assert_not_called()
+
+    def test_weekday_changes_do_not_rewrite_finished_trip(self):
+        self.setup_order_stations()
+        today = self.now.date()
+        key = WEEKDAY_MAPPING[today.weekday()]
+        db.session.add(CalendarStatus(walking_bus_id=73, participant_id=201, date=today,
+                                      status=True, attendance=True, is_manual_override=False))
+        db.session.commit()
+        with patch('app.routes.participants.get_current_time', return_value=self.now.replace(hour=12)):
+            for pid in (201, 202):
+                self.assertEqual(self.client.put(f'/api/participants/{pid}', json={key: False}).status_code, 200)
+                entries = CalendarStatus.query.filter_by(participant_id=pid)
+                self.assertTrue(entries.filter_by(date=today).one().status)
+                self.assertFalse(entries.filter_by(date=today + timedelta(days=7)).one().status)
+        self.assertTrue(CalendarStatus.query.filter_by(participant_id=201, date=today).one().attendance)
+
+    def test_participant_edit_keeps_calendar_exceptions_and_station_order(self):
+        self.setup_order_stations()
+        today = self.now.date()
+        weekday = WEEKDAY_MAPPING[today.weekday()]
+        other_day = WEEKDAY_MAPPING[(today.weekday() + 1) % 7]
+        url = '/api/participants'
+        new = self.client.post(url, json={'name': 'Aaron', 'station_id': 74, weekday: False})
+        self.assertEqual(new.status_code, 200)
+        self.assertFalse(new.json['status_today'])
+        db.session.add(CalendarStatus(walking_bus_id=73, participant_id=201, date=today+timedelta(days=7),
+                                      status=True, is_manual_override=True))
+        db.session.commit()
+        data = {'name': 'A', 'previous_station_id': 74, 'station_id': 75, weekday: False, other_day: False}
+        self.redis.reset_mock()
+        self.assertEqual(self.client.put(url + '/201', json=data).status_code, 200)
+        self.redis.publish.assert_called_once()
+        self.assertEqual(self.client.put(url + '/201', json=data).status_code, 409)
+        states = {c.date: c.status for c in CalendarStatus.query.filter_by(participant_id=201)}
+        self.assertTrue(states[today+timedelta(days=7)])
+        self.assertFalse(states[today+timedelta(days=14)])
+        self.assertFalse(states[today+timedelta(days=1)])
+        people = {s['id']: [p['id'] for p in s['participants']] for s in self.client.get('/api/stations').json}
+        self.assertEqual(people[74], [202, 203, new.json['id']])
+        self.assertEqual(people[75], [204, 201])
+
     def test_participant_order(self):
         self.setup_order_stations()
         def ids(stations):

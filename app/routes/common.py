@@ -1,6 +1,7 @@
 """Bus-Kontext, gemeinsame Prüfungen und Veröffentlichung von Änderungen."""
 
 import json
+from datetime import time
 from os import environ
 
 from flask import current_app, session
@@ -30,7 +31,17 @@ def get_platform(user_agent):
 
 def lock_roster(bus_id):
     """Serialize membership and order changes until commit_bus_change commits."""
-    WalkingBus.query.filter_by(id=bus_id).with_for_update().first_or_404()
+    return WalkingBus.query.filter_by(id=bus_id).populate_existing().with_for_update().first_or_404()
+
+
+def parse_clock(value):
+    """Uhrzeit aus dem minutengenauen HTML-Zeitfeld."""
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ':':
+        return None
+    try:
+        return time.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def valid_ids(ids):
