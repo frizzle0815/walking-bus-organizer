@@ -1,3 +1,5 @@
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from flask import current_app
 import json
 import time
@@ -43,251 +45,264 @@ class PushService:
         self.vapid_claims_sub = VAPID_CONFIG['claims']['sub']
 
     @staticmethod
-    def valid_session():
+    def _session_conditions():
         now = datetime.now()
-        return AuthToken.query.filter(
+        return and_(
             AuthToken.walking_bus_id == PushSubscription.walking_bus_id,
             AuthToken.token_identifier == PushSubscription.token_identifier,
             AuthToken.is_active.is_(True),
             AuthToken.expires_at > now,
             db.func.coalesce(AuthToken.last_used, AuthToken.created_at) > now - INACTIVITY
-        ).exists()
+        )
+
+    @staticmethod
+    def valid_session():
+        return AuthToken.query.filter(PushService._session_conditions()).exists()
 
     def get_subscriptions(self):
         return PushSubscription.query.filter_by(
             walking_bus_id=self.walking_bus_id, is_active=True
         ).filter(self.valid_session()).all()
 
-    def send_notification(self, subscription, notification_data):
-        # Check again for queued tests and sessions that ended since scheduling.
-        if not PushSubscription.query.filter_by(
-            id=subscription.id, walking_bus_id=self.walking_bus_id, is_active=True
-        ).filter(self.valid_session()).first():
-            return False, "Keine aktive Registrierung", None
-        vapid_keys = get_or_generate_vapid_keys()
-        try:
-            vapid_claims = {
-                "sub": self.vapid_claims_sub,
-                "exp": int(time.time()) + 12 * 3600,
-                "aud": self._get_endpoint_origin(subscription.endpoint)
-            }
-            current_app.logger.info(f"[PUSH][CONFIG] VAPID claims configured: {vapid_claims}")
+    def _active_devices(self, ids):
+        # Scalar rows keep SQLAlchemy sessions out of the network threads.
+        rows = db.session.query(
+            PushSubscription.id, PushSubscription.token_identifier, PushSubscription.endpoint,
+            PushSubscription.p256dh, PushSubscription.auth, PushSubscription.participant_ids,
+            AuthToken.client_info
+        ).select_from(PushSubscription).join(AuthToken, self._session_conditions()).filter(
+            PushSubscription.id.in_(ids), PushSubscription.walking_bus_id == self.walking_bus_id,
+            PushSubscription.is_active.is_(True)
+        )
+        return {row.id: row for row in rows}
 
+    def _deliver(self, device, notification):
+        try:
             response = webpush(
                 subscription_info={
-                    "endpoint": subscription.endpoint,
-                    "keys": {
-                        "p256dh": subscription.p256dh,
-                        "auth": subscription.auth
-                    }
+                    'endpoint': device.endpoint,
+                    'keys': {'p256dh': device.p256dh, 'auth': device.auth}
                 },
-                data=json.dumps(notification_data),
-                vapid_private_key=vapid_keys['private_key'],
-                vapid_claims=vapid_claims,
+                data=json.dumps(notification),
+                vapid_private_key=VAPID_CONFIG['private_key'],
+                vapid_claims={
+                    'sub': self.vapid_claims_sub,
+                    'exp': int(time.time()) + 12 * 3600,
+                    'aud': self._get_endpoint_origin(device.endpoint)
+                },
                 timeout=10,
-                ttl=3000  # 50 Minuten in Sekunden
+                ttl=3000
             )
-
-            enhanced_notification_data = notification_data.copy()
-            current_token = subscription.get_current_auth_token()
-            enhanced_notification_data['subscription_info'] = {
-                'endpoint': subscription.endpoint,
-                'client_info': current_token.client_info if current_token else 'Unknown'
-            }
-            enhanced_notification_data['attempted_send'] = True
-
-            log_entry = PushNotificationLog(
-                walking_bus_id=self.walking_bus_id,
-                subscription_id=subscription.id,
-                status_code=response.status_code,
-                notification_type=enhanced_notification_data.get('data', {}).get('type'),
-                notification_data=enhanced_notification_data,
-                success=True
-            )
-            db.session.add(log_entry)
-            db.session.commit()
-            
-            current_app.logger.info(f"[PUSH][SUCCESS] Sent notification to endpoint: {subscription.endpoint}")
-            return True, None, None
-
+            return response.status_code, None
         except (WebPushException, RequestException, ValueError) as error:
             status = getattr(getattr(error, 'response', None), 'status_code', None)
-            message = str(error)[:500]
-            db.session.add(PushNotificationLog(
-                walking_bus_id=self.walking_bus_id,
-                subscription_id=subscription.id,
-                status_code=status,
-                error_message=message,
-                notification_type=notification_data.get('data', {}).get('type'),
-                notification_data=dict(notification_data, attempted_send=True),
-                success=False
-            ))
-            # Only a missing or expired endpoint invalidates a device.
-            if status in (404, 410):
-                PushSubscription.query.filter_by(
-                    id=subscription.id, endpoint=subscription.endpoint
-                ).update(dict(is_active=False, paused_at=get_current_time(),
-                              pause_reason=message, last_error_code=status))
-            db.session.commit()
-            return False, message, None
+            return status, str(error)[:500]
+
+    def _record_delivery(self, device, notification, status, error):
+        data = dict(notification, attempted_send=True)
+        if error is None:
+            data['subscription_info'] = {
+                'endpoint': device.endpoint, 'client_info': device.client_info
+            }
+        elif status in (404, 410):
+            # Do not pause a new registration if the device changed during delivery.
+            PushSubscription.query.filter_by(
+                id=device.id, walking_bus_id=self.walking_bus_id, endpoint=device.endpoint,
+                token_identifier=device.token_identifier, p256dh=device.p256dh, auth=device.auth
+            ).update(dict(is_active=False, paused_at=get_current_time(),
+                          pause_reason=error, last_error_code=status))
+        # A concurrent unsubscribe must not break the rest of the batch.
+        # Resolve the nullable foreign key as part of the INSERT.
+        subscription_id = db.session.query(PushSubscription.id).filter_by(
+            id=device.id, walking_bus_id=self.walking_bus_id,
+            token_identifier=device.token_identifier
+        ).scalar_subquery()
+        db.session.add(PushNotificationLog(
+            walking_bus_id=self.walking_bus_id, subscription_id=subscription_id,
+            status_code=status, error_message=error,
+            notification_type=data.get('data', {}).get('type'),
+            notification_data=data, success=error is None
+        ))
+
+    def send_notification(self, subscription, notification_data):
+        device = self._active_devices([subscription.id]).get(subscription.id)
+        if not device or device.token_identifier != subscription.token_identifier:
+            return False, "Keine aktive Registrierung", None
+        status, error = self._deliver(device, notification_data)
+        self._record_delivery(device, notification_data, status, error)
+        db.session.commit()
+        return error is None, error, None
 
     @staticmethod
     def cleanup_old_logs():
         """Delete push notification logs older than 7 days"""
         cutoff_date = datetime.now() - timedelta(days=7)
-        
+
         deleted_count = PushNotificationLog.query.filter(
             PushNotificationLog.timestamp < cutoff_date
         ).delete(synchronize_session=False)
-        
+
         db.session.commit()
         current_app.logger.info(f"[PUSH][CLEANUP] Deleted {deleted_count} old notification logs")
         return deleted_count
 
+    @staticmethod
+    def _reminder(participant, target_date, is_attending, bus_override, weather_info, daily_note):
+        if bus_override and not bus_override.is_active:
+            status_message = f"❌ Heute kein Walking Bus ❌\nGrund: {bus_override.reason}"
+        else:
+            base_message = (
+                f"{participant.name} ist für heute angemeldet ✅"
+                if is_attending
+                else f"{participant.name} ist für heute abgemeldet ❌"
+            )
+
+            message_parts = [base_message]
+
+            if weather_info and weather_info.precipitation is not None:
+                weather_message = "Es bleibt trocken ☀️"
+                if weather_info.precipitation > 0.5:
+                    weather_message = f"Starker Regen erwartet 🌧️ ({weather_info.precipitation:.2f}mm)"
+                elif weather_info.precipitation > 0:
+                    weather_message = f"Leichter Regen erwartet 🌦️ ({weather_info.precipitation:.2f}mm)"
+                message_parts.append(weather_message)
+
+            if daily_note:
+                message_parts.append(f"Hinweis: {daily_note.note}")
+
+            status_message = "\n".join(message_parts)
+
+        return {
+            'title': 'Walking Bus Erinnerung',
+            'body': status_message,
+            'data': {
+                'type': 'schedule_reminder',
+                'participantId': participant.id,
+                'participantName': participant.name,
+                'currentStatus': is_attending,
+                'date': target_date.isoformat()
+            },
+            'tag': f'schedule-reminder-{participant.id}-{int(time.time())}',
+            'actions': [
+                {
+                    'action': 'okay',
+                    'title': 'OK'
+                }
+            ] if bus_override and not bus_override.is_active else [
+                {
+                    'action': 'toggle_status',
+                    'title': 'Abmelden' if is_attending else 'Anmelden'
+                },
+                {
+                    'action': 'okay',
+                    'title': 'OK'
+                }
+            ],
+            'requireInteraction': True
+        }
+
     def prepare_schedule_notifications(self):
-        """Prepare and send individual schedule notifications for each participant"""
         target_date = get_current_date()
         weekday = WEEKDAY_MAPPING[target_date.weekday()]
         subscriptions = self.get_subscriptions()
-        results = []
+        ids = {pid for sub in subscriptions for pid in sub.participant_ids}
+        if not ids:
+            return {'notifications_sent': []}
 
-        for subscription in subscriptions:
-            participants = Participant.query.filter(
-                Participant.id.in_(subscription.participant_ids),
-                Participant.walking_bus_id == self.walking_bus_id
-            ).all()
+        def today(model):
+            return model.query.filter_by(walking_bus_id=self.walking_bus_id, date=target_date)
 
-            for participant in participants:
-                normally_attends = getattr(participant, weekday, True)
-                
-                # Create base log entry for each check
-                log_entry = PushNotificationLog(
-                    walking_bus_id=self.walking_bus_id,
-                    subscription_id=subscription.id,
-                    notification_type='schedule_reminder',
-                    success=True,
-                    status_code=200,
-                    notification_data={
-                        'participant_id': participant.id,
-                        'participant_name': participant.name,
-                        'attempted_send': False,
-                        'weekday': weekday,
-                        'normally_attends': normally_attends
-                    }
-                )
+        people = {person.id: person for person in Participant.query.filter(
+            Participant.id.in_(ids), Participant.walking_bus_id == self.walking_bus_id
+        )}
+        # Match the live view if legacy data contains duplicate entries.
+        statuses = {row.participant_id: row.status for row in today(CalendarStatus).filter(
+            CalendarStatus.participant_id.in_(ids)
+        ).order_by(CalendarStatus.id.desc())}
+        holiday = SchoolHoliday.query.filter(SchoolHoliday.start_date <= target_date,
+                                             SchoolHoliday.end_date >= target_date).first()
+        if not holiday:
+            override = today(WalkingBusOverride).first()
+            weather = today(WeatherCalculation).first()
+            note = today(DailyNote).first()
 
-                # Get calendar status
-                calendar_entry = CalendarStatus.query.filter_by(
-                    participant_id=participant.id,
-                    date=target_date,
-                    walking_bus_id=self.walking_bus_id
-                ).first()
-                
-                if not normally_attends and not (calendar_entry and calendar_entry.status):
-                    log_entry.notification_data['reason'] = f"Keine Teilnahme am {weekday}"
-                    db.session.add(log_entry)
-                    db.session.commit()
+        reminders = {}
+        pending = deque()
+        for sub in subscriptions:
+            messages = deque()
+            for pid in dict.fromkeys(sub.participant_ids):
+                person = people.get(pid)
+                if not person:
                     continue
-
-                is_attending = calendar_entry.status if calendar_entry else normally_attends
-                
-                # Get additional info
-                weather_info = WeatherCalculation.query.filter_by(
-                    walking_bus_id=self.walking_bus_id,
-                    date=target_date
-                ).first()
-
-                bus_override = WalkingBusOverride.query.filter_by(
-                    walking_bus_id=self.walking_bus_id,
-                    date=target_date
-                ).first()
-
-                daily_note = DailyNote.query.filter_by(
-                    walking_bus_id=self.walking_bus_id,
-                    date=target_date
-                ).first()
-
-                # Check for school holidays/vacation (no push notifications during vacation)
-                holiday = SchoolHoliday.query\
-                    .filter(SchoolHoliday.start_date <= target_date)\
-                    .filter(SchoolHoliday.end_date >= target_date)\
-                    .first()
-                
-                if holiday:
-                    # Skip push notifications during vacation/holidays
-                    log_entry.notification_data['reason'] = f"Keine Push-Benachrichtigung während {holiday.name}"
-                    log_entry.notification_data['holiday_name'] = holiday.name
-                    db.session.add(log_entry)
-                    db.session.commit()
-                    continue
-
-                # Build message
-                if bus_override and not bus_override.is_active:
-                    status_message = f"❌ Heute kein Walking Bus ❌\nGrund: {bus_override.reason}"
+                normal = getattr(person, weekday, True)
+                attending = statuses.get(pid, normal)
+                if not normal and not attending:
+                    reason = {'reason': f'Keine Teilnahme am {weekday}'}
+                elif holiday:
+                    reason = {'reason': f'Keine Push-Benachrichtigung während {holiday.name}',
+                              'holiday_name': holiday.name}
                 else:
-                    base_message = (
-                        f"{participant.name} ist für heute angemeldet ✅"
-                        if is_attending
-                        else f"{participant.name} ist für heute abgemeldet ❌"
-                    )
-                    
-                    message_parts = [base_message]
-                    
-                    if weather_info:
-                        weather_message = "Es bleibt trocken ☀️"
-                        if weather_info.precipitation > 0.5:
-                            weather_message = f"Starker Regen erwartet 🌧️ ({weather_info.precipitation:.2f}mm)"
-                        elif weather_info.precipitation > 0:
-                            weather_message = f"Leichter Regen erwartet 🌦️ ({weather_info.precipitation:.2f}mm)"
-                        message_parts.append(weather_message)
-                    
-                    if daily_note:
-                        message_parts.append(f"Hinweis: {daily_note.note}")
-                        
-                    status_message = "\n".join(message_parts)
+                    if pid not in reminders:
+                        reminders[pid] = self._reminder(person, target_date, attending, override, weather, note)
+                    messages.append(reminders[pid])
+                    continue
 
-                notification_data = {
-                    'title': 'Walking Bus Erinnerung',
-                    'body': status_message,
-                    'data': {
-                        'type': 'schedule_reminder',
-                        'participantId': participant.id,
-                        'participantName': participant.name,
-                        'currentStatus': is_attending,
-                        'date': target_date.isoformat()
-                    },
-                    'tag': f'schedule-reminder-{participant.id}-{int(time.time())}',
-                    'actions': [
-                        {
-                            'action': 'okay',
-                            'title': 'OK'
-                        }
-                    ] if bus_override and not bus_override.is_active else [
-                        {
-                            'action': 'toggle_status',
-                            'title': 'Abmelden' if is_attending else 'Anmelden'
-                        },
-                        {
-                            'action': 'okay',
-                            'title': 'OK'
-                        }
-                    ],
-                    'requireInteraction': True
-                }
+                db.session.add(PushNotificationLog(
+                    walking_bus_id=self.walking_bus_id, subscription_id=sub.id,
+                    notification_type='schedule_reminder', success=True, status_code=200,
+                    notification_data=dict(participant_id=pid, participant_name=person.name,
+                                           attempted_send=False, weekday=weekday,
+                                           normally_attends=normal, **reason)
+                ))
+            if messages:
+                pending.append((sub.id, sub.token_identifier, messages))
+        db.session.commit()
+        return {'notifications_sent': self._send_reminders(pending)}
 
-                success, error, _ = self.send_notification(subscription, notification_data)
-                results.append({
-                    'subscription_id': subscription.id,
-                    'participant': participant.name,
-                    'status': 'attending' if is_attending else 'not_attending',
-                    'success': success,
-                    'error': error
-                })
-
-                if not subscription.is_active:
-                    break
-
-        return {'notifications_sent': results}
+    def _send_reminders(self, pending):
+        # At most one message per device in flight. Recheck session and selection
+        # before each round, including after a failed or expired endpoint.
+        results = []
+        if not pending:
+            return results
+        workers = min(4, len(pending))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            while pending:
+                batch = [pending.popleft() for _ in range(min(workers, len(pending)))]
+                devices = self._active_devices([item[0] for item in batch])
+                deliveries = []
+                for sid, owner, messages in batch:
+                    device = devices.get(sid)
+                    if not device or device.token_identifier != owner:
+                        continue
+                    while messages:
+                        message = messages.popleft()
+                        if message['data']['participantId'] in device.participant_ids:
+                            deliveries.append((device, message, messages))
+                            break
+                # Release the DB connection before waiting for the push provider.
+                db.session.commit()
+                futures = [pool.submit(self._deliver, device, message)
+                           for device, message, _ in deliveries]
+                for (device, message, remaining), future in zip(deliveries, futures):
+                    try:
+                        status, error = future.result()
+                    except Exception as exc:
+                        current_app.logger.exception("Push-Versand für Abo %s fehlgeschlagen", device.id)
+                        status, error = None, str(exc)[:500]
+                    self._record_delivery(device, message, status, error)
+                    data = message['data']
+                    results.append({
+                        'subscription_id': device.id,
+                        'participant': data['participantName'],
+                        'status': 'attending' if data['currentStatus'] else 'not_attending',
+                        'success': error is None,
+                        'error': error
+                    })
+                    if remaining and status not in (404, 410):
+                        pending.append((device.id, device.token_identifier, remaining))
+                db.session.commit()
+        return results
 
     @staticmethod
     def cleanup_expired_subscriptions():
