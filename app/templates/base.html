@@ -478,79 +478,110 @@
 
   </style>
 <script>
-let authInitialized = false;
+// The push worker owns /static/. The read-only offline worker at / stays separate.
+let pushRegistration;
+const activatingWorkers = new WeakSet();
 
-async function checkVersion() {
-    console.log('[VERSION][START] Starting version check process');
+function requestActivation(worker) {
+    if (worker.state !== 'installed' || activatingWorkers.has(worker)) return;
+    activatingWorkers.add(worker);
+    worker.postMessage({type: 'SKIP_WAITING'});
+}
 
-    // 1. Register and update service worker
-    const registration = await navigator.serviceWorker.register('/static/service-worker.js');
-    console.log('[VERSION][REGISTER] Service worker registered');
-    
-    await registration.update();
-    console.log('[VERSION][UPDATE] Service worker update triggered');
-
-    // 2. Wait for any installing worker to activate
-    if (registration.installing) {
-        console.log('[VERSION][INSTALL] New service worker installing');
-        await new Promise(resolve => {
-            registration.installing.addEventListener('statechange', e => {
-                console.log(`[VERSION][STATE] Service worker state changed to: ${e.target.state}`);
-                if (e.target.state === 'activated') {
-                    console.log('[VERSION][ACTIVATE] Service worker activated');
-                    resolve();
-                }
-            });
+function registerServiceWorker() {
+    if (!pushRegistration) {
+        pushRegistration = activatePushWorker().catch(error => {
+            pushRegistration = null;
+            throw error;
         });
     }
+    return pushRegistration;
+}
 
-    // 3. Check version using MessageChannel
-    console.log('[VERSION][CHANNEL] Creating message channel');
-    const messageChannel = new MessageChannel();
-    
-    return new Promise((resolve) => {
-        messageChannel.port1.onmessage = (event) => {
-            console.log('[VERSION][MESSAGE] Received message:', event.data);
-            
-            if (event.data.type === 'VERSION_INFO') {
-                const storedVersion = localStorage.getItem('app_version');
-                console.log('[VERSION][STORED] Current stored version:', storedVersion);
-                console.log('[VERSION][NEW] New version:', event.data.version);
-                
-                if (registration.waiting) {
-                    console.log('[VERSION][WAITING] Found waiting service worker, sending SKIP_WAITING');
-                    registration.waiting.postMessage({type: 'SKIP_WAITING'});
-                }
+async function activatePushWorker() {
+    const registration = await navigator.serviceWorker.register('/static/service-worker.js');
+    registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        worker?.addEventListener('statechange', () => {
+            requestActivation(worker);
+        });
+    });
+    if (!registration.active || registration.active.state !== 'activated') {
+        await waitForActivation(registration.installing || registration.waiting || registration.active);
+    }
+    return registration;
+}
 
-                if (storedVersion && storedVersion !== event.data.version) {
-                    console.log('[VERSION][CHANGE] Version change detected');
-                    if (/iPad|iPhone|iPod/.test(navigator.userAgent)) {
-                        console.log('[VERSION][IOS] iOS device detected, handling special case');
-                        // showUpdateNotification(event.data.version);
-                        localStorage.setItem('app_version', event.data.version);
-                        reloadCorePagesforiOS();
-                    } else {
-                        console.log('[VERSION][OTHER] Non-iOS device, handling standard update');
-                        // showUpdateNotification(event.data.version);
-                        localStorage.setItem('app_version', event.data.version);
-                        reloadCorePagesforiOS();
-                    }
-                } else {
-                    console.log('[VERSION][FIRST] First installation or no version change');
-                    localStorage.setItem('app_version', event.data.version);
-                }
-            }
-            resolve();
-        };
-
-        console.log('[VERSION][CHECK] Sending version check message to service worker');
-        registration.active.postMessage(
-            { type: 'CHECK_VERSION' },
-            [messageChannel.port2]
-        );
+async function waitForActivation(worker) {
+    if (!worker) throw new Error('Kein Push-Worker vorhanden');
+    await new Promise((resolve, reject) => {
+        function finish(error) {
+            clearTimeout(timer);
+            worker.removeEventListener('statechange', check);
+            if (error) reject(error);
+            else resolve();
+        }
+        function check() {
+            requestActivation(worker);
+            if (worker.state === 'activated') finish();
+            if (worker.state === 'redundant') finish(new Error('Push-Worker nicht aktiviert'));
+        }
+        const timer = setTimeout(() => finish(new Error('Push-Worker antwortet nicht')), 10000);
+        worker.addEventListener('statechange', check);
+        check();
     });
 }
 
+function askWorker(worker, type) {
+    return new Promise((resolve, reject) => {
+        const channel = new MessageChannel();
+        function finish(data, error) {
+            clearTimeout(timer);
+            channel.port1.close();
+            if (error) reject(error);
+            else resolve(data);
+        }
+        const timer = setTimeout(() => finish(null, new Error('Zeitüberschreitung: ' + type)), 5000);
+        channel.port1.onmessage = event => finish(event.data);
+        try {
+            worker.postMessage({type}, [channel.port2]);
+        } catch (error) {
+            finish(null, error);
+        }
+    });
+}
+
+async function checkVersion(registration) {
+    try {
+        if (!registration.installing && !registration.waiting) await registration.update();
+        const next = registration.installing || registration.waiting;
+        if (next) await waitForActivation(next);
+    } catch (error) {
+        console.warn('Worker-Update fehlgeschlagen', error);
+    }
+    const message = await askWorker(registration.active, 'CHECK_VERSION');
+    if (message.type !== 'VERSION_INFO') return;
+    const previous = localStorage.getItem('app_version');
+    localStorage.setItem('app_version', message.version);
+    if (previous && previous !== message.version) await reloadCorePagesforiOS();
+}
+
+async function enablePeriodicSync(registration) {
+    if (!registration.periodicSync || !navigator.permissions) return;
+    const status = await navigator.permissions.query({name: 'periodic-background-sync'});
+    if (status.state === 'granted') {
+        await registration.periodicSync.register('keep-alive', {minInterval: 15 * 60 * 1000});
+    }
+}
+
+async function startPushWorker() {
+    if (!navigator.serviceWorker) return;
+    const registration = await registerServiceWorker();
+    // Optional browser features must not block login, navigation or the live view.
+    checkVersion(registration).catch(console.warn);
+    enablePeriodicSync(registration).catch(console.warn);
+    await updateNotificationIndicator();
+}
 
 function showUpdateNotification(version) {
     const toast = new bootstrap.Toast(document.getElementById('update-notification'), {
@@ -560,90 +591,6 @@ function showUpdateNotification(version) {
     versionBadge.textContent = version;
     toast.show();
 }
-
- // Service Worker registration
- async function registerServiceWorker() {
-    if ('serviceWorker' in navigator) {
-        try {
-            // 1. Wait for any existing service worker to be ready
-           
-            // 2. Register new service worker
-            const registration = await navigator.serviceWorker.register('/static/service-worker.js');
-            console.log('[BASE.HTML][CENTRAL] ServiceWorker registration successful');
-
-            // 3. Wait for activation if installing
-            if (registration.installing) {
-                await new Promise(resolve => {
-                    registration.installing.addEventListener('statechange', e => {
-                        if (e.target.state === 'activated') {
-                            console.log('[BASE.HTML][SW] Service Worker activated');
-                            resolve();
-                        }
-                    });
-                });
-            }
-
-            // 4. Setup periodic sync for Android
-            if ('periodicSync' in registration) {
-                const status = await navigator.permissions.query({
-                    name: 'periodic-background-sync'
-                });
-                
-                if (status.state === 'granted') {
-                    await registration.periodicSync.register('keep-alive', {
-                        minInterval: 15 * 60 * 1000 // 15 minutes
-                    });
-                    console.log('[BASE.HTML][SYNC] Periodic sync registered');
-                }
-            }
-
-            // 5. Send subscription check message
-            const messageChannel = new MessageChannel();
-            registration.active.postMessage({
-                type: 'CHECK_SUBSCRIPTION'
-            }, [messageChannel.port2]);
-            
-            // 6. Log state and check for updates
-            console.log('[BASE.HTML][UPDATE] Current service worker state:', registration.active ? 'active' : 'none');
-            console.log('[BASE.HTML][UPDATE] Checking for service worker updates...');
-            
-            try {
-                await registration.update();
-                console.log('[BASE.HTML][UPDATE] Update check completed - No new version found');
-            } catch (updateError) {
-                console.log('[BASE.HTML][UPDATE] Update check failed:', updateError);
-            }
-            
-            // 7. Setup update handling
-            registration.addEventListener('updatefound', () => {
-                console.log('[BASE.HTML][UPDATE] New service worker found and installing');
-                const newWorker = registration.installing;
-                
-                newWorker.addEventListener('statechange', () => {
-                    console.log('[BASE.HTML][UPDATE] Service worker state changed to:', newWorker.state);
-                    
-                    if (newWorker.state === 'installed') {
-                        if (navigator.serviceWorker.controller) {
-                            console.log('[BASE.HTML][UPDATE] New service worker installed and ready to take over');
-                            console.log('[BASE.HTML][UPDATE] Reloading page to activate new service worker');
-                            newWorker.postMessage({type: 'SKIP_WAITING'});
-                            console.log('[BASE.HTML][UPDATE] Sent SKIP_WAITING message to new worker');
-                        } else {
-                            console.log('[BASE.HTML][UPDATE] Service worker installed for the first time');
-                        }
-                    }
-                });
-            });
-            
-            return registration;
-        } catch (err) {
-            console.log('[BASE.HTML][CENTRAL] ServiceWorker registration failed:', err);
-            throw err; // Rethrow to handle in calling code
-        }
-    }
-    return null;
-}
-
 
  navigator.serviceWorker?.addEventListener('controllerchange', () => {
     console.log('[BASE.HTML][UPDATE] New service worker took control, reloading page');
@@ -783,16 +730,8 @@ if (installApp) {
  document.addEventListener('DOMContentLoaded', async () => {
      console.log('[BASE.HTML] fetchWithAuth available:', typeof window.fetchWithAuth);
 
-    // Register service worker
     if (window.location.pathname !== '/login') {
-        try {
-            console.log('[BASE.HTML][SW] Starting service worker registration...');
-            await registerServiceWorker();
-            await checkVersion();
-            console.log('[BASE.HTML][SW] Service worker registration complete');
-        } catch (error) {
-            console.log('[BASE.HTML] Service worker operations failed:', error);
-        }
+        startPushWorker().catch(console.warn);
     }
 
      if (window.location.pathname === '/login') {
@@ -852,13 +791,7 @@ if (installApp) {
          });
      }
 
-     // Hack for iOS before starting checkWithAuth
-     console.log('[BASE.HTML] DOM loaded, checking fetchWithAuth...');
-     while (!window.fetchWithAuth) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    console.log('[BASE.HTML] fetchWithAuth available, updating notification...');
-    await updateNotificationIndicator();
+     if (window.location.pathname === '/login') updateNotificationIndicator();
  });
 
 function SSE_updateTimeDisplay(time) {
@@ -929,83 +862,19 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 
+let indicatorRequest = 0;
 async function updateNotificationIndicator() {
-    console.log('[BASE.HTML][SUB] Function called');
     const indicator = document.querySelector('.notification-indicator');
-    
-    if (!indicator) return;
-    indicator.classList.add('disabled');
-
-    if ('serviceWorker' in navigator) {
-        try {
-            console.log('[BASE.HTML][SUB] Starting registration...');
-            
-            // Check if we already have an active service worker
-            const existingRegistration = await navigator.serviceWorker.getRegistration('/static/');
-            let registration;
-            
-            if (existingRegistration?.active && existingRegistration.scope === location.origin + '/static/') {
-                console.log('[BASE.HTML][SUB] Using existing active service worker');
-                registration = existingRegistration;
-            } else {
-                // Only register new if needed
-                console.log('[BASE.HTML][SUB] Registering new service worker...');
-                registration = await navigator.serviceWorker.register('/static/service-worker.js');
-                
-                if (registration.installing) {
-                    console.log('[BASE.HTML][SUB] Waiting for installation...');
-                    await new Promise(resolve => {
-                        registration.installing.addEventListener('statechange', e => {
-                            console.log('[BASE.HTML][SUB] Worker state:', e.target.state);
-                            if (e.target.state === 'activated') {
-                                console.log('[BASE.HTML][SUB] Service Worker activated');
-                                resolve();
-                            }
-                        });
-                    });
-                }
-            }
-
-            if (!registration.active) {
-                console.log('[BASE.HTML][SUB] No active service worker found');
-                return;
-            }
-
-            console.log('[BASE.HTML][SUB] Creating message channel...');
-            const messageChannel = new MessageChannel();
-            
-            const subscriptionCheck = new Promise((resolve) => {
-                messageChannel.port1.onmessage = (event) => {
-                    console.log('[BASE.HTML][SUB] Received subscription status:', event.data);
-                    resolve(event.data.hasSubscription);
-                };
-            });
-
-            console.log('[BASE.HTML][SUB] Sending check message...');
-            registration.active.postMessage(
-                { type: 'CHECK_SUBSCRIPTION' },
-                [messageChannel.port2]
-            );
-
-            const hasSubscription = await Promise.race([
-                subscriptionCheck,
-                new Promise((_, reject) => 
-                    setTimeout(() => reject('Timeout'), 5000)
-                )
-            ]);
-            
-            if (hasSubscription) {
-                indicator.classList.remove('disabled');
-            }
-
-        } catch (error) {
-            console.log('[BASE.HTML][SUB] Error checking notification status:', error);
-        }
+    if (!indicator || !navigator.serviceWorker) return;
+    const request = ++indicatorRequest;
+    try {
+        const registration = await registerServiceWorker();
+        const result = await askWorker(registration.active, 'CHECK_SUBSCRIPTION');
+        if (request === indicatorRequest) indicator.classList.toggle('disabled', !result.hasSubscription);
+    } catch (error) {
+        console.warn('Push-Status nicht verfügbar', error);
     }
 }
-
-
-
 
 async function reloadCorePagesforiOS() {
     const pagesToReload = [

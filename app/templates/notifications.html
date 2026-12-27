@@ -179,7 +179,7 @@ class NotificationManager {
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
             throw new Error('Push wird nicht unterstützt');
         }
-        this.registration = await navigator.serviceWorker.register('/static/service-worker.js');
+        this.registration = await registerServiceWorker();
         const response = await fetchWithAuth('/api/notifications/vapid-key');
         if (!response?.ok) throw new Error('Push-Schlüssel fehlt');
         this.publicKey = await response.text();
