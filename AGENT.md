@@ -5,7 +5,7 @@
 - **Docker**: `docker-compose up`  
 - **Migrations**: `flask db migrate -m "(what changed)"`  
 - **Database**: `flask db upgrade` (migrations)
-- **No dedicated test suite found** - mainly manual testing through web interface
+- Run `python -m unittest discover -s tests` and `node --test tests/*.test.js`. For PostgreSQL tests, set `TEST_TOKEN_DB` to an empty, disposable test database.
 
 ## Architecture
 - **Flask web app** with PostgreSQL database, Redis cache, and scheduler service
@@ -30,3 +30,13 @@
 - Weather integration and holiday detection
 - Push notifications for mobile devices
 - Mobile first strategy
+
+## Documentation
+- Limit routine additions to `README.md` to new environment variables relevant to users. Use the existing configuration table.
+- Keep technical explanations and maintenance notes in `AGENT.md`.
+
+## Maintenance
+- Keep the dashboard read-only until the snapshot and SSE stream agree. Disable proxy buffering for `/stream`. Preserve the offline view and PWA login on reconnect.
+- The scheduler handles weather and holidays. Manual and scheduled weather requests share the Redis rate limit. Calendar requests read from the database.
+- The large calendar starts with 12 months and appends one month per request. OpenHolidays covers 24 months plus the previous month for overlapping holidays.
+- Cleanup runs at startup and daily at 03:00 Europe/Berlin. Keep bus overrides, notes and holidays through the end of their last applicable month. Participation, attendance, weather and individual companion assignments expire daily. Keep open-ended schedules.
