@@ -156,15 +156,6 @@ def get_current_date():
     return get_current_time().date()
 
 
-class RequestFormatter(logging.Formatter):
-    def format(self, record):
-        if request:
-            record.client_ip = request.headers.get('X-Forwarded-For', '').split(',')[0].strip() or request.remote_addr
-        else:
-            record.client_ip = '-'
-        return f"[{self.formatTime(record)}] [{record.client_ip}] {record.getMessage()}"
-
-
 def create_app():
     app = Flask(__name__)
 

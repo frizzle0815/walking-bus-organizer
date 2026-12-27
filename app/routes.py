@@ -28,9 +28,9 @@ from .auth import (
     record_attempt, get_remaining_lockout_time, 
     get_consistent_hash, login_attempts, 
     MAX_ATTEMPTS, LOCKOUT_TIME, generate_temp_token, 
-    temp_login, get_active_temp_tokens, create_auth_token,
+    get_active_temp_tokens, create_auth_token,
     TOKEN_VALIDITY_MINUTES,
-    token_usable, valid_until, generate_pwa_temp_token,
+    token_usable, valid_until,
     record_activity, cleanup_expired_tokens,
     cleanup_expired_auth_tokens, cleanup_old_tokens
 )
@@ -2325,59 +2325,6 @@ def validate_token():
         
     except jwt.InvalidTokenError:
         return jsonify({"success": False})
-
-# @bp.route('/static/manifest.json')
-# def manifest():
-#     return send_from_directory('static', 'manifest.json')
-
-
-# @bp.route('/api/manifest')
-# @require_auth
-# def auth_manifest():
-#     token = request.headers.get('Authorization', '').replace('Bearer ', '')
-#     if not token and 'auth_token' in session:
-#         token = session['auth_token']
-    
-#     auth_token = AuthToken.query.filter_by(id=token).first()
-    
-#     # Load base manifest
-#     manifest_path = os.path.join(current_app.static_folder, 'manifest.json')
-#     with open(manifest_path, 'r') as f:
-#         manifest_data = json.load(f)
-    
-#     if not auth_token.is_pwa_installed:
-#         current_app.logger.info(f"[MANIFEST] Generating manifest for non-installed PWA. Token identifier: {auth_token.token_identifier}")
-        
-#         existing_token = TempToken.query.filter_by(
-#             token_identifier=auth_token.token_identifier,
-#             is_pwa_token=True
-#         ).first()
-        
-#         if existing_token:
-#             current_app.logger.info(f"[MANIFEST] Found existing PWA token: {existing_token.id}")
-#             existing_token.expiry = datetime.now() + timedelta(minutes=5)
-#             db.session.commit()
-#             token = existing_token.id
-#         else:
-#             current_app.logger.info("[MANIFEST] No existing token found, generating new one")
-#             token = generate_pwa_temp_token(auth_token)
-            
-#         start_url = url_for('main.temp_login_route', token=token, _external=True)
-#         manifest_data["start_url"] = start_url
-        
-#         for icon in manifest_data["icons"]:
-#             icon["src"] = url_for('static',
-#                                 filename=icon["src"].replace('/static/', ''),
-#                                 _external=True)
-                                
-#         # Write modified manifest back to file
-#         with open(manifest_path, 'w') as f:
-#             json.dump(manifest_data, f, indent=2)
-            
-#         current_app.logger.info(f"[MANIFEST] Updated manifest file with new start_url: {start_url}")
-    
-#     return jsonify({"success": True})
-
 
 
 def check_walking_bus_day_base(date, include_reason=False, walking_bus_id=None):

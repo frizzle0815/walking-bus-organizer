@@ -428,48 +428,6 @@ def get_active_temp_tokens():
     }
 
 
-def temp_login(token):
-    try:
-        token_data = TempToken.query.get(token)
-        if not token_data:
-            return jsonify({"error": "Ungültiger Login Link"}), 401
-        
-        if datetime.now() > token_data.expiry:
-            db.session.delete(token_data)
-            db.session.commit()
-            return jsonify({"error": "Der Login Link ist bereits abgelaufen"}), 401
-        
-        # Get user agent info from request
-        user_agent = request.headers.get('User-Agent', 'Unknown')
-        
-        # Create detailed client info string
-        client_info = f"Created from temp token: {token} | User-Agent: {user_agent}"
-        
-        # Create proper auth token with database record
-        auth_result = create_auth_token(
-            walking_bus_id=token_data.walking_bus_id,
-            walking_bus_name=token_data.walking_bus_name,
-            bus_password_hash=token_data.bus_password_hash,
-            client_info=client_info
-        )
-        
-        response = jsonify({
-            "success": True,
-            "auth_token": auth_result['token'],
-            "redirect_url": "/"
-        })
-        
-        # Set cookie with auth token
-        cookie_settings = auth_result['cookie_settings']
-        response.set_cookie(**cookie_settings)
-        
-        return response
-        
-    except Exception as e:
-        current_app.logger.error(f"[TEMP-TOKEN] Temp login error: {str(e)}")
-        return jsonify({"error": "Ungültiger Login Link"}), 401
-
-
 # Temp Token 
 def cleanup_expired_tokens():
     """Remove expired temporary tokens from database"""
@@ -510,32 +468,3 @@ def cleanup_expired_auth_tokens():
     }, synchronize_session=False)
     db.session.commit()
     return count
-
-
-def generate_pwa_temp_token(auth_token):
-    cleanup_expired_tokens()
-
-    # Get bus config from environment
-    buses_env = os.environ.get('WALKING_BUSES', '').strip()
-    bus_configs = dict(
-        (int(b.split(':')[0]), get_consistent_hash(b.split(':')[2]))
-        for b in buses_env.split(',')
-        if len(b.split(':')) == 3
-    )
-    
-    # Get hash for this bus
-    bus_password_hash = bus_configs[auth_token.walking_bus_id]
-    
-    new_token = TempToken(
-        id=generate_short_token(),
-        expiry=datetime.now() + timedelta(minutes=5),
-        walking_bus_id=auth_token.walking_bus_id,
-        walking_bus_name=auth_token.walking_bus.name,
-        bus_password_hash=bus_password_hash,  # From bus configs
-        created_by=auth_token.walking_bus_id,
-        is_pwa_token=True,
-        token_identifier=auth_token.token_identifier
-    )
-    db.session.add(new_token)
-    db.session.commit()
-    return new_token.id

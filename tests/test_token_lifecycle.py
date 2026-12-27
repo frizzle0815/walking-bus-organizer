@@ -80,6 +80,23 @@ class TokenLifecycle(unittest.TestCase):
         self.assertIsNone(new.renewed_from)
         self.assertTrue(auth.token_usable(new))
 
+    def test_share_link_can_be_reused_until_revoked(self):
+        response = self.client.get('/api/generate-temp-token')
+        self.assertEqual(response.status_code, 200)
+        link = response.json['share_url']
+        self.assertTrue(response.json['qr_code'])
+        headers = {'Accept': 'application/json'}
+        for _ in range(2):
+            guest = self.app.test_client()
+            self.assertTrue(guest.get(link, headers=headers).json['success'])
+            self.assertTrue(guest.get('/api/check-auth-cookie').json['authenticated'])
+            self.assertEqual(guest.get('/logout').status_code, 200)
+            self.assertFalse(guest.get('/api/check-auth-cookie').json['authenticated'])
+
+        revoked = self.client.delete('/api/temp-token/' + response.json['token'])
+        self.assertEqual(revoked.status_code, 200)
+        self.assertEqual(self.app.test_client().get(link, headers=headers).status_code, 401)
+
     def test_pwa(self):
         browser = 'testpwa'
         response = self.client.post('/api/pwa-setup', json={'browser_token': browser})
