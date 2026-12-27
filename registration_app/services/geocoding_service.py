@@ -78,47 +78,6 @@ class GeocodingService:
             self.logger.error(f"Geocoding-Fehler: {str(e)}")
             return None, None, "Ein unerwarteter Fehler ist aufgetreten. Bitte versuchen Sie es erneut."
     
-    def reverse_geocode(self, lat: float, lon: float) -> Optional[str]:
-        """
-        Reverse Geocoding - Koordinaten zu Adresse
-        
-        Args:
-            lat: Breitengrad
-            lon: Längengrad
-            
-        Returns:
-            Adresse als String oder None
-        """
-        try:
-            params = {
-                'lat': lat,
-                'lon': lon,
-                'format': 'json',
-                'addressdetails': 1
-            }
-            
-            headers = {
-                'User-Agent': 'WalkingBusOrganizer/1.0 (registration-app)'
-            }
-            
-            response = requests.get(
-                f"{self.base_url}/reverse",
-                params=params,
-                headers=headers,
-                timeout=5
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                return data.get('display_name')
-            else:
-                self.logger.error(f"Reverse Geocoding-API Fehler: {response.status_code}")
-                return None
-                
-        except Exception as e:
-            self.logger.error(f"Reverse Geocoding-Fehler: {str(e)}")
-            return None
-    
     def calculate_distance(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         """
         Berechnet die Entfernung zwischen zwei Koordinaten in Kilometern (Haversine-Formel)
