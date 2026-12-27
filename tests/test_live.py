@@ -471,6 +471,59 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(CalendarStatus.query.filter_by(participant_id=102).count(), 1)
         self.redis.publish.assert_called_once()
 
+    def test_schedule_survives_redis_outage(self):
+        from redis.exceptions import ConnectionError as RedisConnectionError
+        from app import scheduler_worker as worker
+        from app.models import SchedulerJob
+        url = '/api/walking-bus-schedule'
+        previous = self.client.get(url).json
+        changed = {**previous, 'monday': dict(active=True, start='07:22', end='08:30')}
+        self.redis.publish.side_effect = RedisConnectionError('offline')
+        try:
+            with self.assertLogs(self.app.logger, level='WARNING'):
+                result = self.client.put(url, json=changed)
+            self.assertEqual(result.status_code, 200)
+            self.assertTrue(result.json['scheduler_pending'])
+            self.assertEqual(self.client.get(url).json['monday'], changed['monday'])
+
+            # A missed Redis message must not leave the old notification time in place.
+            with patch.object(worker, 'scheduler') as jobs:
+                jobs.add_job.return_value.next_run_time = self.now
+                known = {}
+                worker.sync_schedules(self.app, known)
+                monday = next(call.kwargs for call in jobs.add_job.call_args_list
+                              if call.kwargs['id'] == 'notify_bus_73_monday')
+                self.assertEqual((monday['hour'], monday['minute']), (6, 27))
+                jobs.reset_mock()
+                worker.sync_schedules(self.app, known)
+                jobs.add_job.assert_not_called()
+        finally:
+            self.redis.publish.side_effect = None
+            self.redis.publish.return_value = 1
+            self.client.put(url, json=previous)
+            SchedulerJob.query.filter_by(walking_bus_id=73).delete()
+            db.session.commit()
+
+    def test_redis_disconnect_and_recovery(self):
+        from redis.exceptions import ConnectionError as RedisConnectionError
+        from app import scheduler_worker as worker
+        self.redis.pubsub.side_effect = RedisConnectionError('offline')
+        with self.assertLogs(self.app.logger, level='WARNING'):
+            response = self.client.get('/stream', buffered=True)
+        self.assertIn(b'retry:', response.data)
+        self.assertNotIn(b'ready', response.data)
+
+        with patch.object(worker, 'redis_client') as redis, patch.object(worker, 'sync_schedules') as sync, \
+                patch.object(worker.time, 'sleep') as sleep:
+            stream = redis.pubsub.return_value.__enter__.return_value
+            stream.subscribe.side_effect = [RedisConnectionError('offline'), None]
+            stream.get_message.side_effect = [dict(type='message', channel=b'schedule_updates'), KeyboardInterrupt]
+            with self.assertRaises(KeyboardInterrupt):
+                worker.listen_for_updates(self.app)
+            self.assertEqual(stream.subscribe.call_count, 2)
+            sleep.assert_called_once_with(1)
+            self.assertEqual(sync.call_count, 3)  # outage, reconnect and schedule update
+
     def test_stream_and_failed_publish(self):
         self.assertEqual(self.app.test_client().get('/stream').status_code, 401)
         self.redis.publish.side_effect = ConnectionError

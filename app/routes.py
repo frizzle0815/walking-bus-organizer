@@ -41,6 +41,7 @@ from os import environ
 from .init_buses import init_walking_buses
 from . import redis_client
 from pywebpush import webpush, WebPushException
+from redis.exceptions import RedisError
 from uuid import uuid4
 from urllib.parse import urlparse
 
@@ -1578,17 +1579,14 @@ def test_notification():
 
     # Store in Redis for scheduler
     job_key = f'test_notification:{walking_bus_id}:{uuid4()}'
-    redis_client.setex(
-        job_key,
-        300,  # 5 minutes TTL
-        json.dumps(job_data)
-    )
-
-    # Notify scheduler
-    listeners = redis_client.publish('test_notification_requests', json.dumps({
-        'type': 'new_test_notification',
-        'job_key': job_key
-    }))
+    try:
+        redis_client.setex(job_key, 300, json.dumps(job_data))
+        listeners = redis_client.publish('test_notification_requests', json.dumps({
+            'type': 'new_test_notification', 'job_key': job_key
+        }))
+    except (RedisError, OSError):
+        current_app.logger.warning("Redis für Testbenachrichtigung nicht erreichbar")
+        return jsonify(error="Scheduler nicht erreichbar"), 503
 
     if not listeners:
         return jsonify(error="Scheduler nicht erreichbar"), 503
@@ -1928,12 +1926,15 @@ def update_schedule():
     commit_bus_change(walking_bus_id)
     current_app.logger.info(f"[SCHEDULE] Schedule update completed for bus {walking_bus_id}")
     
-    # Notify scheduler service via Redis
-    redis_client.publish('schedule_updates', json.dumps({
-        'bus_id': walking_bus_id
-    }))
-    
-    return jsonify({"success": True})
+    # The committed schedule is authoritative. Redis only speeds up the
+    # scheduler's regular reconciliation with the database.
+    try:
+        listeners = redis_client.publish('schedule_updates', json.dumps({'bus_id': walking_bus_id}))
+    except (RedisError, OSError):
+        listeners = 0
+    if not listeners:
+        current_app.logger.warning("Fahrplan gespeichert, Scheduler-Abgleich steht aus")
+    return jsonify(success=True, scheduler_pending=not listeners)
 
 
 @bp.route("/api/calendar-status", methods=["POST"])
@@ -2076,6 +2077,15 @@ def stream():
         return f"data: {json.dumps(data)}\n\n"
 
     def event_stream():
+        try:
+            yield from redis_events()
+        except (RedisError, OSError):
+            # End the stream without a ready signal. The client keeps the
+            # snapshot read-only and reconnects with backoff.
+            app.logger.warning("Live-Verbindung zu Redis unterbrochen")
+            yield "retry: 3000\n\n"
+
+    def redis_events():
         with redis_client.pubsub() as pubsub:
             pubsub.subscribe(channel, 'weather_updates')
             # Only mark ready after Redis acknowledged both subscriptions.

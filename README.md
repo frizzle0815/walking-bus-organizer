@@ -198,6 +198,8 @@ Beim Öffnen und bei der Rückkehr zur App startet die Live-Verbindung parallel 
 
 Der Reverse Proxy muss die Antworten von `/stream` ohne Pufferung weiterreichen. Der Server sendet alle zehn Sekunden ein Lebenszeichen. Nach zwanzig Sekunden ohne Signal sperrt die App Änderungen und verbindet sich erneut.
 
+Bei einem Redis-Ausfall bleibt die Startseite im Lesemodus. Der Scheduler gleicht die Zeiten für Benachrichtigungen beim Wiederverbinden und einmal pro Minute mit PostgreSQL ab. So übernimmt er gespeicherte Fahrplanänderungen auch dann, wenn die direkte Meldung ausbleibt. Während des Ausfalls können Push-Nachrichten ausfallen.
+
 Der Scheduler prüft beim Start und danach jede Minute, ob der nächste Abruf der [OpenWeather One Call API 3.0](https://openweathermap.org/api/one-call-3) fällig ist. Bei zehn Minuten Abstand sind das bis zu 144 Abrufe pro Tag und Installation für alle Busse zusammen. Der manuelle Abruf teilt sich das Limit über Redis. Bei gemeinsamem API-Schlüssel zählen die Abrufe aus Test- und Live-Umgebung zusammen. Ohne Schlüssel bleibt der Wetterdienst aus.
 
 

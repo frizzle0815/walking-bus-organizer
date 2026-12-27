@@ -10,6 +10,8 @@ import subprocess
 from logging.handlers import RotatingFileHandler
 from zoneinfo import ZoneInfo
 from redis import Redis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from pywebpush import webpush, WebPushException
 import json
 import base64
@@ -27,7 +29,9 @@ DEFAULT_TIMEZONE = 'Europe/Berlin'
 DEFAULT_REDIS_URL = 'redis://localhost:6379'
 timezone_name = os.getenv('APP_TIMEZONE', DEFAULT_TIMEZONE)
 redis_url = os.getenv('REDIS_URL', DEFAULT_REDIS_URL)
-redis_client = Redis.from_url(redis_url)
+# Never hold up an already committed change for repeated Redis retries.
+redis_client = Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=2,
+                              retry=Retry(NoBackoff(), 0), health_check_interval=30)
 
 try:
     TIMEZONE = ZoneInfo(timezone_name)

@@ -1,5 +1,5 @@
-from app import create_app, db
-from app.models import WalkingBus, WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
+from app import create_app, db, redis_client, WEEKDAY_MAPPING
+from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
 from app.services.push_service import PushService
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
@@ -11,7 +11,8 @@ from app.services.holiday_service import HolidayService
 import time
 import pytz
 import logging
-from redis import Redis
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 import json
 import os
 
@@ -22,9 +23,6 @@ logger = logging.getLogger('scheduler')
 if logger.handlers:
     logger.handlers = []
 logger.addHandler(logging.StreamHandler())
-
-redis_url = os.environ.get('REDIS_URL')
-redis_client = Redis.from_url(redis_url)
 
 # Global scheduler instance
 scheduler = None
@@ -64,7 +62,6 @@ def init_scheduler(app):
     if scheduler is None:
         logger.info("Initializing scheduler...")
         database_url = os.environ.get('DATABASE_URL')
-        logger.info(f"Using database: {database_url}")
         
         jobstores = {
             'default': SQLAlchemyJobStore(url=database_url)
@@ -108,172 +105,96 @@ def init_scheduler(app):
     return scheduler
 
 
-def init_redis_listener(app):
-    """Initialize Redis listener for schedule changes"""
-    logger.info(f"Initializing Redis listener with URL: {redis_url}")
-    
-    pubsub = redis_client.pubsub()
-    pubsub.subscribe('schedule_updates', 'test_notification_requests')
-    return pubsub
-
-
-def initialize_all_schedules():
-    """Load and initialize all existing schedules on startup"""
-    with app.app_context():
-        buses = WalkingBus.query.all()
-        for bus in buses:
-            update_walking_bus_notifications(app, bus.id)
-
-
-def handle_schedule_change(app, data):
-    """Process schedule change notification"""
-    try:
-        bus_id = data['bus_id']
-        logger.info(f"[REDIS] Received schedule update for bus {bus_id}")
-        update_walking_bus_notifications(app, bus_id)
-    except Exception as e:
-        logger.error(f"[REDIS] Error handling schedule change: {e}")
-
-
-def update_walking_bus_notifications(app, walking_bus_id=None):
-    """Update notification schedules for walking buses with concurrency control"""
-    lock_key = f"schedule_update_lock_{walking_bus_id or 'all'}"
-    logger.info(f"[SCHEDULER] Starting update_walking_bus_notifications with walking_bus_id: {walking_bus_id}")
-
+def sync_schedules(app, known):
+    """Single scheduler loop. Reconcile missed Pub/Sub events using PostgreSQL."""
     with app.app_context():
         try:
-            # Try to acquire lock with 5 minute timeout
-            if not redis_client.set(lock_key, "1", ex=300, nx=True):
-                logger.info(f"[SCHEDULER] Schedule update already in progress for bus {walking_bus_id}")
-                return
-
-            # Query buses with optional filter
-            query = WalkingBus.query
-            if walking_bus_id:
-                query = query.filter_by(id=walking_bus_id)
-            buses = query.all()
-
-            for bus in buses:
-                try:
-                    logger.info(f"[SCHEDULER] Processing bus {bus.id} ({bus.name})")
-                    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus.id).first()
-                    
-                    if not schedule:
-                        logger.warning(f"[SCHEDULER] No schedule found for bus {bus.id}, skipping")
+            schedules = WalkingBusSchedule.query.all()
+        except SQLAlchemyError:
+            logger.exception("Fahrpläne nicht abrufbar. Erneuter Abgleich in einer Minute.")
+            return
+        for schedule in schedules:
+            bus_id = schedule.walking_bus_id
+            starts = {day: getattr(schedule, f'{day}_start') if getattr(schedule, day) else None
+                      for day in WEEKDAY_MAPPING.values()}
+            if known.get(bus_id) == starts:
+                continue
+            try:
+                for day, start in starts.items():
+                    job_id = f'notify_bus_{bus_id}_{day}'
+                    if not start:
+                        try:
+                            scheduler.remove_job(job_id)
+                        except JobLookupError:
+                            pass
+                        SchedulerJob.query.filter_by(job_id=job_id).delete()
                         continue
 
-                    weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 
-                               'friday', 'saturday', 'sunday']
-                    
-                    for day in weekdays:
-                        job_id = f'notify_bus_{bus.id}_{day}'
-                        
-                        # Handle inactive days
-                        if not getattr(schedule, day):
-                            try:
-                                scheduler.remove_job(job_id)
-                                SchedulerJob.query.filter_by(job_id=job_id).delete()
-                            except Exception as e:
-                                logger.debug(f"[SCHEDULER] No job to remove for {job_id}: {str(e)}")
-                            continue
-                            
-                        start_time = getattr(schedule, f"{day}_start")
-                        if not start_time:
-                            continue
-                            
-                        notification_time = (
-                            datetime.combine(datetime.today(), start_time) - 
-                            timedelta(minutes=55)
-                        ).time()
-                        
-                        # Create or update job
+                    reminder = datetime.combine(datetime.today(), start) - timedelta(minutes=55)
+                    job = scheduler.add_job(
+                        send_walking_bus_notifications, 'cron', day_of_week=day[:3],
+                        hour=reminder.hour, minute=reminder.minute, args=[bus_id],
+                        id=job_id, replace_existing=True
+                    )
+                    record = SchedulerJob.query.filter_by(job_id=job_id).first()
+                    if not record:
+                        record = SchedulerJob(walking_bus_id=bus_id, job_id=job_id,
+                                              job_type='walking_bus_notification')
+                        db.session.add(record)
+                    record.next_run_time = job.next_run_time
+                db.session.commit()
+                known[bus_id] = starts
+            except Exception:
+                db.session.rollback()
+                known.pop(bus_id, None)
+                logger.exception("Fahrplan für Bus %s konnte nicht abgeglichen werden", bus_id)
+
+
+def listen_for_updates(app):
+    # The maintenance jobs run independently, even during a Redis outage.
+    known = {}
+    next_check = 0
+    delay = 1
+    while True:
+        try:
+            with redis_client.pubsub() as pubsub:
+                pubsub.subscribe('schedule_updates', 'test_notification_requests')
+                next_check = 0  # Re-read the DB after each reconnect.
+                while True:
+                    if time.monotonic() >= next_check:
+                        sync_schedules(app, known)
+                        next_check = time.monotonic() + 60
+                    message = pubsub.get_message(timeout=min(10, max(0, next_check - time.monotonic())))
+                    delay = 1
+                    if not message or message['type'] != 'message':
+                        continue
+                    if message['channel'] == b'schedule_updates':
+                        next_check = 0
+                    elif message['channel'] == b'test_notification_requests':
                         try:
-                            job = scheduler.add_job(
-                                send_walking_bus_notifications,
-                                'cron',
-                                day_of_week=day[:3],
-                                hour=notification_time.hour,
-                                minute=notification_time.minute,
-                                args=[bus.id],
-                                id=job_id,
-                                replace_existing=True
-                            )
-                            
-                            # Update database record if scheduler is running
-                            if scheduler.running:
-                                scheduler_job = SchedulerJob.query.filter_by(job_id=job_id).first()
-                                if not scheduler_job:
-                                    scheduler_job = SchedulerJob(
-                                        walking_bus_id=bus.id,
-                                        job_id=job_id,
-                                        job_type='walking_bus_notification',
-                                        next_run_time=job.next_run_time
-                                    )
-                                    db.session.add(scheduler_job)
-                                else:
-                                    scheduler_job.next_run_time = job.next_run_time
-                                    
-                        except Exception as e:
-                            logger.error(f"[SCHEDULER] Failed to update job {job_id}: {str(e)}")
-                            continue
-                    
-                    # Commit changes for each bus
-                    db.session.commit()
-                    
-                except Exception as e:
-                    logger.error(f"[SCHEDULER] Error processing bus {bus.id}: {str(e)}")
-                    db.session.rollback()
-                    continue
-
-            logger.info("[SCHEDULER] Finished update_walking_bus_notifications successfully")
-            
-        except Exception as e:
-            logger.error(f"[SCHEDULER] Critical error in update_walking_bus_notifications: {str(e)}")
-            db.session.rollback()
-            raise
-            
-        finally:
-            # Always clean up the lock
-            redis_client.delete(lock_key)
-            
-            # Ensure session is cleaned up
-            try:
-                db.session.remove()
-            except Exception as e:
-                logger.error(f"[SCHEDULER] Error cleaning up session: {str(e)}")
-
+                            handle_test_notification(app, json.loads(message['data'])['job_key'])
+                        except (KeyError, ValueError, TypeError):
+                            logger.warning("Ungültige Testbenachrichtigung verworfen")
+        except (RedisError, OSError):
+            logger.warning("Redis nicht erreichbar, neuer Versuch in %s Sekunden", delay)
+            if time.monotonic() >= next_check:
+                sync_schedules(app, known)
+                next_check = time.monotonic() + 60
+            time.sleep(min(delay, max(0, next_check - time.monotonic())))
+            delay = min(delay * 2, 30)
 
 
 def send_walking_bus_notifications(bus_id):
-    """Execute notifications for a specific walking bus"""
-    logger.info(f"[SCHEDULER] Starting notifications for bus {bus_id}")
-    
-    # Create lock key specific to this bus
-    lock_key = f"walking_bus_lock_{bus_id}"
-    
-    # Create app context since this runs in a separate thread
     app = create_app()
-
     with app.app_context():
         try:
-            # Try to acquire lock with 5 minute expiry
-            if not redis_client.set(lock_key, "1", ex=300, nx=True):
-                logger.info(f"[SCHEDULER] Bus {bus_id} already being processed")
-                return False
-                
-            push_service = PushService(bus_id)
-            result = push_service.prepare_schedule_notifications()
-            logger.info(f"[SCHEDULER] Notification completed for bus {bus_id}: {result}")
-            return True
-            
-        except Exception as e:
-            logger.error(f"[SCHEDULER] Error sending notifications for bus {bus_id}: {str(e)}")
+            # Release only our own lock, including after a connection loss.
+            with redis_client.lock(f"walking_bus_lock_{bus_id}", timeout=300, blocking=False):
+                PushService(bus_id).prepare_schedule_notifications()
+                return True
+        except Exception:
+            logger.exception("Benachrichtigungen für Bus %s fehlgeschlagen", bus_id)
             return False
-            
-        finally:
-            # Always clean up the lock
-            redis_client.delete(lock_key)
-            db.session.remove()
 
 
 def handle_test_notification(app, job_key):
@@ -365,51 +286,11 @@ def send_test_notifications(walking_bus_id, participant_ids, token_identifier):
             db.session.remove()
 
 
-def initialize_all_schedules():
-    """Initialize notification schedules for all existing walking buses on startup"""
-    logger.info("[INIT] Starting initial schedule setup")
-    
-    with app.app_context():
-        # Get all walking buses with active schedules
-        buses = WalkingBus.query.join(WalkingBusSchedule).all()
-        
-        for bus in buses:
-            logger.info(f"[INIT] Setting up notifications for bus: {bus.id} - {bus.name}")
-            update_walking_bus_notifications(app, bus.id)
-            
-        logger.info(f"[INIT] Completed initial setup for {len(buses)} buses")
-
-
 if __name__ == '__main__':
-    # Create Flask app instance with enhanced configuration
     app = create_app()
-    
-    with app.app_context():
-        try:
-            scheduler = init_scheduler(app)
-            scheduler.start()
-            initialize_all_schedules()
-            logger.info('Scheduler started with all existing schedules initialized')
-            
-            pubsub = init_redis_listener(app)
-            logger.info('Redis listener initialized')
-            
-            for message in pubsub.listen():
-                if message['type'] == 'message':
-                    data = json.loads(message['data'])
-                    logger.info(f"[REDIS] Received message: {data}")
-                    
-                    channel = message.get('channel', b'').decode('utf-8')
-                    if channel == 'test_notification_requests':
-                        handle_test_notification(app, data['job_key'])
-                    elif channel == 'schedule_updates':
-                        handle_schedule_change(app, data)
-                    
-        except Exception as e:
-            logger.error(f"Critical error in scheduler worker: {e}")
-            raise
-        finally:
-            if scheduler and scheduler.running:
-                scheduler.shutdown()
-            if 'pubsub' in locals():
-                pubsub.close()
+    scheduler = init_scheduler(app)
+    scheduler.start()
+    try:
+        listen_for_updates(app)
+    finally:
+        scheduler.shutdown()

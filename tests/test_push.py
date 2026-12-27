@@ -144,8 +144,11 @@ class PushTests(unittest.TestCase):
         from app import scheduler_worker as worker
         with patch('app.routes.redis_client') as queue, patch.object(worker, 'redis_client', queue), \
                 patch.object(worker, 'scheduler') as scheduler, patch.object(worker, 'create_app', return_value=self.app):
-            queue.publish.return_value = 0
             url = '/api/notifications/test'
+            queue.setex.side_effect = ConnectionError('offline')
+            self.assertEqual(self.client.post(url, json={'participantIds': [1]}).status_code, 503)
+            queue.setex.side_effect = None
+            queue.publish.return_value = 0
             self.assertEqual(self.client.post(url, json={'participantIds': [1]}).status_code, 503)
             queue.publish.return_value = 1
             self.assertEqual(self.client.post(url, json={'participantIds': [1]}).status_code, 200)
