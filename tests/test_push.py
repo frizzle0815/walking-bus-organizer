@@ -156,7 +156,7 @@ class PushTests(unittest.TestCase):
         self.service.prepare_schedule_notifications()
         self.assertEqual(len(self.service.get_subscriptions()), 1)
 
-    @patch('app.routes.redis_client')
+    @patch('app.routes.common.redis_client')
     def test_extra_day_and_idempotent_action(self, redis):
         today = get_current_date()
         participant = db.session.get(Participant, 2)
@@ -262,7 +262,7 @@ class PushTests(unittest.TestCase):
 
     def test_scheduler_handoff(self):
         from app import scheduler_worker as worker
-        with patch('app.routes.redis_client') as queue, patch.object(worker, 'redis_client', queue), \
+        with patch('app.routes.notifications.redis_client') as queue, patch.object(worker, 'redis_client', queue), \
                 patch.object(worker, 'scheduler') as scheduler, patch.object(worker, 'create_app', return_value=self.app):
             url = '/api/notifications/test'
             queue.setex.side_effect = ConnectionError('offline')

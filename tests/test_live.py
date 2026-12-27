@@ -4,7 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from threading import Barrier
-from unittest.mock import patch, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from flask import Flask
 from requests import HTTPError
@@ -54,12 +54,15 @@ class LiveTests(unittest.TestCase):
         self.client = self.make_client()
         self.now = datetime.now(TIMEZONE).replace(hour=7, minute=25)
         self.date = self.now.date().isoformat()
-        clock = patch('app.routes.get_current_time', return_value=self.now)
-        clock.start()
-        self.addCleanup(clock.stop)
-        redis = patch('app.routes.redis_client')
-        self.redis = redis.start()
-        self.addCleanup(redis.stop)
+        for module in ('live', 'participants', 'companions', 'weather', 'pwa', 'notifications'):
+            clock = patch(f'app.routes.{module}.get_current_time', return_value=self.now)
+            clock.start()
+            self.addCleanup(clock.stop)
+        self.redis = MagicMock()
+        for module in ('common', 'live', 'schedule', 'notifications'):
+            redis = patch(f'app.routes.{module}.redis_client', self.redis)
+            redis.start()
+            self.addCleanup(redis.stop)
 
     def make_client(self):
         client = self.app.test_client()
@@ -149,7 +152,7 @@ class LiveTests(unittest.TestCase):
         plans = CompanionCustomSchedule.query.filter_by(companion_id=772)
         with patch.object(db.session, 'commit', side_effect=db.session.flush), \
                 patch('app.services.cleanup_service.get_current_date', return_value=sunday) as clock, \
-                patch('app.routes.get_current_date', return_value=sunday):
+                patch('app.routes.companions.get_current_date', return_value=sunday):
             cleanup_past_days()
             self.assertEqual(assignments.count(), 4)
             cleanup_companion_schedules()
@@ -344,7 +347,7 @@ class LiveTests(unittest.TestCase):
                                       status=True, is_manual_override=True))
         db.session.commit()
         day = WEEKDAY_MAPPING[today.weekday()]
-        with patch('app.routes.get_current_date', return_value=today):
+        with patch('app.routes.participants.get_current_date', return_value=today):
             result = self.client.put('/api/update-future-entries',
                                      json=dict(participant_id=201, day=day, status=False))
         self.assertEqual(result.status_code, 200)
@@ -376,8 +379,8 @@ class LiveTests(unittest.TestCase):
         def count(conn, cursor, statement, *args):
             queries.append(statement.split()[0])
 
-        with patch('app.routes.get_current_date', return_value=today), patch(
-                'app.routes.get_current_time', return_value=self.now.replace(hour=22)):
+        with patch('app.routes.participants.get_current_date', return_value=today), patch(
+                'app.routes.participants.get_current_time', return_value=self.now.replace(hour=22)):
             event.listen(db.engine, 'before_cursor_execute', count)
             try:
                 days = self.client.get('/api/calendar-data/117').json
@@ -452,7 +455,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual({h.last_update.month for h in SchoolHoliday.query.all()}, {2})
         self.assertEqual({h.name for h in SchoolHoliday.query.all()}, {'Mai', 'Schalttag'})
 
-    @patch('app.routes.get_current_date', return_value=datetime(2027, 12, 1).date())
+    @patch('app.routes.calendar.get_current_date', return_value=datetime(2027, 12, 1).date())
     def test_calendar_year_and_overrides(self, clock):
         start = datetime(2027, 12, 1).date()
         holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start,
@@ -544,7 +547,7 @@ class LiveTests(unittest.TestCase):
                 queries.append(statement)
 
         url = '/api/companions/roster'
-        with patch('app.routes.get_current_date', return_value=monday + timedelta(days=2)):
+        with patch('app.routes.companions.get_current_date', return_value=monday + timedelta(days=2)):
             event.listen(db.engine, 'before_cursor_execute', count)
             try:
                 first = self.client.get(url).json
@@ -621,7 +624,7 @@ class LiveTests(unittest.TestCase):
             db.session.commit()
 
     def test_status_after_end_time(self):
-        with patch('app.routes.get_current_time', return_value=self.now.replace(hour=9)):
+        with patch('app.routes.participants.get_current_time', return_value=self.now.replace(hour=9)):
             result = self.client.patch('/api/attendance/104',
                                        json=dict(date=self.date, version=0, attendance=True))
         self.assertEqual(result.status_code, 409)

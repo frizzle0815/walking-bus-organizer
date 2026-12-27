@@ -10,7 +10,10 @@
 ## Architecture
 - **Flask web app** with PostgreSQL database, Redis cache, and scheduler service
 - **Main components**: `app/` (Flask app), `migrations/` (DB schema), `data/` (runtime data)
-- **Key modules**: `models.py` (SQLAlchemy ORM), `routes.py` (API endpoints), `services/` (business logic)
+- **Key modules**: `app/models.py` (SQLAlchemy ORM), `app/routes/` (HTTP endpoints), `app/services/` (business logic)
+- Register route modules in `app/routes/__init__.py` on the shared `main` blueprint. Keep endpoint names stable for `url_for`. The registration app has its own blueprint.
+- Per-page assets live in `app/static/css/` and `app/static/js/`. Keep page styles before base styles. The manifest bootstrap and dashboard recovery stay inline so they work before external scripts load.
+- `migrate.py` (Docker) and `migrate_and_run.py` (development) share `app/database_setup.py`. Only the development entry point may generate migrations. `run_migration.py` is a manual legacy table check.
 - **Real-time features**: Server-Sent Events (SSE), Redis pub/sub, push notifications
 - **PWA support**: Service worker, offline capability, mobile-first design
 - **Production enviroment**: gunicorn with several workers
