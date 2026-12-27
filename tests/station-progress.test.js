@@ -38,21 +38,21 @@ function dashboard(...stations) {
     return {cards, refresh, animate: () => context.updateStationProgress(true)};
 }
 
-test('Nur angemeldete Kinder zählen, der Pfeil überspringt leere und vollständige Stationen', () => {
-    const view = dashboard(['attending', 'active'], [], ['inactive'], ['attending', 'inactive'], ['active'], ['active']);
-    assert.deepEqual(view.refresh(), ['next', 'default', 'default', 'ready', 'default', 'default']);
+test('Offene Stationen behalten den Bus, nur vollständig anwesende Gruppen erhalten einen Haken', () => {
+    const view = dashboard(['attending', 'active'], [], ['inactive'], ['attending', 'inactive'], ['active']);
+    assert.deepEqual(view.refresh(), ['default', 'default', 'default', 'ready', 'default']);
     const first = view.cards[0];
+    assert.match(first.header.marker.className, /fa-bus-simple/);
     assert.equal(view.cards[3].header['station-completed'], false);
     first.people[1] = 'attending';
     view.animate();
     assert.equal(first.header['station-completed'], true);
     assert.match(first.header.marker.className, /fa-check/);
-    assert.deepEqual(view.refresh(), ['ready', 'default', 'default', 'ready', 'next', 'default']);
-    assert.match(view.cards[4].header.marker.className, /fa-arrow-right/);
+    assert.match(view.cards[4].header.marker.className, /fa-bus-simple/);
     first.people[1] = 'active';
     view.animate();
     assert.equal(first.header['station-completed'], false);
-    assert.deepEqual(view.refresh(), ['next', 'default', 'default', 'ready', 'default', 'default']);
+    assert.match(first.header.marker.className, /fa-bus-simple/);
 });
 
 test('Keine Startfreigabe ohne aktuelle Daten oder außerhalb der heutigen Fahrt', () => {
@@ -60,13 +60,13 @@ test('Keine Startfreigabe ohne aktuelle Daten oder außerhalb der heutigen Fahrt
         "globalDailyStatus.currentDate = '2026-12-29'", 'globalDailyStatus.isWalkingBusDay = false',
         "serverTime = '08:01:00'"]) {
         const view = dashboard(['attending'], ['active']);
-        assert.deepEqual(view.refresh(), ['ready', 'next']);
+        assert.deepEqual(view.refresh(), ['ready', 'default']);
         assert.deepEqual(view.refresh(change), ['default', 'default']);
         for (const card of view.cards) assert.match(card.header.marker.className, /fa-bus-simple/);
     }
 });
 
-test('Ohne offene Anmeldungen gibt es keinen Pfeil', () => {
+test('Eine Station ohne Anmeldungen bleibt neutral', () => {
     const view = dashboard(['attending'], ['active']);
     view.cards[1].people[0] = 'inactive';
     assert.deepEqual(view.refresh(), ['ready', 'default']);

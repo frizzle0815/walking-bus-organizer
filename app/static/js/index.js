@@ -575,24 +575,21 @@ function updateStationProgress(animate = false) {
     const day = globalDailyStatus;
     const active = live.state === 'connected' && day?.isWalkingBusDay &&
         isCurrentDay(day.currentDate) && !checkTimePassed(day.schedule?.end);
-    let nextFound = false;
 
-    // Die Karten stehen in Routenreihenfolge. Nur angemeldete Kinder zählen.
+    // Nur Stationen mit mindestens einer Anmeldung können startklar sein.
     for (const card of document.querySelectorAll('#stations .station-card[data-station-id]')) {
         const waiting = active && card.querySelector('.participant-status-active');
         const ready = active && !waiting && card.querySelector('.participant-status-attending');
-        const next = waiting && !nextFound;
-        if (next) nextFound = true;
 
         const header = card.querySelector('.station-header');
-        const progress = ready ? 'ready' : next ? 'next' : 'default';
+        const progress = ready ? 'ready' : 'default';
         if (header.dataset.progress === progress) continue;
 
         header.dataset.progress = progress;
         header.classList.toggle('station-completed', animate && progress === 'ready');
         const icon = header.querySelector('.station-marker');
-        icon.className = 'station-marker fas me-2 ' + (ready ? 'fa-check' : next ? 'fa-arrow-right' : 'fa-bus-simple');
-        icon.setAttribute('aria-label', ready ? 'Alle Angemeldeten sind da' : next ? 'Nächste Station' : 'Station');
+        icon.className = 'station-marker fas me-2 ' + (ready ? 'fa-check' : 'fa-bus-simple');
+        icon.setAttribute('aria-label', ready ? 'Alle Angemeldeten sind da' : 'Station');
     }
 }
 

@@ -40,7 +40,7 @@
         gap: 8px;  /* Consistent spacing */
     }
 
-    /* Alle drei Symbole belegen genau die Breite des bisherigen Bus-Symbols. */
+    /* Bus und Haken belegen gleich viel Platz. */
     .station-header .station-marker {
         flex: 0 0 .875em;
         font-size: inherit;
