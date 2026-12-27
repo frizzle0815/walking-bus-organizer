@@ -1,0 +1,33 @@
+# Versionsverwaltung und Entwicklungswerkzeuge
+.git
+.github
+.gitignore
+.vscode
+.idea
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.coverage
+**/node_modules
+
+# Lokale Konfiguration, Schlüssel und Laufzeitdaten
+**/.env
+**/.env.*
+**/vapid_keys.json
+data
+instance
+logs
+**/*.log
+**/*.sqlite*
+**/*.tar.gz
+
+# Keine Laufzeitabhängigkeiten
+tests
+docs
+site
+docker
+docker-compose*.yml
+AGENT.md
+README.md
