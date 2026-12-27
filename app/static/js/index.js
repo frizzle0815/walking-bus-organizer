@@ -56,14 +56,14 @@ function createReasonMap(stateReason, holidayData, isWalkingBusDay, scheduleData
     const validatedWalkingBusDay = isWalkingBusDay ?? false;
 
     if (stateReason === REASON_TYPES.HOLIDAY && holidayData) {
-        return `Heute findet kein Walking Bus statt.<br>${holidayData.name}`;
+        return `Heute findet kein Walking Bus statt.\n${holidayData.name}`;
     }
 
     if (stateReason === REASON_TYPES.MANUAL_OVERRIDE) {
         if (validatedWalkingBusDay) {
-            return `Heute findet der Walking Bus statt.<br>${reason}`;
+            return `Heute findet der Walking Bus statt.\n${reason}`;
         } else {
-            return `Heute findet kein Walking Bus statt.<br>${reason}`;
+            return `Heute findet kein Walking Bus statt.\n${reason}`;
         }
     }
 
@@ -125,6 +125,9 @@ function updateRowLock(row) {
     row.classList.toggle('read-only', locked);
     button.disabled = locked || row.classList.contains('participant-status-disabled');
     button.setAttribute('aria-busy', action === 'participation');
+    const arrival = row.querySelector('.participant-name');
+    arrival.disabled = locked || !isCurrentDay(globalDailyStatus.currentDate) ||
+        !(row.classList.contains('participant-status-active') || row.classList.contains('participant-status-attending'));
     row.querySelector('.traffic-light').setAttribute('aria-busy', action === 'attendance');
     row.querySelector('.calendar-btn').disabled = !live.connection?.loaded;
 }
@@ -141,10 +144,12 @@ function updateLocks(participantId) {
 
 function updateCalendarLock() {
     const calendar = document.getElementById('calendar');
-    calendar.classList.toggle('read-only', !live.writable(currentParticipantId));
+    const locked = !live.writable(currentParticipantId);
+    calendar.classList.toggle('read-only', locked);
     const pending = live.pending.get(currentParticipantId);
     const savingDate = pending?.action === 'calendar' ? pending.date : null;
     calendar.querySelectorAll('.calendar-day').forEach(day => {
+        day.disabled = locked || !day.hasAttribute('aria-pressed');
         day.setAttribute('aria-busy', day.dataset.date === savingDate);
     });
 }
@@ -197,7 +202,14 @@ const live = new LiveState({
         if (row) {
             const wasRegistered = row.classList.contains('participant-status-active') ||
                                   row.classList.contains('participant-status-attending');
-            updateParticipantStatusUI(row, calculateParticipantStatusState(id, globalDailyStatus));
+            const arrived = row.classList.contains('participant-status-attending');
+            const state = calculateParticipantStatusState(id, globalDailyStatus);
+            updateParticipantStatusUI(row, state);
+            // Nur eine bestätigte Ankunft animieren, nie den Seitenaufbau.
+            if (!arrived && state === PARTICIPANT_STATES.ATTENDING) {
+                row.classList.add('arrival-confirmed');
+            }
+            updateAttendanceCount();
             updateRowLock(row);
             if (wasRegistered !== event.status_today) {
                 updateStationStats(window.appState.participants.get(id).stationId);
@@ -282,12 +294,7 @@ function renderFullView(stations, dailyStatus, weekData, targetContainer = docum
     const weekOverview = render_WeekOverview(weekData, dailyStatus.currentDate);
     const weekContainer = summaryCard.querySelector('.week-container');
 
-    const currentDay = isCurrentDay(dailyStatus.currentDate);
-    const timePassed = checkTimePassed(dailyStatus.schedule?.end);
-    const effectiveWalkingBusDay = dailyStatus.isWalkingBusDay && !(timePassed && currentDay);
-
-    // Create alerts container with correct initial state
-    const alertsContainer = render_alertsContainer(dailyStatus, effectiveWalkingBusDay);
+    const alertsContainer = render_alertsContainer(dailyStatus);
     const stationCards = stations.map(station =>
         render_stationCard(station, dailyStatus)
     );
@@ -311,10 +318,16 @@ function renderFullView(stations, dailyStatus, weekData, targetContainer = docum
 
     // Update companions display for the current date after the view is rendered
     updateCompanionsDisplay(dailyStatus);
-
-
+    updateAttendanceCount();
 }
 
+
+function updateAttendanceCount() {
+    const count = document.getElementById('attendance-count');
+    if (!count) return;
+    const arrived = document.querySelectorAll('#stations .participant-status-attending').length;
+    count.textContent = `${arrived} im Bus`;
+}
 
 // Function to update companions display based on dailyStatus
 function updateCompanionsDisplay(dailyStatus) {
@@ -336,21 +349,18 @@ function updateCompanionsDisplay(dailyStatus) {
         return;
     }
 
-    // Use companions data from dailyStatus
     const companions = dailyStatus.companions || [];
-    const minCompanions = dailyStatus.minCompanions !== undefined ? dailyStatus.minCompanions : 0;
-    displayCompanions(companions, minCompanions);
-}
-
-function displayCompanions(companions, minCompanions = 0) {
-    const companionsDisplay = document.getElementById('companions-display');
-
-    if (!companions || (companions.length === 0 && minCompanions === 0)) {
+    const minimum = dailyStatus.minCompanions || 0;
+    const showAttendance = isCurrentDay(dailyStatus.currentDate) && !checkTimePassed(dailyStatus.schedule?.end);
+    if (!companions.length && !minimum && !showAttendance) {
         hideCompanions();
         return;
     }
+    displayCompanions(companions, minimum, showAttendance);
+}
 
-    // Show the container
+function displayCompanions(companions, minCompanions, showAttendance) {
+    const companionsDisplay = document.getElementById('companions-display');
     companionsDisplay.classList.add('has-companions');
 
     // Create companions info
@@ -384,28 +394,19 @@ function displayCompanions(companions, minCompanions = 0) {
         companionsList.appendChild(companionSpan);
     });
 
-    // Add placeholders for missing companions (only if minCompanions > 0)
-    const missingCount = minCompanions > 0 ? Math.max(0, minCompanions - companions.length) : 0;
-    for (let i = 0; i < missingCount; i++) {
-        const placeholderSpan = document.createElement('span');
-        placeholderSpan.className = 'companion-name companion-placeholder';
-        placeholderSpan.style.color = '#6c757d';
-        placeholderSpan.style.fontStyle = 'normal';
-        placeholderSpan.style.cursor = 'default';
-        placeholderSpan.style.background = 'none';
-        placeholderSpan.style.border = 'none';
-        placeholderSpan.style.boxShadow = 'none';
-        placeholderSpan.textContent = '[ ??? ]';
-
-        if (i < missingCount - 1) {
-            placeholderSpan.textContent += ', ';
-        }
-
-        companionsList.appendChild(placeholderSpan);
+    if (companions.length < minCompanions) {
+        const warning = document.createElement('span');
+        warning.className = 'companion-placeholder';
+        warning.textContent = `Zu wenig Begleiter (${companions.length}/${minCompanions})`;
+        companionsList.appendChild(warning);
     }
 
-    companionsInfo.appendChild(icon);
-    companionsInfo.appendChild(companionsList);
+    if (companionsList.childElementCount) companionsInfo.append(icon, companionsList);
+    if (showAttendance) {
+        const count = document.createElement('span');
+        count.id = 'attendance-count';
+        companionsInfo.appendChild(count);
+    }
 
     // Clear and update display
     companionsDisplay.innerHTML = '';
@@ -463,11 +464,14 @@ function updateParticipantStatusUI(participantElement, state) {
 
     const icon = participantElement.querySelector('.traffic-light');
     const button = participantElement.querySelector('.status-button');
-    const participantId = participantElement.dataset.participantId;
-
-    // Remove any existing click handler first
-    icon.onclick = null;
-    icon.style.cursor = 'default';
+    const arrival = participantElement.querySelector('.participant-name');
+    const present = state === PARTICIPANT_STATES.ATTENDING;
+    const registered = present || state === PARTICIPANT_STATES.ACTIVE;
+    button.setAttribute('aria-label', `${arrival.textContent} ${registered ? 'abmelden' : 'anmelden'}`);
+    arrival.setAttribute('aria-pressed', present);
+    arrival.title = registered && isCurrentDay(globalDailyStatus.currentDate)
+        ? (present ? 'Ankunft zurücknehmen' : 'Ankunft bestätigen') : arrival.textContent;
+    if (!present) participantElement.classList.remove('arrival-confirmed');
 
     participantElement.classList.remove(
         'participant-status-active',
@@ -478,37 +482,12 @@ function updateParticipantStatusUI(participantElement, state) {
 
     switch(state) {
         case PARTICIPANT_STATES.ACTIVE:
-            participantElement.classList.add('participant-status-active');
-            icon.className = 'fas fa-walking traffic-light icon-active';
-            button.className = 'btn btn-sm rounded-pill status-button btn-outline-success';
-            button.innerHTML = '<i class="fas fa-check"></i>';
-            button.disabled = false;
-
-            // Add click handler for attendance toggle (only for current day)
-            if (globalDailyStatus && isCurrentDay(globalDailyStatus.currentDate)) {
-                icon.style.cursor = 'pointer';
-                icon.onclick = (e) => {
-                    e.stopPropagation();
-                    toggleAttendance(participantId);
-                };
-            }
-            break;
-
         case PARTICIPANT_STATES.ATTENDING:
-            participantElement.classList.add('participant-status-attending');
-            icon.className = 'fas fa-check traffic-light icon-attending';
+            participantElement.classList.add(present ? 'participant-status-attending' : 'participant-status-active');
+            icon.className = present ? 'fas fa-check traffic-light icon-attending' : 'fas fa-walking traffic-light icon-active';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-success';
             button.innerHTML = '<i class="fas fa-check"></i>';
             button.disabled = false;
-
-            // Add click handler for attendance toggle (only for current day)
-            if (globalDailyStatus && isCurrentDay(globalDailyStatus.currentDate)) {
-                icon.style.cursor = 'pointer';
-                icon.onclick = (e) => {
-                    e.stopPropagation();
-                    toggleAttendance(participantId);
-                };
-            }
             break;
 
         case PARTICIPANT_STATES.INACTIVE:
@@ -533,25 +512,14 @@ function setupModalHandling() {
     console.log('[MODAL] Setting up modal handlers');
 
     const modal = document.getElementById('calendarModal');
-    const span = document.getElementsByClassName('close')[0];
-
-    // Close modal when clicking X
-    span.onclick = () => {
-        console.log('[MODAL] Closing via X button');
-        modal.style.display = 'none';
-    };
-
-    // Close modal when clicking outside
-    window.onclick = (event) => {
-        if (event.target === modal) {
-            console.log('[MODAL] Closing via outside click');
-            modal.style.display = 'none';
-        }
-    };
-
-    console.log('[MODAL] Modal handlers initialized');
+    modal.querySelector('.close').onclick = () => { modal.style.display = 'none'; };
+    modal.addEventListener('click', event => {
+        if (event.target === modal) modal.style.display = 'none';
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') modal.style.display = 'none';
+    });
 }
-
 
 function updateHeaderAndAlerts(dailyStatus) {
     const summaryHeader = document.querySelector('.summary-header h5 span:first-child');
@@ -568,26 +536,15 @@ async function openCalendar(participantId) {
     currentParticipantId = participantId;
     const modal = document.getElementById('calendarModal');
 
-    // Get participant name from DOM
-    const participantItem = document.querySelector(`[data-participant-id="${participantId}"]`);
-    const participantName = participantItem.querySelector('.text-truncate').textContent.trim();
-
-    // Show modal immediately with loading state
+    document.getElementById('calendar-name').textContent = window.appState.participants.get(participantId).name;
+    document.getElementById('calendar-range').textContent = '';
     modal.style.display = 'block';
-    const modalContent = modal.querySelector('.modal-content');
-    modalContent.innerHTML = `
-        <div class="d-flex justify-content-between align-items-center p-3 border-bottom">
-            <span class="close" onclick="document.getElementById('calendarModal').style.display='none'">×</span>
-            <h4 class="mb-0 ms-3">${participantName}</h4>
-        </div>
-        <div id="calendar" class="position-relative">
-            <div class="d-flex justify-content-center align-items-center p-5">
-                <div class="spinner-border text-primary" role="status">
-                    <span class="visually-hidden">Lade Kalender...</span>
-                </div>
+    document.getElementById('calendar').innerHTML = `
+        <div class="d-flex justify-content-center align-items-center p-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Lade Kalender...</span>
             </div>
-        </div>
-    `;
+        </div>`;
 
     try {
         const calendarData = await live.request('/api/calendar-data/' + participantId);
@@ -699,24 +656,20 @@ function render_summaryCard(dailyStatus, statsTotal) {
 
 
 
-function render_alertsContainer(dailyStatus, shouldBeHidden = true) {
-    const hasNote = dailyStatus.note && dailyStatus.note.trim() !== '';
+function render_alertsContainer(dailyStatus) {
     const container = document.createElement('div');
     container.id = 'alerts-container';
+    const cancelled = dailyStatus.reason_type === REASON_TYPES.MANUAL_OVERRIDE && !dailyStatus.isWalkingBusDay;
     container.innerHTML = `
-        <div id="walkingbus-alert" class="alert alert-info ${shouldBeHidden ? 'd-none' : ''}" role="alert">
-            <div class="d-flex align-items-center">
-                <i class="fas fa-info-circle me-2"></i>
-                <span id="walkingbus-reason">${dailyStatus.reason}</span>
-            </div>
+        <div id="walkingbus-alert" class="alert ${cancelled ? 'alert-danger' : 'alert-info'}" role="status">
+            <i class="fas ${cancelled ? 'fa-triangle-exclamation' : 'fa-info-circle'}"></i>
+            <span id="walkingbus-reason"></span>
         </div>
-        <div id="note-alert" class="alert alert-warning ${!hasNote ? 'd-none' : ''}" role="alert">
-            <div class="d-flex align-items-center">
-                <i class="fas fa-sticky-note me-2"></i>
-                <span id="walkingbus-note">${hasNote ? dailyStatus.note : ''}</span>
-            </div>
-        </div>
-    `;
+        <div id="note-alert" class="alert alert-warning" role="status">
+            <i class="fas fa-sticky-note"></i>
+            <div><strong>Notiz für ${new Date(dailyStatus.currentDate).toLocaleDateString('de-DE', {weekday: 'long', timeZone: 'UTC'})}</strong>
+            <div id="walkingbus-note"></div></div>
+        </div>`;
     return container;
 }
 
@@ -797,14 +750,18 @@ function render_participantItem(participant, dailyStatus) {
     item.dataset.participantId = participant.id;
 
     // Name with icon
-    const nameSpan = document.createElement('span');
-    nameSpan.classList.add('text-truncate', 'me-2', 'participant-name');
+    const nameSpan = document.createElement('button');
+    nameSpan.type = 'button';
+    nameSpan.onclick = () => toggleAttendance(participant.id);
+    nameSpan.className = 'participant-name';
 
     const icon = document.createElement('i');
     icon.classList.add('fas', 'traffic-light');
-    // Click-Handler wird in updateParticipantStatusUI je nach Status gesetzt
     nameSpan.appendChild(icon);
-    nameSpan.appendChild(document.createTextNode(participant.name));
+    const label = document.createElement('span');
+    label.className = 'text-truncate';
+    label.textContent = participant.name;
+    nameSpan.appendChild(label);
 
     // Buttons container
     const buttonContainer = document.createElement('div');
@@ -821,6 +778,7 @@ function render_participantItem(participant, dailyStatus) {
     // Calendar button
     const calendarButton = document.createElement('button');
     calendarButton.classList.add('calendar-btn');
+    calendarButton.setAttribute('aria-label', `Kalender für ${participant.name}`);
     calendarButton.innerHTML = '<i class="fas fa-calendar-alt"></i>';
     calendarButton.onclick = (e) => {
         e.stopPropagation();
@@ -866,7 +824,9 @@ function render_WeekDay(dayData, selectedDate) {
     const wrapper = document.createElement('div');
     wrapper.className = `calendar-day-wrapper ${dayData.date === selectedDate ? 'selected-day' : ''}`;
 
-    const dayElement = document.createElement('div');
+    const dayElement = document.createElement('button');
+    dayElement.type = 'button';
+    dayElement.setAttribute('aria-pressed', dayData.date === selectedDate);
     dayElement.className = 'calendar-day';
     dayElement.dataset.date = dayData.date;
 
@@ -877,10 +837,17 @@ function render_WeekDay(dayData, selectedDate) {
     render_addDayIndicators(dayElement, dayData);
 
     // Add day label
-    const labelDiv = document.createElement('div');
+    const labelDiv = document.createElement('span');
     labelDiv.className = 'day-label';
     labelDiv.textContent = render_getDayLabel(dayData.date);
     dayElement.appendChild(labelDiv);
+    const symbol = document.createElement('i');
+    const cancelled = dayElement.classList.contains('day-red');
+    symbol.className = 'day-state fas ' + (dayData.is_active ? 'fa-check' : cancelled ? 'fa-xmark' : 'fa-minus');
+    const state = dayData.is_active ? 'Findet statt' : cancelled ? 'Abgesagt' : 'Kein Bus';
+    const hints = Array.from(dayElement.querySelectorAll('[title]'), badge => badge.title);
+    dayElement.setAttribute('aria-label', [labelDiv.textContent, state, ...hints].join(', '));
+    dayElement.appendChild(symbol);
 
     wrapper.appendChild(dayElement);
     return wrapper;
@@ -927,12 +894,14 @@ function render_addDayIndicators(dayElement, dayData) {
     if (dayData.has_override || dayData.reason_type === 'HOLIDAY') {
         const overrideIcon = document.createElement('i');
         overrideIcon.className = 'fa-solid fa-triangle-exclamation override-icon';
+        overrideIcon.title = dayData.reason || 'Abweichender Fahrplan';
         dayElement.appendChild(overrideIcon);
     }
 
     if (dayData.has_note) {
         const noteIcon = document.createElement('i');
-        noteIcon.className = 'fa-solid fa-circle-info note-icon';
+        noteIcon.className = 'fa-solid fa-note-sticky note-icon';
+        noteIcon.title = 'Notiz vorhanden';
         dayElement.appendChild(noteIcon);
     }
 
@@ -948,7 +917,7 @@ function render_addDayIndicators(dayElement, dayData) {
 function render_getDayLabel(dateStr) {
     const days = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
     const date = new Date(dateStr);
-    return days[date.getDay()];
+    return days[date.getUTCDay()];
 }
 
 function render_handleDayClick(event) {
@@ -963,11 +932,8 @@ function render_handleDayClick(event) {
 
 
 function formatServerDate(date) {
-    const days = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
-    const dayName = days[date.getDay()];
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = date.getFullYear();
+    const day = String(date.getUTCDate()).padStart(2, '0');
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
 
     return `${day}.${month}.`;
 }
@@ -1019,6 +985,9 @@ function renderCalendar(calendarData) {
     calendar_renderHeader(calendar);
 
     const calendarBounds = new Date(calendarData[0].date);
+    const range = new Intl.DateTimeFormat('de-DE', {day: 'numeric', month: 'short', timeZone: 'UTC'});
+    document.getElementById('calendar-range').textContent =
+        range.format(calendarBounds) + ' – ' + range.format(new Date(calendarData[calendarData.length - 1].date));
 
     calendar_renderContent(calendar, calendarBounds, {
         calendarData,
@@ -1073,13 +1042,17 @@ function calendar_renderWeek(weekDiv, weekIndex, startOfWeek, config) {
 }
 
 function calendar_createDayElement(dateStr, currentDate, calendarData, currentParticipantId) {
-    const dayDiv = document.createElement('div');
+    const dayDiv = document.createElement('button');
+    dayDiv.type = 'button';
     dayDiv.className = 'calendar-day';
     dayDiv.dataset.date = dateStr;
     dayDiv.textContent = currentDate.getUTCDate();
 
     const dayData = calendarData.find(d => d.date === dateStr);
-    if (!dayData) return dayDiv;
+    if (!dayData) {
+        dayDiv.disabled = true;
+        return dayDiv;
+    }
     calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId);
     return dayDiv;
 }
@@ -1087,9 +1060,12 @@ function calendar_createDayElement(dateStr, currentDate, calendarData, currentPa
 function calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId) {
     const shouldDisableDay = !dayData.is_schedule_day || dayData.is_past;
 
+    dayDiv.disabled = shouldDisableDay;
+    dayDiv.setAttribute('aria-label', dateStr.split('-').reverse().join('.'));
     if (shouldDisableDay) {
         dayDiv.classList.add('day-gray');
     } else {
+        dayDiv.setAttribute('aria-pressed', dayData.status);
         dayDiv.classList.add(dayData.status ? 'day-green' : 'day-red');
         dayDiv.onclick = () => live.save(currentParticipantId, 'calendar', {
             date: dateStr, status: !dayData.status, version: dayData.version
@@ -1117,7 +1093,7 @@ function updateAlerts(isWalkingBusDay, dailyStatus) {
         walkingbusAlert.classList.toggle('d-none', effectiveWalkingBusDay);
 
         if (!effectiveWalkingBusDay) {
-            walkingbusReason.innerHTML = dailyStatus.reason;
+            walkingbusReason.textContent = dailyStatus.reason;
         }
     }
 
