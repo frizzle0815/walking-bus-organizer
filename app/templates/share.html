@@ -1,84 +1,73 @@
 {% extends "base.html" %}
 
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/share.css') }}">
+{% endblock %}
+
 {% block content %}
-<div class="container mt-5">
-    <div class="row justify-content-center">
-        <div class="col-md-8">
-            <div class="card">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <h4 class="mb-0">Temporären Login Link generieren</h4>
-                </div>
-                <div class="card-body">
-                    <div class="alert alert-info mb-3">
-                        <p class="mb-2">Wenn einer neuer Benutzer Zugang zur App erhalten soll, dann kann hier ein Link generiert werden. Dieser ist für {{ login_link_validity_minutes }} Minuten gültig.</p>
-                        <p class="mb-0">Teile den Link z.B. über WhatsApp oder lasse den QR Code über die Kamera scannen.</p>
-                    </div>
-                    <div id="errorMessage" class="alert alert-danger d-none"></div>
-                    <button id="generateBtn" class="btn btn-primary w-100" {% if token_count >= max_tokens %}disabled{% endif %}>
-                        {% if token_count >= max_tokens %}
-                            Maximale Anzahl an Links erreicht
-                        {% else %}
-                            Neuen Link generieren
-                        {% endif %}
+<main id="share" class="mx-auto">
+    <section class="share-card">
+        <h1><i class="fas fa-link" aria-hidden="true"></i> Login-Link generieren</h1>
+        <div class="content">
+            <p>Mit einem Link können sich mehrere Personen
+                <strong>{{ login_link_validity_minutes }} {{ 'Minute' if login_link_validity_minutes == 1 else 'Minuten' }}</strong>
+                lang beim Walking Bus anmelden.</p>
+            <button type="button" class="primary" id="generateBtn" disabled>
+                <i class="fas fa-plus" aria-hidden="true"></i> Neuen Link erstellen
+            </button>
+            <p id="limit" class="hint" hidden>Alle Links sind belegt. Warte, bis ein Link abläuft, oder deaktiviere einen bestehenden Link.</p>
+        </div>
+    </section>
+    <div id="errorMessage" role="alert" hidden>
+        <span></span>
+        <button type="button" data-action="refresh">Erneut laden</button>
+    </div>
+    <section class="share-card">
+        <h2><i class="fas fa-clock" aria-hidden="true"></i> Aktive Links
+            <span id="counter" hidden></span>
+        </h2>
+        <p id="empty" class="content hint" role="status">Links werden geladen …</p>
+        <div id="activeTokensList"></div>
+    </section>
+    <template id="linkTemplate">
+        <article class="content">
+            <div class="details">
+                <div>
+                    <time></time>
+                    <p class="hint created"></p>
+                    <button class="revoke" type="button" data-action="revoke">
+                        <i class="fas fa-trash-can" aria-hidden="true"></i> Deaktivieren
                     </button>
                 </div>
+                <button class="qr" type="button" data-action="qr" aria-label="QR-Code vergrößern">
+                    <img alt="QR-Code für den Login-Link">
+                    <i class="fas fa-expand" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="preview"></div>
+            <div class="buttons">
+                <button class="primary" type="button" data-action="message">
+                    <i class="fas fa-copy" aria-hidden="true"></i> Nachricht kopieren
+                </button>
+                <button class="secondary" type="button" data-action="url" aria-label="Nur Link kopieren">
+                    <i class="fas fa-link" aria-hidden="true"></i> Nur Link
+                </button>
+            </div>
+        </article>
+    </template>
+    <dialog aria-labelledby="shareTitle">
+        <h2 id="shareTitle"></h2>
+        <div class="content">
+            <img id="largeQr" alt="QR-Code zum Anmelden" hidden>
+            <p id="dialogText"></p>
+            <textarea id="manualCopy" aria-label="Text zum Kopieren" rows="7" readonly hidden></textarea>
+            <div class="buttons">
+                <button class="secondary" type="button" data-action="close">Schließen</button>
+                <button class="danger" type="button" data-action="confirm" hidden>Deaktivieren</button>
             </div>
         </div>
-
-        <!-- Aktive Links Bereich -->
-        <div class="col-md-8 mt-4" id="activeLinksSection">
-            <div class="card">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <h4>Aktive Links</h4>
-                    <span class="badge bg-secondary">{{ token_count }} / {{ max_tokens }}</span>
-                </div>
-                <div class="card-body">
-                    <div class="list-group" id="activeTokensList">
-                        {% for token in active_tokens %}
-                        <div class="list-group-item">
-                            <div class="row">
-                                <div class="col-md-8">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <small class="text-muted">Erstellt: {{ token.created_at.strftime('%H:%M') }} Uhr</small>
-                                        <span class="badge bg-primary">{{ token.remaining_minutes }} Min.</span>
-                                    </div>
-                                    <div class="input-group mb-3">
-                                        <input type="text" class="form-control" value="{{ token.url }}" readonly>
-                                        <button class="btn btn-outline-primary" onclick="copyUrl(this)">
-                                            <i class="fas fa-copy"></i>
-                                        </button>
-                                        <button class="btn btn-outline-danger" onclick="deleteToken('{{ token.token }}')">
-                                            <i class="fas fa-trash-alt"></i>
-                                        </button>
-                                    </div>
-                                </div>
-                                <div class="col-md-4 text-center">
-                                    <img src="data:image/png;base64,{{ token.qr_code }}" 
-                                         class="img-fluid qr-code-img" 
-                                         style="max-width: 150px; cursor: pointer;" 
-                                         onclick="showQrModal(this)"
-                                         alt="QR Code">
-                                </div>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Modal für QR Code Vergrößerung -->
-<div class="modal fade" id="qrModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-body text-center p-4">
-                <img id="modalQrCode" class="img-fluid" style="max-width: 100%;">
-            </div>
-        </div>
-    </div>
-</div>
-
+    </dialog>
+    <div id="feedback" role="status" hidden></div>
+</main>
 <script src="{{ url_for('static', filename='js/share.js') }}"></script>
 {% endblock %}

@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from app import db
 from app import auth
-from app.models import AuthToken, WalkingBus
+from app.models import AuthToken, TempToken, WalkingBus
 
 
 class TokenLifecycle(unittest.TestCase):
@@ -96,6 +96,29 @@ class TokenLifecycle(unittest.TestCase):
         revoked = self.client.delete('/api/temp-token/' + response.json['token'])
         self.assertEqual(revoked.status_code, 200)
         self.assertEqual(self.app.test_client().get(link, headers=headers).status_code, 401)
+
+    def test_share_message_matches_stored_expiry_in_bus_timezone(self):
+        from zoneinfo import ZoneInfo
+        with patch.object(auth, 'TIMEZONE', ZoneInfo('Europe/Berlin')):
+            generated = self.client.get('/api/generate-temp-token').json
+            token = db.session.get(TempToken, generated['token'])
+            self.assertEqual(generated['url'], generated['share_url'])
+            self.assertTrue(generated['message'].endswith('\n\n' + generated['url']))
+            self.assertIn(token.expiry.astimezone(auth.TIMEZONE).strftime('%d.%m.%Y, %H:%M Uhr'),
+                          generated['message'])
+            self.assertEqual(self.client.get('/api/temp-tokens').json['tokens'][0]['message'],
+                             generated['message'])
+
+            # Auch nach einem Tageswechsel zählt die gespeicherte Frist, unabhängig von der aktuellen ENV.
+            for month, hour in ((1, '00:15'), (7, '01:15')):
+                token.expiry = datetime(2099, month, 5, 23, 15, tzinfo=ZoneInfo('UTC')).astimezone().replace(tzinfo=None)
+                db.session.commit()
+                link = self.client.get('/api/temp-tokens').json['tokens'][0]
+                self.assertIn(f'06.{month:02}.2099, {hour} Uhr', link['message'])
+                self.assertEqual(datetime.fromisoformat(link['expires_at']).timestamp(), token.expiry.timestamp())
+            token.expiry = datetime.now() - timedelta(seconds=1)
+            db.session.commit()
+            self.assertEqual(self.client.get('/api/temp-tokens').json['tokens'], [])
 
     def test_pwa(self):
         browser = 'testpwa'

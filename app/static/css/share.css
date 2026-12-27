@@ -1,0 +1,222 @@
+#share {
+    --line: #dce1e6;
+    --danger: #ac2434;
+    --green: #105635;
+    max-width: 590px;
+    padding: 6px clamp(0px, calc(10vw - 37px), 8px) 20px;
+    line-height: 1.4;
+    font-size: 0.94rem;
+}
+[data-theme='dark'] #share {
+    --line: #45505d;
+    --danger: #ffafb8;
+    --green: #b7f4cb;
+}
+#share [hidden] {
+    display: none !important;
+}
+#share .share-card,
+#share dialog {
+    color: var(--text-color);
+    background: var(--card-bg);
+    box-shadow:
+        0 3px 8px #0001,
+        0 0 0 1px var(--line);
+    border-radius: 10px;
+}
+#share .share-card {
+    margin-bottom: 14px;
+    overflow: hidden;
+}
+#share :is(h1, h2) {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    background: #414141;
+    color: white;
+    font-size: 1.05rem;
+    font-weight: 600;
+    padding: 9px 12px;
+    margin: 0;
+    min-height: 45px;
+}
+#share #counter {
+    margin-left: auto;
+    font-size: 0.83rem;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: #fafafa;
+    color: #25282c;
+}
+#share .content {
+    padding: 12px;
+}
+#share p {
+    margin: 0;
+}
+#share .hint {
+    font-size: 0.85rem;
+    color: var(--wb-muted);
+}
+#share #limit,
+#share #generateBtn {
+    margin-top: 10px;
+}
+#share button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-weight: 600;
+    min-height: 44px;
+    border-radius: 8px;
+    border: 0;
+    touch-action: manipulation;
+    padding: 6px 10px;
+}
+#share :focus-visible {
+    outline: 3px solid var(--wb-focus);
+    outline-offset: 2px;
+}
+#share button:disabled {
+    opacity: 0.6;
+}
+#share .primary {
+    color: white;
+    background: #1262d6;
+    flex: 1;
+}
+#share #generateBtn {
+    width: 100%;
+}
+#share .secondary {
+    background: var(--wb-gray);
+    color: var(--text-color);
+}
+#share .danger {
+    background: #b13042;
+    color: white;
+}
+#share .buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+#share dialog .buttons button {
+    flex: 1;
+}
+#share article + article {
+    border-top: 5px solid var(--wb-gray);
+}
+#share .details {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+#share time {
+    display: inline-block;
+    background: var(--wb-green);
+    color: var(--green);
+    border-radius: 6px;
+    font-size: 0.87rem;
+    font-weight: 650;
+    padding: 5px 8px;
+}
+#share time span {
+    white-space: nowrap;
+}
+#share .created {
+    margin-top: 6px;
+    font-size: 0.79rem;
+}
+#share .revoke {
+    background: none;
+    color: var(--danger);
+    font-size: 0.84rem;
+    padding: 0;
+}
+#share .qr {
+    position: relative;
+    border: 1px solid var(--line);
+    padding: 0;
+    overflow: hidden;
+    background: white;
+    flex-shrink: 0;
+}
+#share .qr img {
+    width: 96px;
+    height: 96px;
+}
+#share .qr i {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    font-size: 0.7rem;
+    color: #414141;
+}
+#share .preview {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--wb-gray);
+    font-size: 0.89rem;
+    margin-top: 8px;
+    user-select: text;
+}
+#share dialog {
+    width: min(94vw, 410px);
+    border: 0;
+    padding: 0;
+}
+#share dialog::backdrop {
+    background: #07112088;
+}
+#largeQr {
+    width: 100%;
+    border-radius: 8px;
+    margin-bottom: 10px;
+}
+#manualCopy {
+    width: 100%;
+    margin-top: 10px;
+    font-size: 16px;
+}
+#share #errorMessage {
+    padding: 10px;
+    color: var(--danger);
+    font-size: 0.9rem;
+    border-radius: 8px;
+    background: var(--wb-gray);
+    margin-bottom: 14px;
+}
+#share #errorMessage button {
+    color: var(--wb-blue);
+    background: transparent;
+}
+#share #feedback {
+    position: fixed;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--text-color);
+    color: var(--bg-color);
+    font-size: 0.91rem;
+    font-weight: 600;
+    padding: 12px 18px;
+    width: max-content;
+    max-width: 94vw;
+    border-radius: 10px;
+}
+@media (max-width: 370px) {
+    #share .buttons button {
+        font-size: 0.84rem;
+        padding-inline: 6px;
+        gap: 5px;
+    }
+    #share .qr img {
+        width: 82px;
+        height: 82px;
+    }
+}

@@ -21,13 +21,7 @@ from .common import get_platform
 
 @bp.route("/share")
 def share():
-    """Template route that uses dictionary directly"""
-    token_data = get_active_temp_tokens()
-    return render_template("share.html",
-                         active_tokens=token_data['tokens'],
-                         token_count=token_data['count'],
-                         max_tokens=token_data['max'],
-                         login_link_validity_minutes=TOKEN_VALIDITY_MINUTES)
+    return render_template("share.html", login_link_validity_minutes=TOKEN_VALIDITY_MINUTES)
 
 
 @bp.route("/api/temp-tokens")

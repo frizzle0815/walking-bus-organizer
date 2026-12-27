@@ -1,6 +1,6 @@
 from functools import wraps
 from flask import request, jsonify, current_app, session, url_for
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from hashlib import sha256
 from math import ceil
@@ -13,7 +13,7 @@ import io
 import base64
 import secrets
 import string
-from . import get_current_time
+from . import TIMEZONE, get_current_time
 from sqlalchemy import func, or_
 
 # JWT Configuration
@@ -368,61 +368,45 @@ def generate_temp_token():
     db.session.add(new_token)
     db.session.commit()
     
-    # Generate share URL and QR code
-    share_url = url_for('main.temp_login_route', token=token, _external=True)
+    link = share_link_data(new_token, datetime.now())
+    return jsonify(**link, share_url=link['url'], expires_in=TOKEN_VALIDITY_MINUTES)
+
+
+def share_link_data(token, now):
+    """Anzeige, Nachricht und QR-Code beziehen sich auf denselben gespeicherten Link."""
+    url = url_for('main.temp_login_route', token=token.id, _external=True)
+    # Ablauf wie beim Login in Serverzeit, created_at dagegen in UTC gespeichert.
+    expiry = token.expiry.astimezone(TIMEZONE)
+    created = token.created_at.replace(tzinfo=timezone.utc).astimezone(TIMEZONE)
+    deadline = expiry.strftime('%d.%m.%Y, %H:%M Uhr')
     qr = qrcode.QRCode(version=1, box_size=10, border=5)
-    qr.add_data(share_url)
+    qr.add_data(url)
     qr.make(fit=True)
-    qr_img = qr.make_image(fill_color="black", back_color="white")
-    
     buffered = io.BytesIO()
-    qr_img.save(buffered, format="PNG")
-    qr_code_base64 = base64.b64encode(buffered.getvalue()).decode()
-    
-    return jsonify({
-        'token': token,
-        'share_url': share_url,
-        'qr_code': qr_code_base64,
-        'expires_in': TOKEN_VALIDITY_MINUTES
-    })
+    qr.make_image(fill_color="black", back_color="white").save(buffered, format="PNG")
+    return {
+        'token': token.id,
+        'url': url,
+        'qr_code': base64.b64encode(buffered.getvalue()).decode(),
+        'created_at': token.created_at,
+        'created_time': created.strftime('%H:%M'),
+        'remaining_minutes': int((token.expiry - now).total_seconds() / 60),
+        'expires_at': expiry.isoformat(),
+        'deadline': deadline,
+        'message': f"Hallo! 👋\nHier ist der Login-Link für den Walking Bus.\nGültig bis {deadline}.\n\n{url}",
+    }
 
 
 def get_active_temp_tokens():
-    """Get all active temporary tokens with remaining validity time"""
     cleanup_expired_tokens()
-    current_time = datetime.now()
-    
+    now = datetime.now()
     tokens = TempToken.query.filter(
         TempToken.walking_bus_id == session['walking_bus_id'],
-        TempToken.expiry > current_time,
-        TempToken.is_pwa_token == False  # Only get share tokens
-    ).all()
-    
-    active_tokens = []
-    for token in tokens:
-        remaining_time = (token.expiry - current_time).total_seconds() / 60
-        url = url_for('main.temp_login_route', token=token.id, _external=True)
-        
-        qr = qrcode.QRCode(version=1, box_size=10, border=5)
-        qr.add_data(url)
-        qr.make(fit=True)
-        qr_img = qr.make_image(fill_color="black", back_color="white")
-        
-        buffered = io.BytesIO()
-        qr_img.save(buffered, format="PNG")
-        qr_code_base64 = base64.b64encode(buffered.getvalue()).decode()
-        
-        active_tokens.append({
-            'token': token.id,
-            'url': url,
-            'remaining_minutes': int(remaining_time),
-            'created_at': token.created_at,
-            'qr_code': qr_code_base64
-        })
-    
-    # Return dictionary instead of jsonify response
+        TempToken.expiry > now,
+        TempToken.is_pwa_token.is_(False)
+    ).order_by(TempToken.created_at.desc(), TempToken.id).all()
     return {
-        'tokens': sorted(active_tokens, key=lambda x: x['remaining_minutes'], reverse=True),
+        'tokens': [share_link_data(token, now) for token in tokens],
         'count': len(tokens),
         'max': MAX_TEMP_TOKENS
     }
