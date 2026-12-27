@@ -159,6 +159,10 @@ class LiveTests(unittest.TestCase):
             event.remove(db.engine, 'before_cursor_execute', count)
         self.assertEqual(len(snapshot['stations'][0]['participants']), 30)
         self.assertEqual(len(snapshot['days']), 6)
+        self.assertEqual([day['date'] for day in snapshot['week']], [
+            (self.now.date() + timedelta(days=i)).isoformat() for i in range(6)
+        ])
+        self.assertEqual(set(snapshot['days']), {day['date'] for day in snapshot['week']})
         self.assertLessEqual(len(queries), 16)
         url = '/api/attendance/101'
         payload = dict(date=self.date, version=0, attendance=True)
@@ -496,7 +500,6 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(days[7]['companions'][0]['name'], '0')
             self.assertEqual(days[2]['companions'][0]['name'], '2')
             self.assertEqual(days[9]['companions'], [])
-            self.assertEqual(self.client.get('/api/companions/schedule/overview').json, days)
 
         extra = self.client.get(url, query_string=dict(weeks=1, start=first['nextStart'])).json
         self.assertNotIn('companions', extra)
@@ -508,6 +511,25 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(extra['days'][1]['reasonType'], 'MANUAL_OVERRIDE')
         self.assertEqual(extra['days'][2]['companions'][0]['name'], '2')
         self.assertEqual(extra['nextStart'], '2027-02-01')
+
+    def test_roster_includes_new_companion_and_updated_settings(self):
+        bus = db.session.get(WalkingBus, 73)
+        previous = bus.min_companions
+        created = self.client.post('/api/companions', json={'name': 'Lena'})
+        self.assertEqual(created.status_code, 200)
+        person_id = created.json['id']
+
+        def cleanup():
+            bus.min_companions = previous
+            db.session.delete(db.session.get(Companion, person_id))
+            db.session.commit()
+        self.addCleanup(cleanup)
+
+        saved = self.client.post('/api/walking-bus-settings', json={'min_companions': 3})
+        self.assertEqual(saved.status_code, 200)
+        roster = self.client.get('/api/companions/roster').json
+        self.assertEqual(roster['minCompanions'], 3)
+        self.assertIn((person_id, 'Lena'), [(c['id'], c['name']) for c in roster['companions']])
 
     def test_invalid_roster_range(self):
         for params in ('weeks=0', 'weeks=13', 'weeks=x', 'start=invalid', 'start=2027-01-26'):
@@ -641,8 +663,7 @@ class LiveTests(unittest.TestCase):
             return dict(dt=timestamp, weather=[dict(id=800, icon='01d')], pop=0)
         expired = dict(record(7), dt=record(7)['dt'] - 86400)
         get.return_value.json.return_value = dict(hourly=[expired, record(7)], daily=[record(12)])
-        self.client.post('/api/weather/trigger-update')
-        self.client.get('/api/live-state')
+        self.assertEqual(self.client.get('/api/live-state').status_code, 200)
         get.assert_not_called()
         refresh_weather(self.app)
         redis.set.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, '1', nx=True, ex=600)

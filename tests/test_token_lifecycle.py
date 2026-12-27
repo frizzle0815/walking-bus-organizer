@@ -115,5 +115,5 @@ class TokenLifecycle(unittest.TestCase):
         yesterday = datetime.now() - timedelta(hours=12)
         self.record.last_used = yesterday
         db.session.commit()
-        self.assertEqual(self.client.get('/api/daily-status').status_code, 200)
+        self.assertEqual(self.client.get('/api/live-state').status_code, 200)
         self.assertEqual(self.record.last_used, yesterday)

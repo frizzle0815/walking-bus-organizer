@@ -457,21 +457,6 @@ def revoke_auth_token(token_id):
         return jsonify({"success": True})
     return jsonify({"error": "Token not found"}), 404
 
-########################################
-########################################
-
-
-@bp.route("/api/initial-load")
-@require_auth
-def get_initial_load():
-    try:
-        walking_bus_id = get_current_walking_bus_id()
-        stations_data = get_stations_data(walking_bus_id)
-        return jsonify({"stations": stations_data})
-    except Exception as e:
-        current_app.logger.error(f"[INITIAL_LOAD] Error: {str(e)}")
-        return jsonify({"error": str(e)}), 500
-
 
 def get_stations_data(walking_bus_id):
     """Helper function to get stations with participants"""
@@ -833,16 +818,15 @@ def create_participant():
     })
 
 
-@bp.route("/api/participants/<int:participant_id>", methods=["PUT"], defaults={"station_id": None})
-@bp.route("/api/stations/<int:station_id>/participants/<int:participant_id>", methods=["PUT"])
+@bp.route("/api/participants/<int:participant_id>", methods=["PUT"])
 @require_auth
-def update_participant(station_id, participant_id):
+def update_participant(participant_id):
     bus_id = get_current_walking_bus_id()
     data = request.get_json()
     lock_roster(bus_id)
     participant = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
 
-    # Retain support for moving a single participant from older clients.
+    # A single participant can also change stations without a full reorder.
     destination = participant.station_id
     if 'station_id' in data:
         destination = Station.query.filter_by(id=data['station_id'], walking_bus_id=bus_id).first_or_404().id
@@ -1062,7 +1046,7 @@ def scheduled_companions(date, companions, custom, assignments):
 
 
 def build_days(bus_id, dates, now):
-    """Load a single day or the mobile six-day view with a fixed set of queries."""
+    """Load the mobile six-day view with a fixed set of queries."""
     today = now.date()
     bus = db.session.get(WalkingBus, bus_id)
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
@@ -1135,16 +1119,6 @@ def live_state():
     return response
 
 
-@bp.route("/api/daily-status", methods=["GET", "POST"])
-@require_auth
-def get_daily_status():
-    data = request.get_json() if request.method == 'POST' else request.args
-    now = get_current_time()
-    date = datetime.strptime(data['date'], '%Y-%m-%d').date() if data.get('date') else now.date()
-    days, _ = build_days(get_current_walking_bus_id(), [date], now)
-    return jsonify(days[date.isoformat()])
-
-
 def weather_for_dates(bus_id, dates):
     calculations = WeatherCalculation.query.filter_by(walking_bus_id=bus_id).filter(
         WeatherCalculation.date.in_(dates))
@@ -1167,13 +1141,6 @@ def get_bus_weather():
     except ValueError:
         return jsonify(status='error', message='Invalid date format'), 400
     return jsonify(weather_for_dates(bus_id, [target]).get(target.isoformat(), dict(status='success', data=None)))
-
-
-@bp.route("/api/weather/trigger-update", methods=['POST'])
-@require_auth
-def trigger_weather_update():
-    # Older PWAs still send this on startup. Only the scheduler polls OpenWeather.
-    return jsonify(status="success")
 
 
 @bp.route("/api/weather/update", methods=["POST"])
@@ -1690,108 +1657,7 @@ def update_pwa_status():
     return jsonify({"success": True})
 
 
-#####################################################
-######################################################
-
-
-
 # Schedule and Calendar Routes
-@bp.route("/api/initialize-daily-status", methods=["POST"])
-@require_auth
-def initialize_daily_status():
-    try:
-        # Get and validate date from request
-        data = request.get_json()
-        requested_date = None
-        if data and 'date' in data:
-            try:
-                requested_date = datetime.strptime(data['date'], '%Y-%m-%d').date()
-            except ValueError:
-                return jsonify({"error": "Invalid date format. Use YYYY-MM-DD"}), 400
-
-        walking_bus_id = get_current_walking_bus_id()
-        target_date = requested_date if requested_date else get_current_date()
-        current_time = get_current_time().time()
-        
-        current_app.logger.info(f"Initializing daily status for {target_date} at {current_time}")
-
-        # Get schedule information
-        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-        schedule_data = None
-        if schedule:
-            weekday = target_date.weekday()
-            weekday_name = WEEKDAY_MAPPING[weekday]
-            start_time = getattr(schedule, f"{weekday_name}_start", None)
-            end_time = getattr(schedule, f"{weekday_name}_end", None)
-            
-            schedule_data = {
-                "active": getattr(schedule, weekday_name, False),
-                "start": start_time.strftime("%H:%M") if start_time else None,
-                "end": end_time.strftime("%H:%M") if end_time else None
-            }
-
-        # Get daily note
-        daily_note = DailyNote.query.filter_by(
-            date=target_date,
-            walking_bus_id=walking_bus_id
-        ).first()
-
-        # Check walking bus status with reason
-        walking_bus_day, reason, reason_type = check_walking_bus_day(
-            target_date, 
-            include_reason=True,
-            walking_bus_id=walking_bus_id
-        )
-
-        # Time check for current day
-        time_passed = False
-        today = get_current_date()
-
-        if walking_bus_day and schedule_data and schedule_data["end"]:
-            end_time = datetime.strptime(schedule_data["end"], "%H:%M").time()
-            
-            if target_date == today and current_time > end_time:
-                walking_bus_day = False
-                reason = "Der Walking Bus hat heute bereits stattgefunden."
-                reason_type = "TIME_PASSED"
-                time_passed = True
-
-        # Handle reason formatting
-        display_reason = (
-            reason if time_passed
-            else reason.get("full_reason", "") if reason_type == "HOLIDAY" and isinstance(reason, dict)
-            else str(reason)
-        )
-
-        # Create response
-        response = jsonify({
-            "success": True,
-            "currentDate": target_date.isoformat(),
-            "isWalkingBusDay": walking_bus_day,
-            "reason": display_reason,
-            "reason_type": reason_type,
-            "note": daily_note.note if daily_note else None,
-            "schedule": schedule_data,
-        })
-
-        return response
-
-    except Exception as e:
-        current_app.logger.error(f"Error in initialize_daily_status: {str(e)}")
-        db.session.rollback()
-        return jsonify({"error": str(e)}), 500
-
-
-
-@bp.route("/api/week-overview")
-@require_auth
-def get_week_overview():
-    now = get_current_time()
-    dates = [now.date() + timedelta(days=i) for i in range(6)]
-    _, week = build_days(get_current_walking_bus_id(), dates, now)
-    return jsonify(week)
-
-
 @bp.route("/api/walking-bus-schedule", methods=["GET"])
 @require_auth
 def get_schedule():
@@ -2043,13 +1909,6 @@ def update_future_entries():
     
     commit_bus_change(walking_bus_id)
     return jsonify({"success": True})
-
-
-@bp.route('/api/trigger-update', methods=['POST'])
-@require_auth
-def trigger_update():
-    # Older PWAs still call this after the change was already published.
-    return jsonify(success=True)
 
 
 @bp.route('/stream')
@@ -2398,62 +2257,6 @@ def check_walking_bus_day(date, include_reason=False, walking_bus_id=None):
     return check_walking_bus_day_base(date, include_reason, walking_bus_id)
 
 
-@bp.route('/api/calendar/schedule-overview')
-@require_auth
-def get_schedule_overview():
-    """Lädt Kalenderdaten für die nächsten 4 Wochen ab heute"""
-    walking_bus_id = get_current_walking_bus_id()
-    
-    today = get_current_date()
-    
-    # Berechne Wochenstart (Montag) der aktuellen Woche
-    days_since_monday = today.weekday()
-    week_start = today - timedelta(days=days_since_monday)
-    
-    # Ende der 4. Woche (Sonntag)
-    week_end = week_start + timedelta(days=27)  # 4 Wochen = 28 Tage, -1 für Ende
-    
-    calendar_data = []
-    current_date = week_start
-    
-    while current_date <= week_end:
-        is_active, reason, reason_type = check_walking_bus_day(
-            current_date, 
-            include_reason=True,
-            walking_bus_id=walking_bus_id
-        )
-        daily_note = DailyNote.query.filter_by(
-            date=current_date,
-            walking_bus_id=walking_bus_id
-        ).first()
-        
-        # Map reason types to display text - keeping the original mapping
-        display_reason = {
-            "NO_SCHEDULE": "Keine Planung",
-            "INACTIVE_WEEKDAY": "Kein Bus",
-            "WEEKEND": "Wochenende",
-            "HOLIDAY": reason,
-            "VACATION_BREAK": reason,
-            "WEATHER": reason,
-            "CUSTOM_NOTE": reason,
-            "NORMAL": None
-        }.get(reason_type, reason)
-        
-        calendar_data.append({
-            'date': current_date.isoformat(),
-            'isActive': is_active,
-            'reason': display_reason,
-            'reasonType': reason_type,
-            'hasNote': daily_note is not None,
-            'noteText': daily_note.note if daily_note else None,
-            'isToday': current_date == today,
-            'isPast': current_date < today
-        })
-        
-        current_date += timedelta(days=1)
-    
-    return jsonify(calendar_data)
-
 def calendar_status(base, override):
     """Use the same short labels when loading and editing a calendar day."""
     active, reason, kind = base
@@ -2715,17 +2518,6 @@ def companion_data(person):
                 **{day: getattr(person, day) for day in WEEKDAY_MAPPING.values()})
 
 
-@bp.route("/api/companions")
-@require_auth
-def get_companions():
-    """Get all companions for the current walking bus"""
-    walking_bus_id = get_current_walking_bus_id()
-    companions = Companion.query.filter_by(walking_bus_id=walking_bus_id)\
-                               .order_by(Companion.position).all()
-    
-    return jsonify([companion_data(c) for c in companions])
-
-
 @bp.route("/api/companions", methods=["POST"])
 @require_auth
 def create_companion():
@@ -2901,18 +2693,6 @@ def companion_schedule_days(bus_id, start, weeks):
             companions=scheduled_companions(date, companions, custom, assignments) if active else []
         ))
     return days, schedule, companions, custom
-
-
-@bp.route("/api/companions/schedule/overview")
-@require_auth
-def get_companion_schedule_overview():
-    """Preserve the list response for older clients."""
-    today = get_current_date()
-    start = today - timedelta(days=today.weekday())
-    days, schedule, _, _ = companion_schedule_days(get_current_walking_bus_id(), start, 4)
-    if not schedule:
-        return jsonify(error="Keine Walking Bus Planung gefunden"), 404
-    return jsonify(days)
 
 
 @bp.route("/api/companions/roster")
@@ -3279,21 +3059,6 @@ def delete_companion_custom_schedule(companion_id, schedule_id):
     commit_bus_change(walking_bus_id)
     
     return jsonify({"success": True})
-
-
-@bp.route("/api/walking-bus-settings")
-@require_auth
-def get_walking_bus_settings():
-    """Get Walking Bus settings like min_companions"""
-    walking_bus_id = get_current_walking_bus_id()
-    walking_bus = WalkingBus.query.filter_by(id=walking_bus_id).first()
-    
-    if not walking_bus:
-        return jsonify({"error": "Walking Bus nicht gefunden"}), 404
-    
-    return jsonify({
-        'min_companions': walking_bus.min_companions if walking_bus.min_companions is not None else 0
-    })
 
 
 @bp.route("/api/walking-bus-settings", methods=["POST"])
