@@ -11,6 +11,13 @@
 </div>
 
 <div class="container-fluid px-2 py-2 content-container">
+    <div id="load-error" hidden>
+        <div class="alert alert-warning text-center">
+            <div role="status">Aktuelle Daten sind gerade nicht verfügbar.</div>
+            <button type="button" class="btn btn-primary mt-2" id="retry-load">Erneut versuchen</button>
+        </div>
+        <div id="saved-today"></div>
+    </div>
     <div id="stations"></div>
 </div>
 
@@ -855,7 +862,52 @@
 
 </style>
 
-<script src="/static/js/live-state.js?v=3"></script>
+<script>
+    // Keep recovery available even if the live-state script itself fails to load.
+    const retryLoad = document.getElementById('retry-load');
+    retryLoad.onclick = () => location.reload();
+    function showLoadError() {
+        document.getElementById('loading-overlay').style.display = 'none';
+        document.getElementById('load-error').hidden = false;
+        const list = document.getElementById('saved-today');
+        list.replaceChildren();
+        try {
+            const saved = JSON.parse(localStorage.getItem('walkingBusToday'));
+            const token = localStorage.getItem('auth_token');
+            if (!saved?.owner || !token) return;
+            const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+            const today = new Date().toLocaleDateString('sv-SE', {timeZone: saved.timezone});
+            if (saved.owner !== payload.token_identifier || !(payload.exp * 1000 > Date.now()) ||
+                saved.date !== today) return;
+
+            // Never feed cached data into the editable live view.
+            const fragment = document.createDocumentFragment();
+            const label = document.createElement('p');
+            label.textContent = 'Gespeicherter Stand von heute · Nur Lesen';
+            fragment.append(label);
+            for (const station of saved.stations) {
+                const section = document.createElement('section');
+                section.className = 'station-card overflow-hidden';
+                const title = document.createElement('h2');
+                title.className = 'h6 p-2 text-white mb-0';
+                title.textContent = station.name + ' ' + (station.arrival || '');
+                section.append(title);
+                for (const person of station.people) {
+                    const row = document.createElement('div');
+                    row.className = 'p-2 border-bottom text-dark ' + (person.active ? 'bg-success-subtle' : 'bg-danger-subtle');
+                    row.textContent = (person.active ? (person.present ? '✓ ' : '○ ') : '× ') + person.name;
+                    section.append(row);
+                }
+                fragment.append(section);
+            }
+            list.append(fragment);
+        } catch (error) {
+            console.warn('Gespeicherter Stand nicht verfügbar', error);
+        }
+    }
+    const initialLoadTimer = setTimeout(showLoadError, 5000);
+</script>
+<script src="/static/js/live-state.js?v=4"></script>
 <script>
     let currentParticipantId = null;
     let globalDailyStatus = null;
@@ -1024,15 +1076,13 @@ function showDay(date) {
 }
 
 const live = new LiveState({
+    unavailable: showLoadError,
     indicate(state, participantId) {
         const icon = document.querySelector('.connection-indicator');
         const spinner = state === 'saving' || state === 'reconnecting';
         icon.className = 'fas connection-indicator ' + (spinner ? 'fa-spinner ' : 'fa-circle ') + state;
         updateLocks(participantId);
-        if (state === 'disconnected') {
-            calendarRequest++;
-            if (live.snapshot || !navigator.onLine) document.getElementById('loading-overlay').style.display = 'none';
-        }
+        if (state === 'disconnected') calendarRequest++;
     },
     render(snapshot) {
         const previous = window.appState?.currentDate;
@@ -1040,6 +1090,9 @@ const live = new LiveState({
         serverTime = snapshot.time;
         showDay(selected);
         storeToday(snapshot);
+        clearTimeout(initialLoadTimer);
+        document.getElementById('load-error').hidden = true;
+        document.getElementById('saved-today').replaceChildren();
         document.getElementById('loading-overlay').style.display = 'none';
         if (!pwaInitialized) {
             pwaInitialized = true;
@@ -1095,6 +1148,11 @@ const live = new LiveState({
 document.addEventListener('DOMContentLoaded', () => {
     initializeSizeControls();
     setupModalHandling();
+    retryLoad.onclick = () => {
+        retryLoad.disabled = true;
+        live.connect();
+        setTimeout(() => { retryLoad.disabled = false; }, 1500);
+    };
     live.start();
 });
 

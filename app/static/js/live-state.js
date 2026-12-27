@@ -22,15 +22,20 @@ class LiveState {
     stop() {
         clearTimeout(this.retry);
         clearTimeout(this.watchdog);
-        this.connection?.source.close();
+        this.connection?.source?.close();
         this.connection = null;
         this.pending.clear();
         this.display('disconnected');
     }
 
+    unavailable() {
+        if (!this.snapshot && !document.hidden) this.view.unavailable();
+    }
+
     retryLater(connection) {
         if (this.connection !== connection) return;
         this.stop();
+        this.unavailable();
         if (navigator.onLine && !document.hidden) {
             this.retry = setTimeout(() => this.connect(), this.retryDelay);
             this.retryDelay = Math.min(10000, this.retryDelay * 2);
@@ -57,12 +62,17 @@ class LiveState {
 
     async connect() {
         this.stop();
-        if (!navigator.onLine || document.hidden) return;
+        if (!navigator.onLine || document.hidden) return this.unavailable();
         this.display('reconnecting');
-        const source = new EventSource('/stream');
-        const connection = {source, revision: 0};
+        const connection = {revision: 0};
         this.connection = connection;
         this.watch(connection);
+        try {
+            connection.source = new EventSource('/stream');
+        } catch (error) {
+            return this.retryLater(connection);
+        }
+        const source = connection.source;
         source.onerror = () => {
             if (this.connection !== connection) return;
             // A 401 on the parallel GET can still restore the PWA cookie.
@@ -197,7 +207,10 @@ class LiveState {
             if (event.persisted && !this.connection) this.connect();
         });
         window.addEventListener('online', () => this.connect());
-        window.addEventListener('offline', () => this.stop());
+        window.addEventListener('offline', () => {
+            this.stop();
+            this.unavailable();
+        });
         this.connect();
     }
 }

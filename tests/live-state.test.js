@@ -21,6 +21,7 @@ function setup() {
         readFileSync(join(__dirname, '../app/static/js/live-state.js'), 'utf8') + '\nLiveState', context);
     const live = new LiveState({
         indicate(state) { states.push(state); },
+        unavailable() { states.push('unavailable'); },
         clock() {}, render() {}, refreshCalendar() {}, change() {}
     });
     live.request = (url, options) => new Promise((resolve, reject) => requests.push({url, options, resolve, reject}));
@@ -141,4 +142,45 @@ test('Saving tracks each participant, control and date until its own confirmatio
     requests[3].reject(new Error('offline'));
     await calendar;
     assert.equal(live.state, 'disconnected');
+});
+
+test('First load failure allows recovery without accepting writes or stale callbacks', async () => {
+    const {live, streams, requests, states, snapshot, ready} = setup();
+    const first = live.connect();
+    requests[0].reject(new Error('503'));
+    await first;
+    assert.equal(states.at(-1), 'unavailable');
+    const retry = live.connect();
+    streams[0].emit(ready);
+    requests[1].resolve(snapshot);
+    await retry;
+    assert.equal(live.writable(1), false);
+    streams[1].emit(ready);
+    assert.equal(live.writable(1), true);
+    streams[1].onerror();
+    assert.equal(live.writable(1), false);
+    assert.equal(states.at(-1), 'disconnected');
+    assert.equal(live.snapshot, snapshot);
+});
+
+test('Offline start and interrupted first request both show recovery until online', async () => {
+    const {live, streams, requests, states, navigator, listeners, snapshot, ready} = setup();
+    navigator.onLine = false;
+    live.start();
+    assert.equal(states.at(-1), 'unavailable');
+    assert.equal(requests.length, 0);
+    navigator.onLine = true;
+    listeners.online();
+    navigator.onLine = false;
+    listeners.offline();
+    requests[0].resolve(snapshot);
+    await new Promise(setImmediate);
+    assert.equal(states.at(-1), 'unavailable');
+    assert.equal(live.snapshot, undefined);
+    navigator.onLine = true;
+    listeners.online();
+    streams[1].emit(ready);
+    requests[1].resolve(snapshot);
+    await new Promise(setImmediate);
+    assert.equal(live.writable(1), true);
 });
