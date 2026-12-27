@@ -1440,19 +1440,6 @@ function updateParticipantStatusUI(participantElement, state) {
     }
 }
 
-// Update aller Participant Status
-function updateAllParticipantStates(dailyStatus) {
-    window.appState.participants.forEach((participant, id) => {
-        const element = document.querySelector(`[data-participant-id="${id}"]`);
-        if (element) {
-            const state = calculateParticipantStatusState(id, dailyStatus);
-            updateParticipantStatusUI(element, state);
-        }
-    });
-}
-
-
-
 function setupModalHandling() {
     console.log('[MODAL] Setting up modal handlers');
     
@@ -1786,12 +1773,6 @@ function render_WeekOverview(weekData, selectedDate) {
     return weekElement;
 }
 
-function render_WeekContainer() {
-    const weekElement = document.createElement('div');
-    weekElement.className = 'week d-flex justify-content-between';
-    return weekElement;
-}
-
 function render_WeekDay(dayData, selectedDate) {
     const wrapper = document.createElement('div');
     wrapper.className = `calendar-day-wrapper ${dayData.date === selectedDate ? 'selected-day' : ''}`;
@@ -2101,32 +2082,6 @@ function initializeSizeControls() {
             }
         }
     }
-
-
-function initializeViewToggle() {
-    const viewToggle = document.getElementById('viewToggle');
-    const stationsContainer = document.getElementById('stations');
-    
-    // Load saved preference
-    const isCompactView = localStorage.getItem('compactView') === 'true';
-    if (isCompactView) {
-        stationsContainer.classList.add('compact-view');
-        viewToggle.innerHTML = '<i class="fas fa-expand"></i>';
-    }
-    
-    viewToggle.addEventListener('click', () => {
-        stationsContainer.classList.toggle('compact-view');
-        const isNowCompact = stationsContainer.classList.contains('compact-view');
-        
-        // Update button icon
-        viewToggle.innerHTML = isNowCompact ? 
-            '<i class="fas fa-expand"></i>' : 
-            '<i class="fas fa-compress"></i>';
-            
-        // Save preference
-        localStorage.setItem('compactView', isNowCompact);
-    });
-}
 
 async function updateWeatherDisplay() {
     try {

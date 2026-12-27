@@ -4,8 +4,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const base = fs.readFileSync('app/templates/base.html', 'utf8');
-const script = base.slice(base.indexOf('let pushRegistration;'), base.indexOf('function showUpdateNotification')) +
-    base.slice(base.indexOf('let indicatorRequest'), base.indexOf('async function reloadCorePagesforiOS'));
+function section(start, end) {
+    const from = base.indexOf(start);
+    const to = base.indexOf(end, from);
+    assert.ok(from >= 0 && to > from, `Missing PWA section: ${start} … ${end}`);
+    return base.slice(from, to);
+}
+const script = section('let pushRegistration;', 'window.PWAManager =') +
+    section('let indicatorRequest', 'async function reloadCorePagesforiOS');
 
 function setup() {
     const calls = [];
@@ -23,9 +29,12 @@ function setup() {
     const context = {
         setTimeout, clearTimeout, MessageChannel, console,
         navigator: {
-            serviceWorker: {register: async path => { calls.push(path); return registration; }},
+            serviceWorker: Object.assign(new EventTarget(), {
+                register: async path => { calls.push(path); return registration; }
+            }),
             permissions: {query: async () => ({state: 'granted'})}
         },
+        window: {location: {reload: () => calls.push('reload')}},
         localStorage: {getItem: () => 'v1', setItem: (_, value) => calls.push(value)},
         reloadCorePagesforiOS: () => calls.push('refresh'),
         document: {querySelector: () => ({classList: {toggle: (_, disabled) => calls.push(disabled)}})}
@@ -40,6 +49,12 @@ test('PWA startup shares registration, checks once and keeps explicit push refre
     await context.updateNotificationIndicator();
     assert.deepEqual(calls.sort(), ['/static/service-worker.js', 'update', 'keep-alive', 'CHECK_VERSION',
         'v2', 'refresh', 'CHECK_SUBSCRIPTION', false, 'CHECK_SUBSCRIPTION', false].sort());
+});
+
+test('switching to a new service worker reloads the page once', () => {
+    const {context, calls} = setup();
+    context.navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    assert.deepEqual(calls, ['reload']);
 });
 
 test('first install activates once even if updatefound and startup observe the same worker', async () => {

@@ -188,47 +188,9 @@ async function loadCalculationDetails() {
     }
 }
 
-
-
 document.addEventListener('DOMContentLoaded', () => {
     loadCalculationDetails();  // Lädt nur die vorhandenen Berechnungen
 });
-
-
-
-async function loadAllWeatherData() {
-    try {
-        const response = await fetch('/api/weather/all');
-        const data = await response.json();
-        
-        // Update minutely data
-        const minutelyBody = document.querySelector('#minutelyTable tbody');
-        minutelyBody.innerHTML = '';
-        data.minutely.forEach(record => {
-            const row = `<tr>
-                <td>${new Date(record.timestamp).toLocaleString()}</td>
-                <td>${record.precipitation}</td>
-            </tr>`;
-            minutelyBody.innerHTML += row;
-        });
-
-        // Update hourly data
-        const hourlyBody = document.querySelector('#hourlyTable tbody');
-        hourlyBody.innerHTML = '';
-        data.hourly.forEach(record => {
-            const row = `<tr>
-                <td>${new Date(record.timestamp).toLocaleString()}</td>
-                <td>${record.total_precipitation}</td>
-                <td>${(record.pop * 100).toFixed(1)}%</td>
-                <td><img src="http://openweathermap.org/img/w/${record.weather_icon}.png" alt="weather icon"></td>
-            </tr>`;
-            hourlyBody.innerHTML += row;
-        });
-    } catch (error) {
-        console.error('Error loading weather data:', error);
-    }
-}
-
     </script>
 </body>
 </html>

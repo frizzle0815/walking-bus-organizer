@@ -193,17 +193,6 @@
    </div>
  </nav>
 
- <div id="update-notification" class="toast align-items-center" role="alert" aria-live="assertive" aria-atomic="true" style="position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:1050;">
-    <div class="d-flex">
-        <div class="toast-body d-flex align-items-center">
-            <i class="fas fa-arrow-circle-up text-primary me-2"></i>
-            Update durchgeführt auf:
-            <span class="badge bg-secondary version-badge ms-2"></span>
-        </div>
-        <button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
-    </div>
-</div>
-
  {% endif %}
  <div class="container {% if hide_menu %}mt-0{% else %}mt-4{% endif %}">
      {% block content %}{% endblock %}
@@ -583,15 +572,6 @@ async function startPushWorker() {
     await updateNotificationIndicator();
 }
 
-function showUpdateNotification(version) {
-    const toast = new bootstrap.Toast(document.getElementById('update-notification'), {
-        autohide: false
-    });
-    const versionBadge = document.querySelector('.version-badge');
-    versionBadge.textContent = version;
-    toast.show();
-}
-
  navigator.serviceWorker?.addEventListener('controllerchange', () => {
     console.log('[BASE.HTML][UPDATE] New service worker took control, reloading page');
     window.location.reload();
@@ -671,26 +651,6 @@ window.PWAManager = {
         return this.status.isInstalled;
     }
 };
-
-
-async function ensurePersistentStorage() {
-    console.log('[BASE.HTML][STORAGE] Requesting persistent storage');
-    if (navigator.storage && navigator.storage.persist) {
-        const isPersisted = await navigator.storage.persist();
-        console.log('[BASE.HTML][STORAGE] Persistent storage granted:', isPersisted);
-        return isPersisted;
-    }
-    return false;
-}
-
- // Storage permission request
- async function requestStoragePermission() {
-     if (navigator.storage && navigator.storage.persist) {
-         const isPersisted = await navigator.storage.persist();
-         console.log(`Persistent storage granted: ${isPersisted}`);
-     }
- }
-
 
  // PWA installation handling
  let deferredPrompt;
@@ -794,73 +754,11 @@ if (installApp) {
      if (window.location.pathname === '/login') updateNotificationIndicator();
  });
 
-function SSE_updateTimeDisplay(time) {
-    const timeElement = document.getElementById('current-time');
-    if (timeElement && time !== timeElement.textContent) {
-        timeElement.textContent = time;
-        
-        const selectedDate = document.querySelector('.week-container .selected-day .calendar-day')?.dataset.date;
-        if (isCurrentDay(selectedDate)) {
-            const dailyStatus = window.appState.currentDailyStatus;
-            if (dailyStatus?.schedule?.end && isTimePassed(dailyStatus.schedule.end)) {
-                updateAllParticipantStates(dailyStatus);
-            }
-        }
-    }
-}
-
-
  function updateDarkModeIcon(isDark) {
      const icon = darkModeToggle.querySelector('i');
      icon.classList.remove('fa-sun', 'fa-moon');
      icon.classList.add(isDark ? 'fa-sun' : 'fa-moon');
  }
-
- async function logout() {
-    try {
-        // Clear localStorage first
-        tokenManager.invalidate();
-        localStorage.clear();
-        
-        // Call backend logout route
-        const response = await fetch('/logout');
-        const data = await response.json();
-        
-        // Unregister service worker if present
-        if (data.unregister_worker && 'serviceWorker' in navigator) {
-            const registrations = await navigator.serviceWorker.getRegistrations();
-            for (const registration of registrations) {
-                await registration.unregister();
-            }
-        }
-
-        // Delete all caches completely
-        if ('caches' in window) {
-            const cacheKeys = await caches.keys();
-            await Promise.all(
-                cacheKeys.map(key => caches.delete(key))
-            );
-        }
-
-        // Redirect to login page
-        window.location.href = '/login';
-    } catch (error) {
-        console.error('[LOGOUT] Error:', error);
-        window.location.href = '/login';
-    }
-}
-
-// Event Listener for Logout-Button
-document.addEventListener('DOMContentLoaded', () => {
-    const logoutLink = document.querySelector('a[href="/logout"]');
-    if (logoutLink) {
-        logoutLink.addEventListener('click', (e) => {
-            e.preventDefault();
-            logout();
-        });
-    }
-});
-
 
 let indicatorRequest = 0;
 async function updateNotificationIndicator() {
