@@ -1977,82 +1977,42 @@ def refresh_calendar_holidays():
 @bp.route("/api/calendar-data/<int:participant_id>", methods=["GET"])
 @require_auth
 def get_calendar_data(participant_id):
-    try:
-        walking_bus_id = get_current_walking_bus_id()
-        if not walking_bus_id:
-            return jsonify({"error": "No walking bus selected", "redirect": True}), 401
-        current_app.logger.info(f"Fetching calendar data for participant {participant_id}")
-        
-        # Verify participant belongs to current walking bus
-        participant = Participant.query.filter_by(
-            id=participant_id,
-            walking_bus_id=walking_bus_id
-        ).first_or_404()
-        
-        refresh_calendar_holidays()
-        today = get_current_date()
-        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-        end_time = getattr(schedule, f"{WEEKDAY_MAPPING[today.weekday()]}_end", None)
-        time_passed = end_time is not None and get_current_time().time() > end_time
+    bus_id = get_current_walking_bus_id()
+    person = Participant.query.filter_by(id=participant_id, walking_bus_id=bus_id).first_or_404()
+    refresh_calendar_holidays()
+    today = get_current_date()
+    start = today - timedelta(days=today.weekday())
+    end = start + timedelta(days=27)
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
+    end_time = getattr(schedule, f"{WEEKDAY_MAPPING[today.weekday()]}_end", None)
+    time_passed = end_time is not None and get_current_time().time() > end_time
 
-        
-        # Calculate dates for next 28 days starting from beginning of current week
-        week_start = today - timedelta(days=today.weekday())
-        dates_to_check = [week_start + timedelta(days=x) for x in range(28)]
-        
-        current_app.logger.info(f"Checking dates from {dates_to_check[0]} to {dates_to_check[-1]}")
+    # Load all four weeks in batches. For duplicate legacy rows use the same
+    # (lowest) entry ID as the live view and the status update endpoint.
+    entries = {e.date: e for e in CalendarStatus.query.filter_by(
+        participant_id=participant_id, walking_bus_id=bus_id
+    ).filter(CalendarStatus.date.between(start, end)).order_by(CalendarStatus.id.desc())}
+    overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
+                 .filter(WalkingBusOverride.date.between(start, end))}
+    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date <= end,
+                                          SchoolHoliday.end_date >= start).all()
 
-        # Get existing calendar entries for the participant within walking bus
-        calendar_entries = CalendarStatus.query.filter(
-            CalendarStatus.participant_id == participant_id,
-            CalendarStatus.walking_bus_id == walking_bus_id,
-            CalendarStatus.date.in_(dates_to_check)
-        ).order_by(CalendarStatus.id).all()
-        
-        current_app.logger.info(f"Found {len(calendar_entries)} existing calendar entries")
-        
-        calendar_data = []
-        for date in dates_to_check:
-            weekday = WEEKDAY_MAPPING[date.weekday()]
-            default_status = getattr(participant, weekday, False)
-            
-            # Find existing calendar entry if any
-            calendar_entry = next(
-                (entry for entry in calendar_entries if entry.date == date),
-                None
-            )
-            
-            # Get walking bus status from central function
-            is_active, reason, reason_type = check_walking_bus_day(date, include_reason=True)
-            
-            if date == today and is_active and time_passed:
-                is_active = False
-                reason = "Der Walking Bus hat heute bereits stattgefunden."
-                reason_type = "TIME_PASSED"
-
-            entry_data = {
-                'date': date.isoformat(),
-                'weekday': weekday,
-                'is_schedule_day': is_active,
-                'reason': reason,
-                'reason_type': reason_type,
-                'is_past': date < today,
-                'status': calendar_entry.status if calendar_entry else default_status,
-                'version': calendar_entry.revision if calendar_entry else 0,
-                'is_today': date == today
-            }
-            calendar_data.append(entry_data)
-            current_app.logger.debug(f"Processed date {date}: {entry_data}")
-        
-        current_app.logger.info(f"Successfully compiled calendar data with {len(calendar_data)} entries")
-        return jsonify(calendar_data)
-        
-    except Exception as e:
-        current_app.logger.error(f"Error in get_calendar_data: {str(e)}")
-        return jsonify({'error': str(e)}), 500
-
-
-
+    days = []
+    for offset in range(28):
+        date = start + timedelta(days=offset)
+        weekday = WEEKDAY_MAPPING[date.weekday()]
+        entry = entries.get(date)
+        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
+        active, reason, kind = day_status(date, schedule, overrides.get(date), holiday)
+        if date == today and active and time_passed:
+            active, reason, kind = False, "Der Walking Bus hat heute bereits stattgefunden.", "TIME_PASSED"
+        days.append(dict(
+            date=date.isoformat(), weekday=weekday, is_schedule_day=active,
+            reason=reason, reason_type=kind, is_past=date < today, is_today=date == today,
+            status=entry.status if entry else getattr(person, weekday),
+            version=entry.revision if entry else 0
+        ))
+    return jsonify(days)
 
 
 @bp.route("/api/update-future-entries", methods=["PUT"])

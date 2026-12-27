@@ -209,6 +209,50 @@ class LiveTests(unittest.TestCase):
         self.assertTrue(entries[0].status)
         self.assertFalse(any(e.status for e in entries[1:]))
 
+    @patch('app.routes.refresh_calendar_holidays')
+    def test_participant_calendar(self, refresh):
+        today = datetime(2026, 12, 30).date()
+        start = today - timedelta(days=2)
+        holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start + timedelta(days=1),
+                                name='Ferien', last_update=start)
+        override = WalkingBusOverride(walking_bus_id=73, date=start, is_active=True, reason='Extra')
+        entry = CalendarStatus(walking_bus_id=73, participant_id=117, date=start + timedelta(days=27),
+                               status=False, revision=19, is_manual_override=True)
+        db.session.add_all([holiday, override, entry])
+        db.session.commit()
+
+        def cleanup():
+            for record in (entry, override, holiday):
+                db.session.delete(record)
+            db.session.commit()
+        self.addCleanup(cleanup)
+        queries = []
+        def count(conn, cursor, statement, *args):
+            queries.append(statement.split()[0])
+
+        with patch('app.routes.get_current_date', return_value=today), patch(
+                'app.routes.get_current_time', return_value=self.now.replace(hour=22)):
+            event.listen(db.engine, 'before_cursor_execute', count)
+            try:
+                days = self.client.get('/api/calendar-data/117').json
+            finally:
+                event.remove(db.engine, 'before_cursor_execute', count)
+        self.assertLessEqual(queries.count('SELECT'), 6)
+        self.assertEqual(set(queries), {'SELECT'})
+        self.assertEqual(len(days), 28)
+        self.assertEqual(days[0]['reason_type'], 'MANUAL_OVERRIDE')
+        self.assertTrue(days[0]['is_schedule_day'])
+        self.assertEqual(days[1]['reason']['short_reason'], 'Ferien')
+        self.assertTrue(days[1]['is_past'])
+        self.assertTrue(days[2]['is_today'])
+        self.assertEqual(days[2]['reason_type'], 'TIME_PASSED')
+        self.assertTrue(days[3]['status'])
+        self.assertEqual(days[3]['version'], 0)
+        self.assertEqual(days[-1]['date'], '2027-01-24')
+        self.assertFalse(days[-1]['status'])
+        self.assertEqual(days[-1]['version'], 19)
+        self.assertEqual(self.client.get('/api/calendar-data/99999').status_code, 404)
+
     def test_calendar_year_and_overrides(self):
         start = datetime(2027, 12, 1).date()
         holiday = SchoolHoliday(start_date=start - timedelta(days=1), end_date=start,
