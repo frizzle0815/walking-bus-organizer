@@ -44,3 +44,6 @@
 - The large calendar starts with 12 months and appends one month per request. OpenHolidays covers 24 months plus the previous month for overlapping holidays.
 - Daily cleanup at 03:00 Europe/Berlin keeps notes for the current month and overrides and holidays for both the current month and the current Monday–Sunday week. Participation, attendance and weather expire daily.
 - Roster cleanup runs on Mondays at 03:00 Europe/Berlin. Keep the current week's assignments and expired custom plans for read-only display. Keep open-ended plans. Both cleanup jobs also catch up at startup.
+
+## Next release
+- Before the next release, implement and test a version check on PWA launch and resume. Reload once per new version when online, version local CSS and JavaScript URLs, and preserve login sessions and push subscriptions. A push worker version bump alone does not reload the dashboard.
