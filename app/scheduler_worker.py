@@ -1,6 +1,6 @@
 from app import create_app, db, redis_client, WEEKDAY_MAPPING
 from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
-from app.services.cleanup_service import cleanup_past_days
+from app.services.cleanup_service import cleanup_companion_schedules, cleanup_past_days
 from app.services.push_service import PushService
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
@@ -50,6 +50,12 @@ def cleanup_database(app):
             except Exception:
                 db.session.rollback()
                 logger.exception("[Bereinigung] Fehler bei %s", label)
+
+
+def cleanup_roster(app):
+    with app.app_context():
+        counts = cleanup_companion_schedules()
+        logger.info("[Bereinigung] Begleiterpläne gelöscht: %s", counts)
 
 
 def refresh_holidays(app):
@@ -111,6 +117,13 @@ def init_scheduler(app):
         )
         scheduler.add_job(
             cleanup_database, 'cron', hour=3, minute=0, id='database-cleanup',
+            misfire_grace_time=None,
+            args=[app], jobstore='maintenance', executor='maintenance',
+            next_run_time=datetime.now(pytz.utc), coalesce=True
+        )
+        # Beim Start auch einen verpassten Wochenwechsel nachholen.
+        scheduler.add_job(
+            cleanup_roster, 'cron', day_of_week='mon', hour=3, minute=0, id='roster-cleanup',
             misfire_grace_time=None,
             args=[app], jobstore='maintenance', executor='maintenance',
             next_run_time=datetime.now(pytz.utc), coalesce=True

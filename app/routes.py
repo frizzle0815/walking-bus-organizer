@@ -17,6 +17,7 @@ from .models import (
     CompanionSchedule, CompanionCustomSchedule
 )
 from .services.holiday_service import HolidayService
+from .services.cleanup_service import week_start
 from .services.weather_service import WeatherService
 from .services.push_service import PushService
 from . import get_current_time, get_current_date, TIMEZONE, WEEKDAY_MAPPING
@@ -2589,6 +2590,7 @@ def delete_companion(companion_id):
     
     # Delete associated schedules
     CompanionSchedule.query.filter_by(companion_id=companion_id).delete()
+    CompanionCustomSchedule.query.filter_by(companion_id=companion_id).delete()
     
     db.session.delete(companion)
     commit_bus_change(walking_bus_id)
@@ -2700,7 +2702,7 @@ def companion_schedule_days(bus_id, start, weeks):
 def get_companion_roster():
     bus_id = get_current_walking_bus_id()
     today = get_current_date()
-    start = today - timedelta(days=today.weekday())
+    start = week_start(today)
     try:
         weeks = int(request.args.get('weeks', 4))
         if 'start' in request.args:
@@ -2720,7 +2722,7 @@ def get_companion_roster():
             minCompanions=db.session.get(WalkingBus, bus_id).min_companions or 0,
             companions=[dict(companion_data(c), customSchedules=[
                 dict(id=p.id, weekday=p.weekday, interval_weeks=p.interval_weeks)
-                for p in custom.get(c.id, ())
+                for p in custom.get(c.id, ()) if p.end_date is None or p.end_date >= today
             ]) for c in companions]
         )
     return jsonify(result)
@@ -2875,7 +2877,7 @@ def get_companions_for_date(date_str):
 @bp.route("/api/companions/<int:companion_id>/custom-schedules", methods=["GET"])
 @require_auth
 def get_companion_custom_schedules(companion_id):
-    """Get all custom schedules for a companion"""
+    """Get current and future schedules for the management view."""
     walking_bus_id = get_current_walking_bus_id()
     
     # Verify companion belongs to this walking bus
@@ -2887,6 +2889,8 @@ def get_companion_custom_schedules(companion_id):
         companion_id=companion_id, 
         walking_bus_id=walking_bus_id,
         is_active=True
+    ).filter(db.or_(CompanionCustomSchedule.end_date.is_(None),
+                    CompanionCustomSchedule.end_date >= get_current_date())
     ).order_by(CompanionCustomSchedule.created_at.desc()).all()
     
     return jsonify([{

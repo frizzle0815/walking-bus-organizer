@@ -74,15 +74,12 @@ class LiveTests(unittest.TestCase):
         previous = first - timedelta(days=1)
         yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
         midnight = weather_day_start(today)
-        db.session.add(Companion(id=772, walking_bus_id=73, name='Test'))
-        db.session.flush()
         for day in [yesterday, today, tomorrow]:
             db.session.add_all([
                 CalendarStatus(walking_bus_id=73, date=day, participant_id=100, status=True,
                                attendance=True, is_manual_override=True),
                 DailyNote(walking_bus_id=73, date=day, note='Test'),
                 WalkingBusOverride(walking_bus_id=73, date=day, is_active=False, reason='Test'),
-                CompanionSchedule(walking_bus_id=73, date=day, companion_id=772),
                 WeatherCalculation(walking_bus_id=73, date=day),
                 SchoolHoliday(start_date=yesterday, end_date=day, name='Test', last_update=today),
             ])
@@ -92,9 +89,6 @@ class LiveTests(unittest.TestCase):
                 WalkingBusOverride(walking_bus_id=73, date=day, is_active=True, reason='Extra'),
                 SchoolHoliday(start_date=previous, end_date=day, name='Test', last_update=first),
             ])
-        for end in [yesterday, today, tomorrow, None]:
-            db.session.add(CompanionCustomSchedule(walking_bus_id=73, companion_id=772,
-                           pattern_type='weekly', weekday=0, start_date=yesterday, end_date=end))
         for offset in (-1, 0, 1):
             db.session.add(Weather(timestamp=midnight + timedelta(seconds=offset), forecast_type='hourly'))
         db.session.flush()
@@ -102,16 +96,14 @@ class LiveTests(unittest.TestCase):
         # Keep the global cleanup in this test's transaction.
         with patch.object(db.session, 'commit', side_effect=db.session.flush):
             counts = cleanup_past_days()
-            self.assertEqual(len(counts), 8)
+            self.assertEqual(len(counts), 6)
             self.assertTrue(all(n >= 1 for n in counts.values()), counts)
             self.assertFalse(any(cleanup_past_days().values()))
             days = self.client.get('/api/calendar/months/2027/0/1').json
-        for model in (CalendarStatus, CompanionSchedule, WeatherCalculation):
+        for model in (CalendarStatus, WeatherCalculation):
             dates = {row.date for row in model.query.filter_by(walking_bus_id=73)}
             self.assertEqual(dates, {today, tomorrow}, model.__name__)
         self.assertTrue(CalendarStatus.query.filter_by(participant_id=100, date=today).one().attendance)
-        self.assertEqual({row.end_date for row in CompanionCustomSchedule.query.filter_by(companion_id=772)},
-                         {today, tomorrow, None})
         kept = {first, yesterday, today, tomorrow}
         for model in (DailyNote, WalkingBusOverride):
             self.assertEqual({row.date for row in model.query.filter_by(walking_bus_id=73)}, kept)
@@ -128,6 +120,75 @@ class LiveTests(unittest.TestCase):
         for model in (DailyNote, WalkingBusOverride):
             self.assertFalse(model.query.filter_by(walking_bus_id=73).count())
         self.assertFalse(SchoolHoliday.query.filter_by(name='Test').count())
+        db.session.rollback()
+
+    def test_roster_cleanup_across_new_year(self):
+        from app.services.cleanup_service import cleanup_companion_schedules, cleanup_past_days
+        monday = datetime(2026, 12, 28).date()
+        previous = monday - timedelta(days=1)
+        tuesday, wednesday, thursday, sunday, following = [
+            monday + timedelta(days=n) for n in (1, 2, 3, 6, 7)]
+        person = Companion(id=772, walking_bus_id=73, name='Test', is_substitute=True)
+        regular = Companion(walking_bus_id=73, name='Regulär', monday=True)
+        db.session.add_all([
+            person, regular,
+            CompanionSchedule(walking_bus_id=73, companion=regular, date=monday,
+                              is_scheduled=False, is_manual_override=True),
+            WalkingBusOverride(walking_bus_id=73, date=wednesday, is_active=False, reason='Sturm'),
+            SchoolHoliday(start_date=thursday, end_date=thursday, name='Ferien', last_update=sunday),
+        ])
+        for day in (previous, monday, sunday, following):
+            db.session.add(CompanionSchedule(walking_bus_id=73, companion=person, date=day,
+                                             is_scheduled=True, is_manual_override=True))
+        for end in (previous, tuesday, None):
+            db.session.add(CompanionCustomSchedule(walking_bus_id=73, companion=person,
+                           pattern_type='weekly', weekday=1 if end else 4,
+                           start_date=previous - timedelta(days=7), end_date=end))
+        db.session.flush()
+        assignments = CompanionSchedule.query.filter_by(companion_id=772)
+        plans = CompanionCustomSchedule.query.filter_by(companion_id=772)
+        with patch.object(db.session, 'commit', side_effect=db.session.flush), \
+                patch('app.services.cleanup_service.get_current_date', return_value=sunday) as clock, \
+                patch('app.routes.get_current_date', return_value=sunday):
+            cleanup_past_days()
+            self.assertEqual(assignments.count(), 4)
+            cleanup_companion_schedules()
+            self.assertEqual({a.date for a in assignments}, {monday, sunday, following})
+            self.assertEqual({p.end_date for p in plans}, {tuesday, None})
+            self.assertFalse(any(cleanup_companion_schedules().values()))
+            roster = self.client.get('/api/companions/roster').json
+            days = roster['days']
+            self.assertEqual(days[0]['date'], monday.isoformat())
+            self.assertEqual([c['name'] for c in days[0]['companions']], ['Test'])
+            self.assertTrue(days[0]['companions'][0]['is_manual'])
+            self.assertEqual(days[1]['companions'][0]['name'], 'Test')
+            self.assertEqual(days[2]['reasonInfo']['reason'], 'Sturm')
+            self.assertEqual(days[3]['reasonType'], 'HOLIDAY')
+            self.assertEqual(days[8]['companions'], [])
+            card = next(c for c in roster['companions'] if c['id'] == 772)
+            self.assertEqual([p['weekday'] for p in card['customSchedules']], [4])
+            self.assertEqual([p['weekday'] for p in self.client.get(
+                '/api/companions/772/custom-schedules').json], [4])
+
+            clock.return_value = following
+            cleanup_companion_schedules()
+            cleanup_past_days()
+            self.assertEqual([a.date for a in assignments], [following])
+            self.assertEqual([p.end_date for p in plans], [None])
+            self.assertFalse(WalkingBusOverride.query.filter_by(date=wednesday).count())
+            self.assertFalse(SchoolHoliday.query.filter_by(end_date=thursday).count())
+        db.session.rollback()
+
+    def test_retained_plan_does_not_block_explicit_companion_deletion(self):
+        person = Companion(walking_bus_id=73, name='Test')
+        db.session.add(CompanionCustomSchedule(
+            walking_bus_id=73, companion=person, pattern_type='weekly', weekday=0,
+            start_date=self.now.date() - timedelta(days=14), end_date=self.now.date() - timedelta(days=1)))
+        db.session.flush()
+        person_id = person.id
+        with patch.object(db.session, 'commit', side_effect=db.session.flush):
+            self.assertEqual(self.client.delete(f'/api/companions/{person_id}').status_code, 200)
+            self.assertFalse(CompanionCustomSchedule.query.filter_by(companion_id=person_id).count())
         db.session.rollback()
 
     def test_weather_cleanup_uses_local_midnight_on_dst_changes(self):
@@ -343,7 +404,7 @@ class LiveTests(unittest.TestCase):
     @patch('app.services.holiday_service.requests.get')
     def test_holiday_job(self, get, clock):
         from app.scheduler_worker import refresh_holidays
-        clock.return_value = datetime(2027, 1, 20).date()
+        clock.return_value = datetime(2027, 1, 2).date()
 
         def feed(start, end, name):
             response = Mock()
@@ -351,8 +412,9 @@ class LiveTests(unittest.TestCase):
                                                name=[dict(language='DE', text=name)])]
             return response
 
-        school = feed('2026-12-22', '2027-01-05', 'Ferien')
+        school = feed('2026-12-30', '2027-01-05', 'Ferien')
         public = feed('2027-01-01', '2027-01-01', 'Neujahr')
+        public.json.return_value.extend(feed('2026-12-28', '2026-12-28', 'Wochenstart').json())
         public.json.return_value.extend(feed('2026-12-01', '2026-12-01', 'Vergangen').json())
         public.json.return_value.extend(feed('2027-05-01', '2027-05-01', 'Mai').json())
         public.json.return_value.extend(feed('2027-01-06', '2027-01-06', 'Feiertag').json())
@@ -370,7 +432,8 @@ class LiveTests(unittest.TestCase):
         params = get.call_args.kwargs['params']
         self.assertEqual(params['validFrom'], '2026-12-01')
         self.assertEqual(params['validTo'], '2028-12-31')
-        self.assertEqual({h.name for h in SchoolHoliday.query.all()}, {'Ferien', 'Feiertag', 'Mai', 'Schalttag'})
+        self.assertEqual({h.name for h in SchoolHoliday.query.all()},
+                         {'Wochenstart', 'Ferien', 'Feiertag', 'Mai', 'Schalttag'})
         february = self.client.get('/api/calendar/months/2028/1/1')
         self.assertEqual(len(february.json), 29)
         self.assertEqual(february.json[-1]['reason'], 'Schalttag')

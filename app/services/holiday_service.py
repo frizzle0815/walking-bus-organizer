@@ -5,6 +5,7 @@ import requests
 
 from .. import get_current_date
 from ..models import SchoolHoliday, WalkingBus, db
+from .cleanup_service import calendar_retention_start
 
 
 class HolidayService:
@@ -36,7 +37,8 @@ class HolidayService:
 
     def update_holiday_cache(self):
         """Refresh both feeds together in the scheduler, at most once per successful month."""
-        month = get_current_date().replace(day=1)
+        today = get_current_date()
+        month = today.replace(day=1)
         latest = db.session.query(db.func.max(SchoolHoliday.last_update)).scalar()
         if latest == month:
             return False
@@ -53,9 +55,10 @@ class HolidayService:
             if not any(a <= last and b >= first for a, b, _ in holidays):
                 holidays.append((first, last, name))
 
-        holidays = [(a, b, name) for a, b, name in holidays if b >= month]
-        if not holidays:
+        if not any(b >= month for _, b, _ in holidays):
             raise ValueError('Keine aktuellen Ferien oder Feiertage erhalten')
+        cutoff = calendar_retention_start(today)
+        holidays = [(a, b, name) for a, b, name in holidays if b >= cutoff]
 
         # Keep the old data until both feeds are complete. A revision change
         # makes connected clients reload on their next heartbeat, even without Redis.

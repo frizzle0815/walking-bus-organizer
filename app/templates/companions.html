@@ -397,6 +397,10 @@
     margin-right: 20px;
 }
 
+.companion-badge .companion-name:only-child {
+    margin-right: 0;
+}
+
 .companion-badge.substitute {
     background-color: #6c757d;
 }
@@ -734,16 +738,14 @@ document.addEventListener('DOMContentLoaded', function() {
         cell.className = 'day-cell';
         cell.dataset.date = day.date;
         const past = day.date < today;
-        cell.classList.toggle('cancelled', !past && !day.isActive);
+        cell.classList.toggle('cancelled', !day.isActive);
         cell.classList.toggle('current-day', day.date === today);
         const number = document.createElement('div');
         number.className = 'day-number';
         number.classList.toggle('day-inactive', past || !day.isActive);
-        number.classList.toggle('manual-override', !past && day.reasonType === 'MANUAL_OVERRIDE');
+        number.classList.toggle('manual-override', day.reasonType === 'MANUAL_OVERRIDE');
         number.textContent = Number(day.date.slice(-2));
         cell.append(number);
-        if (past) return cell;
-
         if (!day.isActive) {
             const message = document.createElement('div');
             message.className = 'day-status';
@@ -762,11 +764,24 @@ document.addEventListener('DOMContentLoaded', function() {
             badge.classList.toggle('manual', companion.is_manual);
             badge.title = [companion.is_substitute && 'Springer', companion.is_manual && 'Manuell hinzugefügt']
                 .filter(Boolean).join(' · ');
-            badge.innerHTML = '<span class="companion-name"></span><button type="button" class="remove-btn" title="Entfernen">×</button>';
-            badge.firstElementChild.textContent = companion.name;
-            badge.lastElementChild.onclick = () => removeCompanionFromDate(companion.id, day.date);
+            const name = document.createElement('span');
+            name.className = 'companion-name';
+            name.textContent = companion.name;
+            badge.append(name);
+            if (!past) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'remove-btn';
+                remove.title = 'Entfernen';
+                remove.textContent = '×';
+                remove.onclick = () => removeCompanionFromDate(companion.id, day.date);
+                badge.append(remove);
+            }
             list.append(badge);
         }
+        cell.append(list);
+        if (past) return cell;
+
         const count = day.companions.length;
         const missing = Math.max(0, minCompanions - count);
         for (let i = 0; i <= missing; i++) {
@@ -779,7 +794,6 @@ document.addEventListener('DOMContentLoaded', function() {
             button.onclick = () => showAddCompanionModal(day.date, day.companions);
             list.append(button);
         }
-        cell.append(list);
         return cell;
     }
 
