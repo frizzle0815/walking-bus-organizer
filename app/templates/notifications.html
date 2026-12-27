@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 
+{% block page_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notifications.css') }}">
+{% endblock %}
+
 {% block content %}
 <div class="container mt-4">
     <!-- Toast -->
@@ -131,44 +135,6 @@
     </div>
 
 </div>
-<style>
-.img-fluid {
-    max-width: 100%;
-    height: auto;
-    margin: 10px 0;
-    border: 1px solid #ddd;
-    border-radius: 4px;
-}
-
-.list-group-item {
-    align-items: flex-start !important; /* Override Bootstrap's center alignment */
-}
-
-.status-icon {
-    padding-top: 3px; /* Fine-tune vertical position of icon */
-}
-
-/* If you have multi-line content, this ensures proper text wrapping */
-.flex-grow-1 {
-    min-width: 0;
-}
-
-.battery-settings-image {
-    max-width: 300px;  /* Limits width to 300px */
-    width: 100%;       /* Takes full width up to max-width */
-    height: auto;      /* Maintains aspect ratio */
-    display: block;    /* Removes any inline spacing */
-    margin: 1rem auto; /* Centers image with consistent spacing */
-}
-
-.ios-guide-image {
-    max-width: 300px;
-    width: 100%;
-    height: auto;
-    display: block;
-    margin: 1rem 0;
-}
-</style>
 
 <script src="/static/js/push-device.js"></script>
 <script>

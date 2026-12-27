@@ -1,0 +1,259 @@
+*:not(input, textarea) {
+    user-select: none; /* Prevent text selection */
+    -webkit-user-select: none; /* For Safari */
+    -moz-user-select: none; /* For Firefox */
+    -ms-user-select: none; /* For IE10+/Edge */
+}
+
+.container-fluid {
+    max-width: 100%;
+    padding: 0.5rem;
+}
+
+.month-container {
+    margin-bottom: 20px;
+    background: #fff;
+    color: #212529;
+    border-radius: 8px;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    width: 95%; /* Reduced from 98vw */
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.month-header {
+    background: #414141;
+    color: white;
+    padding: 10px;
+    border-radius: 8px 8px 0 0;
+    text-align: center;
+}
+
+.calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+    padding: 5px;
+}
+
+.weekday-header {
+    text-align: center;
+    font-weight: bold;
+    padding: 5px;
+}
+
+.calendar-day {
+    aspect-ratio: 0.8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    border-radius: 4px;
+    font-size: 0.9rem;
+    position: relative;
+    padding: 4px;
+    color: inherit;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    height: 100%;
+    box-sizing: border-box;
+    margin: 0; /* Ensure no margins affect size */
+    border: none; /* Reset any border */
+}
+
+.calendar-day:disabled {
+    cursor: default;
+    opacity: 1;
+    -webkit-text-fill-color: currentColor;
+}
+
+.calendar-day.manual-override {
+    position: relative;
+    border: 2px dashed #666;  /* Dashed border indicates manual intervention */
+}
+
+.calendar-day.manual-override::before {
+    content: '✎';  /* Pencil icon to indicate manual edit */
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    font-size: 0.8rem;
+    opacity: 0.7;
+}
+
+.calendar-day.manual-override.day-active {
+    background: linear-gradient(135deg, #a9e6b7 85%, #7ac889 100%);  /* Gradient for active override */
+}
+
+.calendar-day.manual-override.day-inactive {
+    background: linear-gradient(135deg, #ffcdd2 85%, #ef9a9a 100%);  /* Gradient for inactive override */
+}
+
+.day-active {
+    background-color: #a9e6b7;
+}
+
+.day-inactive {
+    background-color: #e9ecef;
+}
+
+.day-number {
+    font-weight: bold;
+    margin-bottom: 4px; /* Add some space below the date */
+}
+
+.day-reason {
+    font-size: 0.6rem;
+    max-width: 100%;
+    line-height: 1.1;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: normal;
+    word-wrap: break-word;         /* Forces long words to break */
+    word-break: break-word;        /* Modern way to break words */
+    overflow-wrap: break-word;     /* Ensures words break at any point if needed */
+}
+
+
+.day-note {
+    font-size: 0.6rem;
+    color: #856404;
+    background-color: #fff3cd;
+    padding: 1px 2px;
+    border-radius: 2px;
+    margin-top: 2px;
+    max-width: 100%;
+    line-height: 1.1;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: normal;
+    word-wrap: break-word;         /* Forces long words to break */
+    word-break: break-word;        /* Modern way to break words */
+    overflow-wrap: break-word;     /* Ensures words break at any point if needed */
+}
+
+@media (max-width: 768px) {
+    .calendar-grid {
+        font-size: 0.75rem;
+        gap: 1px;
+        padding: 1px;
+    }
+
+    .calendar-day {
+        aspect-ratio: auto;
+        min-height: clamp(56px, 15vw, 86px);
+        padding: 2px;
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+
+    .calendar-day:enabled:hover {
+        transform: scale(1.05);
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+
+    .calendar-day.day-active {
+        background-color: #a9e6b7;
+    }
+
+    .calendar-day.day-inactive {
+        background-color: #e9ecef;
+    }
+
+    .day-number {
+        font-size: 0.7rem;
+        margin-bottom: 2px; /* Adjust spacing for smaller screens */
+    }
+
+    .day-reason, .day-note {
+        font-size: 0.55rem;
+        line-height: 1.15;
+        padding: 1px;
+        flex-shrink: 0;
+    }
+
+    .weekday-header {
+        font-size: 0.65rem;
+        padding: 1px;
+    }
+}
+
+.day-number {
+    font-size: 0.8rem;
+}
+
+
+/* Calculate width based on viewport */
+
+/* Make grid cells responsive */
+.calendar-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+/* Adjust weekday headers */
+.weekday-header {
+    font-size: 0.7rem;
+    padding: 2px;
+}
+
+.today {
+    border: 2px solid #0d6efd;  /* Bootstrap primary blue */
+    position: relative;
+    z-index: 1;
+}
+
+.today::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    left: -2px;
+    right: -2px;
+    bottom: -2px;
+    border-radius: 4px;
+    box-shadow: 0 0 0 2px rgba(13, 110, 253, 0.25);  /* Subtle glow effect */
+    z-index: -1;
+}
+
+/* Extra small devices */
+@media (max-width: 375px) {
+    .calendar-grid {
+        font-size: 0.7rem;
+    }
+
+    .day-number {
+        font-size: 0.7rem;
+    }
+
+    .day-reason {
+        font-size: 0.5rem;
+    }
+}
+
+/* Add media queries for larger screens */
+@media (min-width: 768px) {
+    .day-reason {
+        font-size: 0.8rem;
+        line-height: 1.2;
+    }
+}
+
+@media (min-width: 992px) {
+    .day-reason {
+        font-size: 1rem;
+        line-height: 1.3;
+    }
+}
+
+@media (min-width: 1200px) {
+    .day-reason {
+        font-size: 1.2rem;
+        line-height: 1.4;
+    }
+}
