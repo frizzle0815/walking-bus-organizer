@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const base = fs.readFileSync('app/templates/base.html', 'utf8');
+const base = fs.readFileSync('app/static/js/base.js', 'utf8');
 function section(start, end) {
     const from = base.indexOf(start);
     const to = base.indexOf(end, from);

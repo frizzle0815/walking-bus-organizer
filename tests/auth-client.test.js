@@ -23,7 +23,7 @@ function client() {
         }
     };
     context.window = context;
-    const script = readFileSync(join(__dirname, '../app/templates/auth.html'), 'utf8').split('<script>')[1].split('</script>')[0];
+    const script = readFileSync(join(__dirname, '../app/static/js/auth.js'), 'utf8');
     vm.runInNewContext(script, context);
     return {context, manager: context.tokenManager, requests, replies, values, listeners};
 }

@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const script = fs.readFileSync('app/templates/calendar.html', 'utf8')
-    .split('<script>')[1].split('</script>')[0].replace('{{ today|tojson }}', '"2026-12-27"');
+const script = fs.readFileSync('app/static/js/calendar.js', 'utf8');
 
 function element() {
     const children = [];
@@ -24,6 +23,7 @@ function element() {
 test('Past days keep reasons and notes. Loading more preserves earlier months and retries the failed month.', async () => {
     const nodes = {};
     const byId = id => nodes[id] ??= element();
+    byId('calendar-container').dataset.today = '2026-12-27';
     const document = {
         createDocumentFragment: element, createElement: element, getElementById: byId,
         addEventListener(type, callback) { if (type === 'DOMContentLoaded') callback(); }

@@ -1,5 +1,3 @@
-<!-- auth.html -->
-<script>
 (function() {
     window.TokenManager = class TokenManager {
         // Share simultaneous checks and briefly reuse a verified token in this tab.
@@ -85,7 +83,7 @@ document.addEventListener('visibilitychange', () => {
                 window.location.href = '/login';
                 return;
             }
-            
+
             const response = await fetch(url, {
                 ...options,
                 headers: {
@@ -111,19 +109,19 @@ document.addEventListener('visibilitychange', () => {
     // Initialize Axios interceptor
     axios.interceptors.request.use(async (config) => {
         console.log(`[AUTH] Intercepting ${config.method?.toUpperCase()} request to: ${config.url}`);
-        
+
         const token = await tokenManager.getToken();
-        
+
         if (!token) {
             console.log('[AUTH] No token found in interceptor, redirecting');
             window.location.href = '/login';
             return Promise.reject(new Error('No auth token'));
         }
-        
+
         config.headers['Authorization'] = `Bearer ${token}`;
         config.headers['Accept'] = 'application/json';
         config.headers['Content-Type'] = 'application/json';
-        
+
         return config;
     });
 
@@ -223,11 +221,11 @@ async function attemptAutoLogin() {
 
 // Helper function for error display
 function showErrorMessage(form, message) {
-    const errorDiv = document.querySelector('.alert-danger') || 
+    const errorDiv = document.querySelector('.alert-danger') ||
                     document.createElement('div');
     errorDiv.className = 'alert alert-danger';
     errorDiv.textContent = message;
-    
+
     const formContainer = form.parentNode;
     const existingError = formContainer.querySelector('.alert-danger');
     if (existingError) {
@@ -236,17 +234,16 @@ function showErrorMessage(form, message) {
     formContainer.insertBefore(errorDiv, form);
 }
 
-// Add this at the end of the auth.html script section
 window.handleLogout = async function() {
     try {
         // Clear localStorage first
         tokenManager.invalidate();
         localStorage.clear();
-        
+
         // Call backend logout route
         const response = await fetch('/logout');
         const data = await response.json();
-        
+
         // Unregister all service workers
         if ('serviceWorker' in navigator) {
             const registrations = await navigator.serviceWorker.getRegistrations();
@@ -277,5 +274,3 @@ navigator.serviceWorker?.addEventListener('message', async (event) => {
         window.location.href = '/login';
     }
 });
-
-</script>

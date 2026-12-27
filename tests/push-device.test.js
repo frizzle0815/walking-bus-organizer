@@ -34,9 +34,9 @@ function setup() {
     });
     vm.runInContext(read('static/js/push-device.js'), context);
     vm.runInContext(read('static/service-worker.js'), context);
-    const html = read('templates/notifications.html');
-    vm.runInContext(html.slice(html.indexOf('class NotificationManager'),
-        html.indexOf('// Create instance')) + 'this.page = new NotificationManager()', context);
+    const script = read('static/js/notifications.js');
+    vm.runInContext(script.slice(script.indexOf('class NotificationManager'),
+        script.indexOf('// Create instance')) + 'this.page = new NotificationManager()', context);
     Object.assign(context.page, {registration, publicKey: key});
     return {context, calls, manager};
 }
