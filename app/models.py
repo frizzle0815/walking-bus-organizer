@@ -46,6 +46,11 @@ class Participant(db.Model):
 
 
 class CalendarStatus(db.Model):
+    __table_args__ = (
+        db.Index('ix_calendar_bus_date', 'walking_bus_id', 'date'),
+        db.Index('ix_calendar_bus_person_date', 'walking_bus_id', 'participant_id', 'date'),
+    )
+
     revision = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)
@@ -105,6 +110,8 @@ class SchoolHoliday(db.Model):
 
 
 class WalkingBusOverride(db.Model):
+    __table_args__ = (db.Index('ix_override_bus_date', 'walking_bus_id', 'date'),)
+
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)
     date = db.Column(db.Date, nullable=False)
@@ -113,6 +120,8 @@ class WalkingBusOverride(db.Model):
 
 
 class DailyNote(db.Model):
+    __table_args__ = (db.Index('ix_note_bus_date', 'walking_bus_id', 'date'),)
+
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)
     date = db.Column(db.Date, nullable=False)
@@ -402,6 +411,7 @@ class CompanionSchedule(db.Model):
     walking_bus = db.relationship('WalkingBus', backref='companion_schedules')
     
     __table_args__ = (
+        db.Index('ix_companion_schedule_bus_date', 'walking_bus_id', 'date'),
         db.UniqueConstraint('companion_id', 'date', name='uq_companion_date'),
     )
 
