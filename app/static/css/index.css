@@ -149,24 +149,6 @@
         line-height: 1; /* Ensures text aligns with icon */
     }
 
-    :root {
-        --wb-green: #b6edc4;
-        --wb-red: #ffc5cc;
-        --wb-gray: #e8ebef;
-        --wb-blue: #1262d6;
-        --wb-focus: #02778e;
-        --wb-muted: #505d6b;
-    }
-
-    [data-theme="dark"] {
-        --wb-green: #184c35;
-        --wb-red: #622532;
-        --wb-gray: #39434f;
-        --wb-blue: #72b5ff;
-        --wb-focus: #62e1f3;
-        --wb-muted: #dae2ec;
-    }
-
     .participant-item { color: var(--text-color); }
     .participant-name {
         background: none;

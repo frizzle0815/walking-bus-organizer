@@ -14,7 +14,7 @@ from ..services.cleanup_service import week_start
 
 from . import bp
 from .calendar import check_walking_bus_day, day_status
-from .common import commit_bus_change, get_current_walking_bus_id
+from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, valid_ids
 
 
 @bp.route("/companions")
@@ -26,23 +26,28 @@ def companion_plans(bus_id, start, end):
     companions = Companion.query.filter_by(walking_bus_id=bus_id).all()
     custom = {}
     plans = CompanionCustomSchedule.query.filter_by(walking_bus_id=bus_id, is_active=True)
-    for plan in plans.order_by(CompanionCustomSchedule.created_at.desc()):
+    for plan in plans.order_by(CompanionCustomSchedule.created_at.desc(), CompanionCustomSchedule.id.desc()):
         custom.setdefault(plan.companion_id, []).append(plan)
     entries = CompanionSchedule.query.filter_by(walking_bus_id=bus_id).filter(
         CompanionSchedule.date.between(start, end))
     return companions, custom, {(a.date, a.companion_id): a for a in entries}
 
 
-def scheduled_companions(date, companions, custom, assignments):
+def regular_ids(date, companions, custom):
+    """Regelbesetzung vor Anwendung der Ausnahmen für diesen Tag."""
     weekday = WEEKDAY_MAPPING[date.weekday()]
+    return {p.id for p in companions
+            if (getattr(p, weekday) and not p.is_substitute)
+            or any(plan.is_date_scheduled(date) for plan in custom.get(p.id, ()))}
+
+
+def scheduled_companions(date, companions, custom, assignments, planned=None):
+    if planned is None:
+        planned = regular_ids(date, companions, custom)
     scheduled = []
     for person in companions:
         assignment = assignments.get((date, person.id))
-        if assignment:
-            include = assignment.is_scheduled
-        else:
-            include = (getattr(person, weekday) and not person.is_substitute) or any(
-                plan.is_date_scheduled(date) for plan in custom.get(person.id, ()))
+        include = assignment.is_scheduled if assignment else person.id in planned
         if include:
             scheduled.append(dict(id=person.id, name=person.name, is_substitute=person.is_substitute,
                                   is_manual=bool(assignment and assignment.is_manual_override)))
@@ -55,63 +60,105 @@ def companion_data(person):
                 **{day: getattr(person, day) for day in WEEKDAY_MAPPING.values()})
 
 
+def companion_profile(person, plans, today):
+    return dict(companion_data(person), customSchedules=[
+        dict(id=p.id, weekday=p.weekday, interval_weeks=p.interval_weeks, pattern_type=p.pattern_type,
+             start_date=p.start_date.isoformat(), end_date=p.end_date.isoformat() if p.end_date else None)
+        for p in plans if p.end_date is None or p.end_date >= today
+    ])
+
+
+def parse_rule(rule, today):
+    weekday, interval = rule.get('weekday'), rule.get('interval_weeks')
+    if type(weekday) is not int or weekday not in WEEKDAY_MAPPING:
+        raise ValueError
+    if type(interval) is not int or not 1 <= interval <= 12:
+        raise ValueError
+    start = datetime.strptime(rule.get('start_date'), '%Y-%m-%d').date()
+    end = datetime.strptime(rule['end_date'], '%Y-%m-%d').date() if rule.get('end_date') else None
+    if end and (end < today or end < start or (end - start).days < (weekday - start.weekday()) % 7):
+        raise ValueError
+    return dict(weekday=weekday, interval_weeks=interval, start_date=start, end_date=end,
+                pattern_type={1: 'weekly', 2: 'biweekly'}.get(interval, 'custom'))
+
+
+def save_companion(bus_id, person, data):
+    """Stammdaten und Regeln gemeinsam speichern. Ältere Clients senden nur einzelne Felder."""
+    if not isinstance(data, dict):
+        return jsonify(error='Ungültige Eingabe.'), 400
+    name = data.get('name', person.name)
+    fields = [*WEEKDAY_MAPPING.values(), 'is_substitute']
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        return jsonify(error="Bitte einen Namen mit höchstens 100 Zeichen eingeben."), 400
+    if any(type(data[field]) is not bool for field in fields if field in data):
+        return jsonify(error="Ungültige Wochentage."), 400
+
+    if 'customSchedules' in data:
+        today = get_current_date()
+        existing = []
+        if person.id:
+            existing = CompanionCustomSchedule.query.filter_by(
+                walking_bus_id=bus_id, companion_id=person.id, is_active=True
+            ).order_by(CompanionCustomSchedule.created_at.desc(), CompanionCustomSchedule.id.desc()).all()
+            if data.get('previous') != companion_profile(person, existing, today):
+                return jsonify(error="Der Begleiter wurde inzwischen geändert. Bitte erneut öffnen."), 409
+
+        # Abgelaufene Regeln bleiben bis zur wöchentlichen Bereinigung sichtbar.
+        current = {p.id: p for p in existing if not p.end_date or p.end_date >= today}
+        rules = data['customSchedules']
+        if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+            return jsonify(error="Ungültiger Dienstplan."), 400
+        if data.get('is_substitute') and (rules or any(data.get(k) for k in WEEKDAY_MAPPING.values())):
+            return jsonify(error="Springer haben keine festen Dienste."), 400
+        try:
+            parsed = [(rule.get('id'), parse_rule(rule, today)) for rule in rules]
+            ids = [key for key, _ in parsed if key is not None]
+            if not valid_ids(ids) or not set(ids) <= current.keys():
+                raise ValueError
+        except (ValueError, TypeError):
+            return jsonify(error="Bitte Wochentag, Zeitraum und Rhythmus prüfen."), 400
+
+        for key, values in parsed:
+            if key is None:
+                db.session.add(CompanionCustomSchedule(walking_bus_id=bus_id, companion=person, **values))
+            else:
+                plan = current.pop(key)
+                for field, value in values.items():
+                    setattr(plan, field, value)
+        for removed in current.values():
+            db.session.delete(removed)
+
+    person.name = name.strip()
+    for field in fields:
+        if field in data:
+            setattr(person, field, data[field])
+    db.session.add(person)
+    commit_bus_change(bus_id)
+    return jsonify(companion_data(person))
+
+
 @bp.route("/api/companions", methods=["POST"])
 @require_auth
 def create_companion():
-    """Create a new companion"""
-    walking_bus_id = get_current_walking_bus_id()
+    bus_id = get_current_walking_bus_id()
+    lock_roster(bus_id)
     data = request.get_json()
-
-    # Get the next position for this walking bus
-    max_position = db.session.query(db.func.max(Companion.position))\
-                             .filter_by(walking_bus_id=walking_bus_id).scalar() or 0
-    next_position = max_position + 1
-
-    companion = Companion(
-        walking_bus_id=walking_bus_id,
-        name=data.get('name', 'Neuer Begleiter'),
-        position=data.get('position', next_position),
-        monday=data.get('monday', False),
-        tuesday=data.get('tuesday', False),
-        wednesday=data.get('wednesday', False),
-        thursday=data.get('thursday', False),
-        friday=data.get('friday', False),
-        saturday=data.get('saturday', False),
-        sunday=data.get('sunday', False),
-        is_substitute=data.get('is_substitute', False)
-    )
-
-    db.session.add(companion)
-    commit_bus_change(walking_bus_id)
-
-    return jsonify(companion_data(companion))
+    if not isinstance(data, dict):
+        return jsonify(error='Ungültige Eingabe.'), 400
+    last = db.session.query(db.func.max(Companion.position)).filter_by(walking_bus_id=bus_id).scalar() or 0
+    person = Companion(walking_bus_id=bus_id, name='Neuer Begleiter', position=data.get('position', last + 1))
+    return save_companion(bus_id, person, data)
 
 
 @bp.route("/api/companions/<int:companion_id>", methods=["PUT"])
 @require_auth
 def update_companion(companion_id):
-    """Update a companion"""
-    walking_bus_id = get_current_walking_bus_id()
-    companion = Companion.query.filter_by(id=companion_id, walking_bus_id=walking_bus_id).first()
-
-    if not companion:
-        return jsonify({"error": "Begleiter nicht gefunden"}), 404
-
-    data = request.get_json()
-
-    companion.name = data.get('name', companion.name)
-    companion.monday = data.get('monday', companion.monday)
-    companion.tuesday = data.get('tuesday', companion.tuesday)
-    companion.wednesday = data.get('wednesday', companion.wednesday)
-    companion.thursday = data.get('thursday', companion.thursday)
-    companion.friday = data.get('friday', companion.friday)
-    companion.saturday = data.get('saturday', companion.saturday)
-    companion.sunday = data.get('sunday', companion.sunday)
-    companion.is_substitute = data.get('is_substitute', companion.is_substitute)
-
-    commit_bus_change(walking_bus_id)
-
-    return jsonify(companion_data(companion))
+    bus_id = get_current_walking_bus_id()
+    lock_roster(bus_id)
+    person = Companion.query.filter_by(id=companion_id, walking_bus_id=bus_id).first()
+    if not person:
+        return jsonify(error="Begleiter nicht gefunden"), 404
+    return save_companion(bus_id, person, request.get_json())
 
 
 @bp.route("/api/companions/<int:companion_id>", methods=["DELETE"])
@@ -119,6 +166,7 @@ def update_companion(companion_id):
 def delete_companion(companion_id):
     """Delete a companion"""
     walking_bus_id = get_current_walking_bus_id()
+    lock_roster(walking_bus_id)
     companion = Companion.query.filter_by(id=companion_id, walking_bus_id=walking_bus_id).first()
 
     if not companion:
@@ -225,10 +273,12 @@ def companion_schedule_days(bus_id, start, weeks):
         active, reason, kind = day_status(date, schedule, overrides.get(date), holiday)
         reason = {'NO_SCHEDULE': 'Keine Planung', 'INACTIVE_WEEKDAY': 'Kein Bus',
                   'WEEKEND': 'Wochenende'}.get(kind, reason)
+        planned = regular_ids(date, companions, custom) if active else set()
         days.append(dict(
             date=date.isoformat(), weekday=date.strftime('%A'), isActive=active, reasonType=kind,
             reasonInfo=None if active else dict(reason=reason, reasonType=kind),
-            companions=scheduled_companions(date, companions, custom, assignments) if active else []
+            plannedIds=sorted(planned),
+            companions=scheduled_companions(date, companions, custom, assignments, planned) if active else []
         ))
     return days, schedule, companions, custom
 
@@ -256,12 +306,51 @@ def get_companion_roster():
         result.update(
             activeWeekdays=[name for name in WEEKDAY_MAPPING.values() if getattr(schedule, name, False)],
             minCompanions=db.session.get(WalkingBus, bus_id).min_companions or 0,
-            companions=[dict(companion_data(c), customSchedules=[
-                dict(id=p.id, weekday=p.weekday, interval_weeks=p.interval_weeks)
-                for p in custom.get(c.id, ()) if p.end_date is None or p.end_date >= today
-            ]) for c in companions]
+            companions=[companion_profile(c, custom.get(c.id, ()), today) for c in companions]
         )
     return jsonify(result)
+
+
+@bp.route("/api/companions/roster/<date_str>", methods=["PUT"])
+@require_auth
+def save_roster_day(date_str):
+    """Alle Änderungen eines Tages atomar als Abweichungen vom Regelplan speichern."""
+    bus_id = get_current_walking_bus_id()
+    data = request.get_json()
+    try:
+        date = datetime.strptime(date_str, '%Y-%m-%d').date()
+    except ValueError:
+        return jsonify(error="Ungültiges Datum."), 400
+    keys = ('ids', 'previousIds', 'plannedIds')
+    if not isinstance(data, dict) or not all(valid_ids(data.get(k)) for k in keys):
+        return jsonify(error="Ungültige Auswahl."), 400
+    selected, previous, expected = (set(data[k]) for k in keys)
+    lock_roster(bus_id)
+    if date < get_current_date() or not check_walking_bus_day(date, walking_bus_id=bus_id):
+        return jsonify(error="Dieser Tag kann nicht mehr geändert werden."), 409
+
+    people, custom, assignments = companion_plans(bus_id, date, date)
+    planned = regular_ids(date, people, custom)
+    actual = scheduled_companions(date, people, custom, assignments, planned)
+    if expected != planned or previous != {p['id'] for p in actual}:
+        return jsonify(error="Die Einteilung wurde inzwischen geändert. Bitte erneut öffnen."), 409
+    if not selected <= {p.id for p in people}:
+        return jsonify(error="Unbekannter Begleiter."), 400
+
+    for person in people:
+        entry = assignments.get((date, person.id))
+        included = person.id in selected
+        if included == (person.id in planned):
+            if entry:
+                db.session.delete(entry)
+        else:
+            if not entry:
+                entry = CompanionSchedule(walking_bus_id=bus_id, companion_id=person.id, date=date)
+                db.session.add(entry)
+            entry.is_scheduled = included
+            entry.is_manual_override = True
+    commit_bus_change(bus_id)
+    return jsonify(success=True)
 
 
 @bp.route("/api/companions/schedule", methods=["POST"])
@@ -288,6 +377,7 @@ def update_companion_schedule():
     if schedule_date < get_current_date():
         return jsonify(error="Vergangene Tage können nicht mehr geändert werden"), 409
 
+    lock_roster(walking_bus_id)
     # Check if companion exists and belongs to current walking bus
     companion = Companion.query.filter_by(id=companion_id, walking_bus_id=walking_bus_id).first()
     if not companion:

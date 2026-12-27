@@ -1,921 +1,650 @@
-document.addEventListener('DOMContentLoaded', function() {
-    let companions = [];
-    let selectedDate = null;
-    let addCompanionModal;
-    let minCompanions = 2;
+(() => {
+    'use strict';
+    const root = document.getElementById('companions');
+    const $ = (selector) => root.querySelector(selector);
+    const iconNames = {
+        calendar: 'calendar-days',
+        check: 'check',
+        group: 'users',
+        edit: 'pen',
+        reset: 'rotate-left',
+        needs: 'user-plus',
+        minus: 'minus',
+        swap: 'right-left',
+        plus: 'plus',
+        trash: 'trash-can',
+        x: 'xmark',
+        right: 'chevron-right',
+    };
+    const icon = (key, extra = '') => `<i aria-hidden="true" class="fas fa-${iconNames[key]} ${extra}"></i>`;
+    const weekdays = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+    const keys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+    const modes = { weekly: 'Wöchentlich', custom: 'Individuell', spring: 'Springer' };
+    const collator = new Intl.Collator('de', { sensitivity: 'base', numeric: true });
+    const byName = (a, b) => collator.compare(a.name, b.name) || a.id - b.id;
+    const weekday = (d) => (new Date(d).getUTCDay() + 6) % 7;
+    const longDate = (d) => weekdays[weekday(d)] + ', ' + fmt(d, { day: 'numeric', month: 'long' });
+    const fmt = (d, opts = { day: 'numeric', month: 'short' }) =>
+        new Date(d).toLocaleDateString('de-DE', { ...opts, timeZone: 'UTC' });
+    const esc = (s) =>
+        String(s)
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;');
+    const numbers = (n) => Array.from({ length: n }, (_, i) => i);
+    const dialog = $('dialog'),
+        form = $('form');
+    const tool = (a, img, label) =>
+        `<button class="tool" type="button" data-action="${a}" aria-label="${label}" title="${label}">${icon(img)}</button>`;
 
-    const companionsContainer = document.getElementById('companionsContainer');
-    const addCompanionBtn = document.getElementById('addCompanionBtn');
-    const scheduleContainer = document.getElementById('scheduleContainer');
-    const companionTemplate = document.querySelector('.companion-template');
+    let today, nextStart, minimum, toastId;
+    let people = [],
+        rosterDays = [],
+        activeDays = [];
+    let peopleFilter = 'all',
+        tab = 'plan',
+        onlyOpen = false,
+        busy = false;
+    const spinner = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
 
-    // Initialize Bootstrap modal
-    addCompanionModal = new bootstrap.Modal(document.getElementById('addCompanionModal'));
-
-    const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-    const labels = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-    const monthFormat = new Intl.DateTimeFormat('de-DE', {month: 'long', year: 'numeric', timeZone: 'UTC'});
-    const nameOrder = new Intl.Collator('de', {sensitivity: 'base', numeric: true});
-    const moreButton = document.getElementById('loadMoreWeeks');
-    const scheduleError = document.getElementById('scheduleError');
-    const minSelect = document.getElementById('minCompanions');
-    let activeWeekdays = [];
-    let rosterDays = [];
-    let nextStart;
-    let today;
-    let loading = false;
-    let refreshRequested = false;
-
-    loadScheduleOverview();
-    moreButton.addEventListener('click', () => loadScheduleOverview(true));
-    addCompanionBtn.addEventListener('click', createNewCompanion);
-    document.getElementById('confirmAddCompanion').addEventListener('click', addCompanionToDate);
-    minSelect.addEventListener('change', updateMinCompanions);
-
-    async function loadScheduleOverview(append = false) {
-        if (loading) {
-            if (!append) refreshRequested = true;
-            return;
-        }
-        loading = true;
-        moreButton.disabled = true;
-        moreButton.querySelector('.spinner-border').hidden = false;
-        scheduleError.hidden = true;
+    async function api(url, method = 'GET', body) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
         try {
-            // Keep the entire visible range after edits. Each extra click fetches only seven days.
-            let remaining = append ? 1 : (rosterDays.length / 7 || 4);
-            let start = append ? nextStart : rosterDays[0]?.date;
-            const days = [];
-            let firstPage;
+            const response = await fetchWithAuth(url, {
+                signal: controller.signal,
+                method,
+                cache: 'no-store',
+                headers: body ? { 'Content-Type': 'application/json' } : {},
+                body: JSON.stringify(body),
+            });
+            if (!response?.ok) {
+                const detail = await response?.json().catch(() => null);
+                const error = new Error(detail?.error || 'Anfrage fehlgeschlagen. Bitte erneut versuchen.');
+                error.status = response?.status;
+                throw error;
+            }
+            return await response.json();
+        } catch (error) {
+            if (error.name === 'AbortError')
+                throw new Error('Zeitüberschreitung. Bitte den Dienstplan neu laden.');
+            throw error;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function personFromApi(raw) {
+        const days = keys.flatMap((key, i) => (raw[key] && !raw.is_substitute ? [i] : []));
+        const rules = raw.customSchedules.map((r) => ({
+            id: r.id,
+            day: r.weekday,
+            every: r.pattern_type === 'weekly' ? 1 : r.interval_weeks,
+            start: r.start_date,
+            end: r.end_date || '',
+        }));
+        const mode = rules.length ? 'custom' : raw.is_substitute ? 'spring' : 'weekly';
+        return { id: raw.id, name: raw.name, mode, days, rules, raw };
+    }
+
+    function report(error) {
+        const box = $('#rosterError');
+        box.querySelector('span').textContent =
+            error instanceof TypeError ? 'Verbindung fehlgeschlagen. Bitte erneut laden.' : error.message;
+        box.hidden = false;
+        box.scrollIntoView({ block: 'center' });
+    }
+
+    function pending(value) {
+        busy = value;
+        $('#panel').inert = value;
+        $('.tabs').inert = value;
+        $('#rosterError button').disabled = value;
+        root.setAttribute('aria-busy', String(value));
+    }
+
+    // Beim Nachladen nur eine Woche abrufen. Nach Änderungen den sichtbaren Zeitraum beibehalten.
+    async function load(append = false) {
+        if (busy) return;
+        pending(true);
+        $('#rosterError').hidden = true;
+        const more = $('[data-action="more"]');
+        if (append && more) more.innerHTML = spinner + ' Lade Woche …';
+        try {
+            let remaining = append ? 1 : rosterDays.length / 7 || 4;
+            let start = append ? nextStart : null;
+            let first;
+            const rows = [];
             while (remaining > 0) {
                 const weeks = Math.min(remaining, 12);
-                const params = new URLSearchParams({weeks});
+                const params = new URLSearchParams({ weeks });
                 if (start) params.set('start', start);
-                const response = await fetchWithAuth('/api/companions/roster?' + params, {cache: 'no-store'});
-                if (!response?.ok) throw new Error('Dienstplan nicht verfügbar');
-                const page = await response.json();
-                firstPage ??= page;
-                days.push(...page.days);
+                const page = await api('/api/companions/roster?' + params);
+                first ??= page;
+                rows.push(...page.days);
                 start = page.nextStart;
                 remaining -= weeks;
             }
-            const initial = !rosterDays.length;
-            if (initial) {
-                companions = firstPage.companions;
-                activeWeekdays = firstPage.activeWeekdays;
-                minCompanions = firstPage.minCompanions;
-                minSelect.value = minCompanions;
+            if (!append) {
+                people = first.companions.map(personFromApi).sort(byName);
+                activeDays = first.activeWeekdays;
+                minimum = first.minCompanions;
             }
-            const previousLength = rosterDays.length;
-            rosterDays = append ? rosterDays.concat(days) : days;
+            today = first.today;
             nextStart = start;
-            today = firstPage.today;
-            renderScheduleOverview(append ? previousLength : 0);
-            document.getElementById('weekCount').textContent = rosterDays.length / 7;
-            if (initial) {
-                renderCompanions();
-                minSelect.disabled = addCompanionBtn.disabled = moreButton.hidden = false;
-            }
+            rosterDays = append ? rosterDays.concat(rows) : rows;
+            draw();
         } catch (error) {
-            console.error('Dienstplan konnte nicht geladen werden', error);
-            if (!rosterDays.length) scheduleContainer.replaceChildren();
-            scheduleError.hidden = false;
-            document.getElementById('retrySchedule').onclick = () => loadScheduleOverview(append);
+            if (append) draw();
+            else {
+                rosterDays = [];
+                $('#panel').replaceChildren();
+            }
+            report(error);
         } finally {
-            loading = false;
-            moreButton.disabled = false;
-            moreButton.querySelector('.spinner-border').hidden = true;
-            if (refreshRequested) {
-                refreshRequested = false;
-                loadScheduleOverview();
-            }
+            pending(false);
         }
     }
 
-    function renderScheduleOverview(from = 0) {
-        // The API always returns complete Monday–Sunday weeks, even across DST changes.
-        const columns = weekdays.map((_, i) => i).filter(i =>
-            activeWeekdays.includes(weekdays[i]) || rosterDays.some((day, index) => index % 7 === i && day.isActive));
-        if (!columns.length) {
-            scheduleContainer.innerHTML = '<div class="alert alert-info">Keine Fahrten im angezeigten Zeitraum.</div>';
-            return;
-        }
-        let grid = scheduleContainer.querySelector('.schedule-grid');
-        // An exceptional service day can introduce a new column for all weeks.
-        if (!from || !grid || grid.dataset.columns !== columns.join(',')) {
-            from = 0;
-            grid = document.createElement('div');
-            grid.className = 'schedule-grid';
-            grid.dataset.columns = columns.join(',');
-            grid.style.setProperty('--active-days', columns.length);
-            grid.innerHTML = '<div class="schedule-header">' + columns.map(i =>
-                `<div class="day-header-cell">${labels[i]}</div>`).join('') + '</div>';
-            scheduleContainer.replaceChildren(grid);
-        }
-        const rows = document.createDocumentFragment();
-        for (let i = from; i < rosterDays.length; i += 7) {
-            const monday = rosterDays[i].date;
-            if (i === 0 || monday.slice(0, 7) !== rosterDays[i - 7].date.slice(0, 7)) {
-                const header = document.createElement('div');
-                header.className = 'month-header';
-                header.innerHTML = `<div class="month-name">${monthFormat.format(new Date(monday))}</div>`;
-                rows.append(header);
-            }
-            const row = document.createElement('div');
-            row.className = 'schedule-week-row';
-            for (const column of columns) row.append(createDayCell(rosterDays[i + column]));
-            rows.append(row);
-        }
-        grid.append(rows);
-    }
-
-    function createDayCell(day) {
-        const cell = document.createElement('div');
-        cell.className = 'day-cell';
-        cell.dataset.date = day.date;
-        const past = day.date < today;
-        cell.classList.toggle('cancelled', !day.isActive);
-        cell.classList.toggle('current-day', day.date === today);
-        const number = document.createElement('div');
-        number.className = 'day-number';
-        number.classList.toggle('day-inactive', past || !day.isActive);
-        number.classList.toggle('manual-override', day.reasonType === 'MANUAL_OVERRIDE');
-        number.textContent = Number(day.date.slice(-2));
-        cell.append(number);
-        if (!day.isActive) {
-            const message = document.createElement('div');
-            message.className = 'day-status';
-            const reason = day.reasonInfo?.reason;
-            message.textContent = reason?.short_reason || reason?.full_reason || reason || 'Kein Walking Bus';
-            cell.append(message);
-            return cell;
-        }
-
-        const list = document.createElement('div');
-        list.className = 'day-companions';
-        for (const companion of day.companions) {
-            const badge = document.createElement('span');
-            badge.className = 'companion-badge';
-            badge.classList.toggle('substitute', companion.is_substitute);
-            badge.classList.toggle('manual', companion.is_manual);
-            badge.title = [companion.is_substitute && 'Springer', companion.is_manual && 'Manuell hinzugefügt']
-                .filter(Boolean).join(' · ');
-            const name = document.createElement('span');
-            name.className = 'companion-name';
-            name.textContent = companion.name;
-            badge.append(name);
-            if (!past) {
-                const remove = document.createElement('button');
-                remove.type = 'button';
-                remove.className = 'remove-btn';
-                remove.title = 'Entfernen';
-                remove.textContent = '×';
-                remove.onclick = () => removeCompanionFromDate(companion.id, day.date);
-                badge.append(remove);
-            }
-            list.append(badge);
-        }
-        cell.append(list);
-        if (past) return cell;
-
-        const count = day.companions.length;
-        const missing = Math.max(0, minCompanions - count);
-        for (let i = 0; i <= missing; i++) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'add-companion-btn';
-            button.classList.toggle('warning', i < missing);
-            button.title = i < missing ? `Begleiter fehlt (${count + i + 1}/${minCompanions})` : 'Begleiter hinzufügen';
-            button.innerHTML = '<i class="fas fa-plus"></i>';
-            button.onclick = () => showAddCompanionModal(day.date, day.companions);
-            list.append(button);
-        }
-        return cell;
-    }
-
-    function sortCompanions() {
-        companions.sort((a, b) => nameOrder.compare(a.name.trim(), b.name.trim()) || a.id - b.id);
-    }
-
-    function renderCompanions() {
-        sortCompanions();
-        companionsContainer.replaceChildren(...companions.map(createCompanionCard));
-    }
-
-    function placeCompanionCard(companion, card) {
-        sortCompanions();
-        const next = companions[companions.indexOf(companion) + 1];
-        const before = next ? companionsContainer.querySelector(`[data-companion-id="${next.id}"]`).parentElement : null;
-        companionsContainer.insertBefore(card, before);
-    }
-
-    function createCompanionCard(companion) {
-        const newCompanion = companionTemplate.cloneNode(true);
-        newCompanion.classList.remove('d-none', 'companion-template');
-
-        const companionCard = newCompanion.querySelector('.companion-card');
-        companionCard.dataset.companionId = companion.id;
-
-        // Set companion name
-        const nameInput = newCompanion.querySelector('.companion-name');
-        nameInput.value = companion.name;
-        nameInput.addEventListener('change', () => updateCompanion(companion.id, { name: nameInput.value }));
-
-        // Set substitute checkbox
-        const substituteCheck = newCompanion.querySelector('.is-substitute');
-        substituteCheck.id = `substitute-${companion.id}`;
-        substituteCheck.checked = companion.is_substitute;
-        substituteCheck.addEventListener('change', async () => {
-            // If switching to substitute, clear all custom schedules and weekly settings
-            if (substituteCheck.checked) {
-                const hasCustomSchedules = await hasCompanionCustomSchedules(companion.id);
-                const hasWeeklySchedule = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-                    .some(day => companion[day] === true);
-
-                if (hasCustomSchedules || hasWeeklySchedule) {
-                    if (!confirm('Springer werden nur manuell eingeteilt. Alle bestehenden Zeitpläne (wöchentlich und individuell) werden gelöscht. Fortfahren?')) {
-                        substituteCheck.checked = false;
-                        return;
-                    }
-
-                    // Clear custom schedules
-                    if (hasCustomSchedules) {
-                        await deleteAllCustomSchedulesForCompanion(companion.id);
-                    }
-
-                    // Clear weekly schedule
-                    if (hasWeeklySchedule) {
-                        const updateData = {
-                            monday: false, tuesday: false, wednesday: false, thursday: false,
-                            friday: false, saturday: false, sunday: false
-                        };
-                        await updateCompanion(companion.id, updateData);
-                    }
-                }
-            }
-
-            await updateCompanion(companion.id, { is_substitute: substituteCheck.checked });
-
-            // Hide/show day checkboxes based on substitute status
-            toggleDaysVisibility(newCompanion, substituteCheck.checked);
-
-            // Update checkbox disabled state when substitute status changes
-            updateDaysCheckboxes(newCompanion, companion.id, substituteCheck.checked);
-
-            // Reload companion display to show/hide custom schedules
-            await loadCompanionCustomSchedules(companion.id, newCompanion);
-
-        });
-
-        // Update label for attribute
-        const substituteLabel = newCompanion.querySelector('label[for="substitute-{id}"]');
-        if (substituteLabel) {
-            substituteLabel.setAttribute('for', `substitute-${companion.id}`);
-        }
-
-        // Set weekday checkboxes
-        const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-        days.forEach(day => {
-            const checkbox = newCompanion.querySelector(`.${day}`);
-            // Find label by the template pattern and fix it
-            const label = newCompanion.querySelector(`label[for*="companion-{id}"]`) ||
-                         newCompanion.querySelector(`label[for="${day.substring(0,3)}-companion-{id}"]`);
-
-            if (checkbox) {
-                const correctId = `${day.substring(0,3)}-companion-${companion.id}`;
-                checkbox.id = correctId;
-
-                if (label) {
-                    label.setAttribute('for', correctId);
-                }
-
-                checkbox.checked = companion[day];
-
-                checkbox.addEventListener('change', async () => {
-                    const checked = checkbox.checked;
-                    checkbox.disabled = true;
-                    try {
-                        if (checked) {
-                            const schedules = await loadCompanionCustomSchedules(companion.id, newCompanion);
-                            if (schedules.length) {
-                                checkbox.checked = false;
-                                alert('Dieser Begleiter hat individuelle Zeitpläne. Bitte wechseln Sie zuerst zu wöchentlichem Zeitplan.');
-                                return;
-                            }
-                        }
-                        await updateCompanion(companion.id, { [day]: checked });
-                    } catch (error) {
-                        console.error('Error checking custom schedules:', error);
-                    } finally {
-                        checkbox.checked = companion[day];
-                        checkbox.disabled = companion.is_substitute;
-                    }
-                });
-            }
-        });
-
-        // Update checkbox states after setting them up
-        updateDaysCheckboxes(newCompanion, companion.id, companion.is_substitute);
-
-        // Initially hide/show days based on substitute status
-        toggleDaysVisibility(newCompanion, companion.is_substitute);
-
-        // Delete button
-        const deleteBtn = newCompanion.querySelector('.delete-companion');
-        deleteBtn.addEventListener('click', () => deleteCompanion(companion.id, newCompanion));
-
-        // Custom schedule button
-        const customScheduleBtn = newCompanion.querySelector('.custom-schedule-btn');
-        customScheduleBtn.addEventListener('click', () => openCustomScheduleModal(companion.id));
-
-        // Switch to weekly button
-        const switchToWeeklyBtn = newCompanion.querySelector('.switch-to-weekly-btn');
-        switchToWeeklyBtn.addEventListener('click', () => switchToWeeklySchedule(companion.id, newCompanion));
-
-        renderCustomSchedules(companion, newCompanion);
-
-        return newCompanion;
-    }
-
-    function toggleDaysVisibility(companionElement, isSubstitute) {
-        const daysContainer = companionElement.querySelector('.days-container');
-        if (isSubstitute) {
-            daysContainer.style.display = 'none';
-        } else {
-            daysContainer.style.display = 'flex';
-        }
-    }
-
-    function updateDaysCheckboxes(companionElement, companionId, isSubstitute) {
-        const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-        days.forEach(day => {
-            const checkbox = companionElement.querySelector(`.${day}`);
-
-            if (checkbox) {
-                const correctId = `${day.substring(0,3)}-companion-${companionId}`;
-                const label = companionElement.querySelector(`label[for="${correctId}"]`);
-                const checkboxContainer = checkbox.closest('.form-check');
-
-                const isScheduleActive = activeWeekdays.includes(day);
-
-                if (!isScheduleActive) {
-                    // Hide checkbox and label completely if schedule is not active
-                    if (checkboxContainer) {
-                        checkboxContainer.style.display = 'none';
-                    }
-                } else {
-                    // Show checkbox if schedule is active
-                    if (checkboxContainer) {
-                        checkboxContainer.style.display = '';
-                    }
-
-                    // Only disable if it's a substitute
-                    checkbox.disabled = isSubstitute;
-
-                    // Update label styling based on substitute status if label exists
-                    if (label) {
-                        if (isSubstitute) {
-                            label.classList.add('text-muted');
-                        } else {
-                            label.classList.remove('text-muted');
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    async function createNewCompanion() {
+    // Während des Speicherns keine zweite Änderung oder ein Schließen des Dialogs zulassen.
+    async function save(url, method, body, message) {
+        if (busy) return;
+        pending(true);
+        const submit = $('.bottom [type=submit]');
+        let conflict;
+        const text = submit?.textContent;
+        if (submit) submit.innerHTML = spinner + ' Speichern …';
+        form.inert = true;
         try {
-            const response = await fetchWithAuth('/api/companions', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: 'Neuer Begleiter' })
-            });
-
-            if (!response.ok) throw new Error('Begleiter konnte nicht angelegt werden');
-            const newCompanion = await response.json();
-            companions.push(newCompanion);
-            const card = createCompanionCard(newCompanion);
-            placeCompanionCard(newCompanion, card);
-            card.querySelector('.companion-name').focus();
+            await api(url, method, body);
         } catch (error) {
-            console.error('Failed to create companion:', error);
-        }
-    }
-
-    async function updateCompanion(companionId, data) {
-        try {
-            const response = await fetchWithAuth(`/api/companions/${companionId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data)
-            });
-
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-
-            // Update local data
-            const companion = companions.find(c => c.id === companionId);
-            if (companion) {
-                Object.assign(companion, data);
-                if ('name' in data) {
-                    const card = companionsContainer.querySelector(`[data-companion-id="${companionId}"]`);
-                    placeCompanionCard(companion, card.parentElement);
-                }
-            }
-
-            // Refresh schedule overview to reflect changes
-            loadScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to update companion:', error);
-        }
-    }
-
-    async function deleteCompanion(companionId, element) {
-        if (!confirm('Begleiter wirklich löschen?')) {
-            return;
-        }
-
-        try {
-            await fetchWithAuth(`/api/companions/${companionId}`, {
-                method: 'DELETE'
-            });
-
-            element.remove();
-            companions = companions.filter(c => c.id !== companionId);
-
-            // Refresh schedule overview
-            loadScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to delete companion:', error);
-        }
-    }
-
-    // Global functions for onclick handlers
-    window.showAddCompanionModal = function(date, currentCompanions) {
-        selectedDate = date;
-
-        // IDs der schon eingeteilten Begleiter
-        const assignedIds = currentCompanions ? currentCompanions.map(c => c.id) : [];
-
-        // Dropdown leeren
-        const companionSelect = document.getElementById('companionSelect');
-        companionSelect.innerHTML = '<option value="">Begleiter auswählen...</option>';
-
-        // Nur freie Begleiter anzeigen
-        companions
-            .filter(companion => !assignedIds.includes(companion.id))
-            .forEach(companion => {
-                const option = document.createElement('option');
-                option.value = companion.id;
-                option.textContent = companion.name + (companion.is_substitute ? ' (Springer)' : '');
-                companionSelect.appendChild(option);
-            });
-
-        addCompanionModal.show();
-    };
-
-    window.removeCompanionFromDate = async function(companionId, date) {
-        const companion = companions.find(c => c.id === parseInt(companionId));
-        const companionName = companion ? companion.name : 'Unbekannter Begleiter';
-        const dateObj = new Date(date);
-        const formattedDate = dateObj.toLocaleDateString('de-DE');
-        const weekdayNames = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
-        const weekday = weekdayNames[dateObj.getDay()];
-
-        if (!confirm(`Möchten Sie ${companionName} wirklich vom ${weekday}, ${formattedDate} entfernen?`)) {
-            return;
-        }
-
-        try {
-            await fetchWithAuth('/api/companions/schedule', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    companion_id: companionId,
-                    date: date,
-                    action: 'remove'
-                })
-            });
-
-            loadScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to remove companion from date:', error);
-        }
-    };
-
-    async function addCompanionToDate() {
-        const companionSelect = document.getElementById('companionSelect');
-        const companionId = companionSelect.value;
-
-        if (!companionId || !selectedDate) {
-            return;
-        }
-
-        try {
-            await fetchWithAuth('/api/companions/schedule', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    companion_id: parseInt(companionId),
-                    date: selectedDate,
-                    action: 'add'
-                })
-            });
-
-            addCompanionModal.hide();
-            loadScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to add companion to date:', error);
-        }
-    }
-
-    async function updateMinCompanions() {
-        const newMinCompanions = parseInt(document.getElementById('minCompanions').value);
-        try {
-            await fetchWithAuth('/api/walking-bus-settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ min_companions: newMinCompanions })
-            });
-
-            minCompanions = newMinCompanions;
-            renderScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to update min companions:', error);
-        }
-    }
-
-    // ========================================
-    // CUSTOM SCHEDULE FUNCTIONALITY
-    // ========================================
-
-    let currentCompanionId = null;
-    let customScheduleModal = null;
-
-    async function openCustomScheduleModal(companionId) {
-        currentCompanionId = companionId;
-        const companion = companions.find(c => c.id === companionId);
-
-        if (!companion) {
-            console.error('Companion not found:', companionId);
-            return;
-        }
-
-        // Check if companion already has weekly schedule (any day checked)
-        const hasWeeklySchedule = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-            .some(day => companion[day] === true);
-
-        if (hasWeeklySchedule && !confirm('Dieser Begleiter hat bereits einen wöchentlichen Zeitplan. Möchten Sie zu individuellen Zeitplänen wechseln? Der wöchentliche Zeitplan wird gelöscht.')) {
-            return;
-        }
-
-        // If switching from weekly to custom, clear weekly schedule
-        if (hasWeeklySchedule) {
-            const updateData = {
-                monday: false, tuesday: false, wednesday: false, thursday: false,
-                friday: false, saturday: false, sunday: false
-            };
-            await updateCompanion(companionId, updateData);
-        }
-
-        // Set modal title with companion name
-        document.querySelector('#customScheduleModal .modal-title').textContent =
-            `Individueller Zeitplan - ${companion.name}`;
-
-        // Set default start date to today
-        const today = new Date().toISOString().split('T')[0];
-        document.getElementById('scheduleStartDate').value = today;
-
-        // Load existing custom schedules
-        await loadExistingCustomSchedules(companionId);
-
-        // Show modal
-        if (!customScheduleModal) {
-            customScheduleModal = new bootstrap.Modal(document.getElementById('customScheduleModal'));
-        }
-        customScheduleModal.show();
-    }
-
-    async function loadExistingCustomSchedules(companionId) {
-        try {
-            const card = companionsContainer.querySelector(`[data-companion-id="${companionId}"]`);
-            const schedules = await loadCompanionCustomSchedules(companionId, card);
-            const schedulesList = document.getElementById('schedulesList');
-
-            if (schedules.length === 0) {
-                schedulesList.innerHTML = '<p class="text-muted small">Keine individuellen Zeitpläne vorhanden.</p>';
+            if ([404, 409].includes(error.status)) {
+                conflict = error.message;
+            } else if (dialog.open) {
+                $('.error').textContent =
+                    error instanceof TypeError
+                        ? 'Verbindung fehlgeschlagen. Bitte erneut versuchen.'
+                        : error.message;
+                $('.error').scrollIntoView({ block: 'nearest' });
+                return;
+            } else {
+                draw();
+                report(error);
                 return;
             }
-
-            const weekdayNames = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-
-            let html = '';
-            schedules.forEach(schedule => {
-                const startDate = new Date(schedule.start_date).toLocaleDateString('de-DE');
-                const endDate = schedule.end_date ?
-                    new Date(schedule.end_date).toLocaleDateString('de-DE') : 'unbegrenzt';
-
-                const patternDesc = `alle ${schedule.interval_weeks} Wochen`;
-
-                html += `
-                    <div class="card mb-2">
-                        <div class="card-body py-2">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <div>
-                                    <strong>${weekdayNames[schedule.weekday]}</strong> - ${patternDesc}
-                                    <br>
-                                    <small class="text-muted">
-                                        ${startDate} bis ${endDate}
-                                    </small>
-                                </div>
-                                <button class="btn btn-outline-danger btn-sm"
-                                        onclick="deleteCustomSchedule(${schedule.id})">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            });
-
-            schedulesList.innerHTML = html;
-        } catch (error) {
-            console.error('Failed to load custom schedules:', error);
-            document.getElementById('schedulesList').innerHTML =
-                '<p class="text-danger small">Fehler beim Laden der Zeitpläne.</p>';
+        } finally {
+            form.inert = false;
+            if (submit) submit.textContent = text;
+            pending(false);
         }
+        dialog.close();
+        await load();
+        notify(conflict || message);
     }
 
-    // Form field change handlers for preview
-    ['scheduleWeekday', 'scheduleStartDate', 'scheduleEndDate', 'scheduleInterval'].forEach(id => {
-        document.getElementById(id).addEventListener('change', updatePreview);
-        if (id === 'scheduleInterval') {
-            document.getElementById(id).addEventListener('input', updatePreview);
-        }
-    });
+    function schedule(p) {
+        if (p.mode === 'spring') return 'Springer';
+        return [
+            ...p.days.map((j) => weekdays[j]),
+            ...p.rules.map(
+                (r) => weekdays[r.day] + (r.every === 1 ? ' wöchentlich' : ' alle ' + r.every + ' Wochen'),
+            ),
+        ].join(', ');
+    }
 
-    function updatePreview() {
-        const weekday = parseInt(document.getElementById('scheduleWeekday').value);
-        const startDate = document.getElementById('scheduleStartDate').value;
-        const endDate = document.getElementById('scheduleEndDate').value;
-        const interval = parseInt(document.getElementById('scheduleInterval').value) || 1;
+    function notify(text) {
+        const t = $('.notice');
+        t.hidden = false;
+        t.textContent = text;
+        clearTimeout(toastId);
+        toastId = setTimeout(() => {
+            t.hidden = true;
+        }, 2300);
+    }
 
-        if (isNaN(weekday) || !startDate || interval < 1) {
-            document.getElementById('schedulePreview').style.display = 'none';
-            return;
-        }
+    function heading(title, tag, img = 'calendar') {
+        return `<h2 class="bar flex">${icon(img)}<span class="flex1">${title}</span>${tag ? '<strong>' + tag + '</strong>' : ''}</h2>`;
+    }
 
-        const weekdayNames = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-        const start = new Date(startDate);
-        const end = endDate ? new Date(endDate) : null;
+    function service(day) {
+        const list = day.companions.slice().sort(byName);
+        const planned = new Set(day.plannedIds);
+        const missing = day.isActive && day.date >= today ? Math.max(0, minimum - list.length) : 0;
+        const manual = day.isActive && (list.length !== planned.size || list.some((p) => !planned.has(p.id)));
+        const reason = day.reasonInfo?.reason;
+        const off = day.isActive ? null : reason?.short_reason || reason?.full_reason || reason || 'Kein Bus';
+        return { d: day.date, list, planned, missing, manual, off };
+    }
+    const dutyLabel = (p, planned) => esc(p.name) + (planned.has(p.id) ? '' : ' (Vertretung)');
+    function personTag(p, planned) {
+        const cover = !planned.has(p.id);
+        return `<span class="personTag${cover ? ' cover' : ''}">${cover ? icon('swap') : ''}${esc(p.name)}</span>`;
+    }
 
-        // Find next occurrences
-        const dates = [];
-        let currentDate = new Date(start);
+    function cell({ d, list, manual, missing, planned, off }, newMonth) {
+        const label = +d.slice(-2) + (newMonth ? '.' + Number(d.slice(5, 7)) : '');
+        const names = list.map((p) => dutyLabel(p, planned));
+        const summary = off
+            ? esc(off)
+            : [
+                  names.length + ' Begleiter',
+                  names.join(', '),
+                  missing ? missing + (missing === 1 ? ' fehlt' : ' fehlen') : '',
+                  manual ? 'Manuell geändert' : '',
+              ]
+                  .filter(Boolean)
+                  .join(' · ');
+        const past = d < today;
+        return `<button type="button" data-action="date" data-date="${d}"
+  class="day ${off ? 'off' : missing ? 'open' : ''} ${d === today ? 'today' : past ? 'past' : ''}"
+  aria-label="${longDate(d)}, ${summary}" title="${summary}" ${d === today ? 'aria-current="date"' : ''}>
+  <span class="top${newMonth ? ' first' : ''}"><span>${label}${manual ? icon('edit', 'change') : ''}</span>${off ? icon('minus') : '<span class="count">' + icon('group') + names.length + '</span>'}</span>
+  ${off ? '<span class="holiday">' + esc(off) + '</span>' : list.map((p) => personTag(p, planned)).join('')}
+  ${missing ? `<span class="missing">${missing} ${missing === 1 ? 'fehlt' : 'fehlen'}</span>` : ''}</button>`;
+    }
 
-        // Adjust to first occurrence
-        const targetWeekday = weekday;
-        const currentWeekday = currentDate.getDay() === 0 ? 6 : currentDate.getDay() - 1; // Convert Sunday=0 to Sunday=6
-
-        let daysUntilTarget = targetWeekday - currentWeekday;
-        if (daysUntilTarget < 0) {
-            daysUntilTarget += 7;
-        }
-        currentDate.setDate(currentDate.getDate() + daysUntilTarget);
-
-        // Generate next 10 dates
-        for (let i = 0; i < 10 && (!end || currentDate <= end); i++) {
-            dates.push(new Date(currentDate));
-
-            // Use the custom interval (minimum 1 week)
-            currentDate.setDate(currentDate.getDate() + (interval * 7));
-        }
-
-        if (dates.length > 0) {
-            const dateStrings = dates.map(date => date.toLocaleDateString('de-DE')).join(', ');
-            document.getElementById('previewDates').textContent = dateStrings;
-            document.getElementById('schedulePreview').style.display = 'block';
+    function roster() {
+        const columns = keys.flatMap((key, i) =>
+            activeDays.includes(key) || rosterDays.some((day, j) => j % 7 === i && day.isActive) ? [i] : [],
+        );
+        const days = rosterDays.filter((_, i) => columns.includes(i % 7)).map(service);
+        const weeks = rosterDays.length / 7;
+        const open = days.filter((day) => day.missing);
+        if (!open.length) onlyOpen = false;
+        const banner = open.length
+            ? `<button class="banner" data-action="filter" aria-pressed="${onlyOpen}">${icon('needs')}<span>${open.length === 1 ? 'An einem Tag fehlt Begleitung' : 'An ' + open.length + ' Tagen fehlen Begleiter'}</span><b>${onlyOpen ? 'Alle Tage' : 'Anzeigen'}${icon('right')}</b></button>`
+            : '';
+        const range = days.length
+            ? fmt(days[0].d) + ' – ' + fmt(days.at(-1).d, { day: 'numeric', month: 'short', year: 'numeric' })
+            : 'Dienstplan';
+        let body = '';
+        if (onlyOpen) {
+            body =
+                heading('Offene Dienste', open.length, 'needs') +
+                open
+                    .map(
+                        ({ d, list, planned, missing }) =>
+                            `<button data-action="date" data-date="${d}" class="line"><span class="flex1"><span class="name">${longDate(d)}</span><span class="desc">${list.length ? list.length + ' eingeteilt · ' + list.map((p) => dutyLabel(p, planned)).join(', ') : 'Niemand eingeteilt'}</span></span><span class="meta">${missing} ${missing === 1 ? 'fehlt' : 'fehlen'}</span>${icon('right')}</button>`,
+                    )
+                    .join('');
+        } else if (!days.length) {
+            body =
+                heading(range, weeks + ' Wochen') +
+                '<p class="p-3">Keine Fahrten im angezeigten Zeitraum.</p>';
         } else {
-            document.getElementById('schedulePreview').style.display = 'none';
+            body =
+                heading(range, weeks + ' Wochen') +
+                `<div class="calendar ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}">` +
+                columns.map((i) => '<div class="weekday">' + weekdays[i].slice(0, 2) + '</div>').join('') +
+                days
+                    .map((day, i) => cell(day, i > 0 && day.d.slice(0, 7) !== days[i - 1].d.slice(0, 7)))
+                    .join('') +
+                '</div>';
         }
+        return (
+            banner +
+            '<div class="rosterCard">' +
+            body +
+            '</div>' +
+            (onlyOpen
+                ? ''
+                : `<div class="key"><span><i class="swatch"></i>Besetzt</span><span><i class="swatch open"></i>Offen</span><span><i class="swatch off"></i>Kein Bus</span><span>${icon('edit')}Geändert</span><span>${icon('swap', 'coverIcon')}Vertretung</span></div>`) +
+            `<button class="wide outline" data-action="more">${icon('plus')}Weitere Woche laden</button>
+ <p class="note">Tippe auf einen Tag, um die Einteilung zu ändern.</p>`
+        );
     }
 
-    // This will be overridden later for companion card refresh
-
-    // Delete custom schedule
-    window.deleteCustomSchedule = async function(scheduleId) {
-        if (!currentCompanionId || !confirm('Individuellen Zeitplan wirklich löschen?')) {
-            return;
-        }
-
-        try {
-            await fetchWithAuth(`/api/companions/${currentCompanionId}/custom-schedules/${scheduleId}`, {
-                method: 'DELETE'
-            });
-
-            // Reload existing schedules
-            await loadExistingCustomSchedules(currentCompanionId);
-
-            // Refresh schedule overview
-            loadScheduleOverview();
-        } catch (error) {
-            console.error('Failed to delete custom schedule:', error);
-            alert('Fehler beim Löschen des Zeitplans.');
-        }
-    };
-
-    // ========================================
-    // HELPER FUNCTIONS FOR SUBSTITUTE HANDLING
-    // ========================================
-
-    async function hasCompanionCustomSchedules(companionId) {
-        try {
-            const response = await fetchWithAuth(`/api/companions/${companionId}/custom-schedules`);
-            const schedules = await response.json();
-            return schedules.length > 0;
-        } catch (error) {
-            console.error('Error checking custom schedules:', error);
-            return false;
-        }
+    function option(v, label, chosen) {
+        return `<option value="${v}" ${v === chosen ? 'selected' : ''}>${label}</option>`;
     }
 
-    async function deleteAllCustomSchedulesForCompanion(companionId) {
-        try {
-            const response = await fetchWithAuth(`/api/companions/${companionId}/custom-schedules`);
-            const schedules = await response.json();
-
-            // Delete all custom schedules
-            for (const schedule of schedules) {
-                await fetchWithAuth(`/api/companions/${companionId}/custom-schedules/${schedule.id}`, {
-                    method: 'DELETE'
-                });
-            }
-        } catch (error) {
-            console.error('Error deleting custom schedules:', error);
-            throw error;
-        }
+    function hasDay(p, i) {
+        return p.days.includes(i) || p.rules.some((r) => r.day === i);
     }
 
-    // ========================================
-    // SCHEDULE MODE SWITCHING
-    // ========================================
-
-    async function loadCompanionCustomSchedules(companionId, companionElement) {
-        const response = await fetchWithAuth(`/api/companions/${companionId}/custom-schedules`);
-        if (!response.ok) throw new Error('Zeitpläne konnten nicht geladen werden');
-        const schedules = await response.json();
-        const companion = companions.find(c => c.id === companionId);
-        if (!companion) return;
-        companion.customSchedules = schedules;
-        renderCustomSchedules(companion, companionElement);
-        return schedules;
+    function personLine(p, columns) {
+        const detail =
+            p.mode !== 'custom'
+                ? ''
+                : p.rules.length === 1 && p.rules[0].every > 1
+                  ? 'Alle ' + p.rules[0].every + ' Wochen'
+                  : 'Individuell';
+        return `<button class="line personLine" data-action="person" data-id="${p.id}" aria-label="${esc(p.name)}, ${schedule(p)}, bearbeiten">
+ <span class="avatar ${p.mode}">${esc((Array.from(p.name)[0] || '').toUpperCase())}</span>
+ <span class="flex1"><span class="name">${esc(p.name)}</span>${detail ? `<span class="desc">${detail}</span>` : ''}</span>
+ <span class="weekStrip ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}" aria-hidden="true">${p.mode === 'spring' ? '<span class="reserve">Springer</span>' : columns.map((i) => `<b class="${hasDay(p, i) ? 'on' : ''}">${weekdays[i].slice(0, 2)}</b>`).join('')}</span>
+ ${icon('edit')}</button>`;
     }
 
-    function renderCustomSchedules(companion, element) {
-        const schedules = companion.customSchedules || [];
-        const custom = schedules.length > 0;
-        const list = element.querySelector('.custom-schedules-list');
-        element.querySelector('.custom-schedules-display').style.display = custom ? 'block' : 'none';
-        element.querySelector('.switch-to-weekly-btn').style.display = custom ? 'inline-block' : 'none';
-        toggleDaysVisibility(element, companion.is_substitute || custom);
-        displayCustomSchedules(schedules, list);
-    }
-
-    function displayCustomSchedules(schedules, container) {
-        const weekdayNames = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-
-        let html = '';
-        schedules.forEach(schedule => {
-            const patternDesc = `alle ${schedule.interval_weeks} Wochen`;
-
-            html += `
-                <div class="custom-schedule-item mb-2 p-2 bg-light rounded">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <strong>${weekdayNames[schedule.weekday]}</strong> - ${patternDesc}
-                        </div>
-                        <button class="btn btn-outline-danger btn-sm"
-                                onclick="deleteCustomScheduleFromCard(this, ${schedule.id})"
-                                title="Löschen">
-                            <i class="fas fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-            `;
+    function peopleTab() {
+        const columns = keys.flatMap((key, i) =>
+            i < 5 || activeDays.includes(key) || people.some((p) => hasDay(p, i)) ? [i] : [],
+        );
+        const choices = [
+            ['all', 'Alle anzeigen'],
+            ['regular', 'Regelmäßig'],
+            ['spring', 'Springer'],
+            ...columns.map((i) => [String(i), weekdays[i]]),
+        ];
+        if (!choices.some(([key]) => key === peopleFilter)) peopleFilter = 'all';
+        const visible = people.filter((p) => {
+            if (peopleFilter === 'all') return true;
+            if (peopleFilter === 'regular') return p.mode !== 'spring';
+            if (peopleFilter === 'spring') return p.mode === 'spring';
+            return hasDay(p, Number(peopleFilter));
         });
-
-        container.innerHTML = html;
+        return `<label class="peopleHead">Mindestanzahl pro Tag<select id="minimum">${numbers(6)
+            .map((n) => option(n, n ? n + ' Begleiter' : 'Keine', minimum))
+            .join('')}</select></label>
+ <button class="primary wide personAdd" data-action="new">${icon('plus')}Begleiter anlegen</button>
+ <div class="rosterCard"><div class="bar flex peopleBar">${icon('group')}<h2>Begleiter</h2><strong>${visible.length}</strong><span class="flex1"></span>
+ <select id="peopleFilter" aria-label="Begleiter filtern">${choices.map(([v, label]) => option(v, label, peopleFilter)).join('')}</select></div>
+ ${visible.map((p) => personLine(p, columns)).join('') || '<p style="padding:18px">Keine passenden Begleiter.</p>'}</div>
+ <p class="note">Tippe auf einen Namen, um den Regelplan zu ändern.</p>`;
     }
 
-    async function switchToWeeklySchedule(companionId, companionElement) {
-        if (!confirm('Wirklich zu wöchentlichem Zeitplan wechseln? Alle individuellen Zeitpläne werden gelöscht.')) {
-            return;
-        }
-
-        try {
-            // Get all custom schedules for this companion
-            const response = await fetchWithAuth(`/api/companions/${companionId}/custom-schedules`);
-            const schedules = await response.json();
-
-            // Delete all custom schedules
-            for (const schedule of schedules) {
-                await fetchWithAuth(`/api/companions/${companionId}/custom-schedules/${schedule.id}`, {
-                    method: 'DELETE'
-                });
-            }
-
-            // Reload the companion display
-            await loadCompanionCustomSchedules(companionId, companionElement);
-
-            // Refresh schedule overview
-            loadScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to switch to weekly schedule:', error);
-            alert('Fehler beim Wechseln zu wöchentlichem Zeitplan.');
-        }
+    function draw() {
+        for (const button of root.querySelectorAll('[data-key]'))
+            button.setAttribute('aria-pressed', String(button.dataset.key === tab));
+        $('#panel').innerHTML = tab === 'plan' ? roster() : peopleTab();
     }
 
-    // Delete custom schedule from companion card
-    window.deleteCustomScheduleFromCard = async function(button, scheduleId) {
-        if (!confirm('Individuellen Zeitplan wirklich löschen?')) {
-            return;
-        }
-
-        try {
-            const companionElement = button.closest('.companion-card');
-            const companionId = Number(companionElement.dataset.companionId);
-            await fetchWithAuth(`/api/companions/${companionId}/custom-schedules/${scheduleId}`, {
-                method: 'DELETE'
-            });
-
-            // Reload the companion display
-            await loadCompanionCustomSchedules(companionId, companionElement);
-
-            // Refresh schedule overview
-            loadScheduleOverview();
-
-        } catch (error) {
-            console.error('Failed to delete custom schedule:', error);
-            alert('Fehler beim Löschen des Zeitplans.');
-        }
-    };
-
-    // Set up save custom schedule handler
-
-    document.getElementById('saveCustomSchedule').addEventListener('click', async function() {
-        if (!currentCompanionId) {
-            return;
-        }
-
-        const formData = {
-            pattern_type: 'custom', // Always custom for multi-weekly schedules
-            weekday: parseInt(document.getElementById('scheduleWeekday').value),
-            start_date: document.getElementById('scheduleStartDate').value,
-            end_date: document.getElementById('scheduleEndDate').value || null,
-            interval_weeks: parseInt(document.getElementById('scheduleInterval').value) || 2
+    function show(title, html, action, submit = 'Speichern', danger = false) {
+        $('.content').onclick = null;
+        $('.content').oninput = null;
+        $('.notice').hidden = true;
+        $('.title').innerHTML =
+            `<h2 id="modalHeading" class="flex1">${title}</h2>${tool('close', 'x', 'Schließen')}`;
+        $('.content').innerHTML = html + '<p class="error" role="alert"></p>';
+        $('.bottom').innerHTML = action
+            ? `<button type="button" data-action="close">Abbrechen</button><button type="submit" class="${danger ? 'danger' : 'primary'}">${submit}</button>`
+            : '<button type="button" data-action="close">Schließen</button>';
+        form.onsubmit = (e) => {
+            e.preventDefault();
+            action?.();
         };
+        if (!dialog.open) dialog.showModal();
+        $('.content').scrollTop = 0;
+    }
 
-        // Validate required fields
-        if (isNaN(formData.weekday) || !formData.start_date) {
-            alert('Bitte füllen Sie alle Pflichtfelder aus.');
-            return;
+    function ask(title, body, ok, action) {
+        show(title, `<p>${body}</p>`, action, ok, true);
+    }
+
+    function editDay(d) {
+        const day = rosterDays.find((item) => item.date === d);
+        const { list, manual, planned, off } = service(day);
+        if (off) return show(longDate(d), '<b>Kein Walking Bus</b><p class="help">' + esc(off) + '</p>');
+        if (d < today)
+            return show(
+                longDate(d),
+                '<p>Vergangene Dienste sind schreibgeschützt.</p><p class="help">' +
+                    (list.map((p) => dutyLabel(p, planned)).join(', ') || 'Niemand eingeteilt') +
+                    '</p>',
+            );
+        const chosen = new Set(list.map((p) => p.id));
+        const rows = people.map((person) => {
+            const tag = planned.has(person.id)
+                ? `<span class="regularTag">${icon('calendar')}Begleitet normalerweise</span>`
+                : '';
+            return `<label class="checkrow">
+                <span class="flex1 name">${esc(person.name)}</span>${tag}
+                <input id="check${person.id}" type="checkbox" value="${person.id}">
+            </label>`;
+        });
+        const fill = () => {
+            const delta = minimum - chosen.size;
+            $('#status').className = 'status flex ' + (delta <= 0 ? 'good' : '');
+            $('#status').innerHTML =
+                icon(delta > 0 ? 'needs' : 'check') +
+                chosen.size +
+                ' eingeteilt · ' +
+                (delta > 0
+                    ? delta === 1
+                        ? '1 Begleiter fehlt'
+                        : delta + ' Begleiter fehlen'
+                    : minimum
+                      ? 'Dienst besetzt'
+                      : 'Kein Minimum');
+            for (const p of people) $('#check' + p.id).checked = chosen.has(p.id);
+            $('#restore').disabled =
+                chosen.size === planned.size && [...planned].every((id) => chosen.has(id));
+        };
+        show(
+            longDate(d),
+            `<div id="status"></div><p class="sm">Änderungen gelten nur für diesen Tag.</p>
+             <div class="mt-2">${rows.join('') || '<p>Lege zuerst einen Begleiter an.</p>'}</div>`,
+            () => {
+                const restored = manual && $('#restore').disabled;
+                save(
+                    '/api/companions/roster/' + d,
+                    'PUT',
+                    { ids: [...chosen], previousIds: list.map((p) => p.id), plannedIds: [...planned] },
+                    restored ? 'Regelplan wiederhergestellt' : 'Einteilung für ' + fmt(d) + ' gespeichert',
+                );
+            },
+        );
+        for (const el of form.querySelectorAll('input'))
+            el.onchange = () => {
+                el.checked ? chosen.add(+el.value) : chosen.delete(+el.value);
+                fill();
+            };
+        $('.bottom').insertAdjacentHTML(
+            'afterbegin',
+            `<button id="restore" type="button" class="restore">${icon('reset')}Regelplan wiederherstellen</button>`,
+        );
+        $('#restore').onclick = () => {
+            chosen.clear();
+            for (const id of planned) chosen.add(id);
+            fill();
+        };
+        fill();
+    }
+
+    function editPerson(id) {
+        const old = people.find((p) => p.id === id);
+        let mode = old?.mode || 'weekly';
+        const days = new Set(old?.days || []);
+
+        const rules = old?.rules.length
+            ? old.rules.map((r) => ({ ...r }))
+            : [{ day: weekday(today), every: 2, start: today, end: '' }];
+        // Bereits vorhandene Kombinationen aus festen Tagen und individuellen Regeln beibehalten.
+        const combined = old?.mode === 'custom' && old.days.length > 0;
+        function preview(r) {
+            if (!r.start || (r.end && r.start > r.end)) return 'Bitte Zeitraum prüfen';
+            const dayMS = 86400000;
+            const first = Date.parse(r.start) + ((r.day - weekday(r.start) + 7) % 7) * dayMS;
+            const period = r.every * 7 * dayMS;
+            const next = first + Math.max(0, Math.ceil((Date.parse(today) - first) / period)) * period;
+            const dates = numbers(3)
+                .map((i) => new Date(next + i * period).toISOString().slice(0, 10))
+                .filter((d) => !r.end || d <= r.end);
+            return dates.length ? dates.map((d) => fmt(d)).join(' · ') : 'Kein weiterer Termin im Zeitraum';
         }
+        function fields() {
+            $('#modes').innerHTML = Object.entries(modes)
+                .map(
+                    ([m, title]) =>
+                        `<button type="button" data-mode="${m}" aria-pressed="${m === mode}">${title}</button>`,
+                )
+                .join('');
+            const target = $('#fields');
+            $('.error').textContent = '';
+            target.innerHTML = '';
+            if (mode === 'spring')
+                target.innerHTML =
+                    '<p class="help">Springer haben keine festen Tage. Du kannst sie im Dienstplan für einzelne Tage auswählen.</p>';
+            if (mode === 'weekly' || (mode === 'custom' && combined))
+                target.innerHTML = `<div class="block"><strong>Feste Wochentage</strong><div class="days">${weekdays.map((d, i) => `<button type="button" data-weekday="${i}" aria-pressed="${days.has(i)}">${d.slice(0, 2)}</button>`).join('')}</div></div>`;
+            if (mode === 'custom')
+                target.innerHTML +=
+                    rules
+                        .map(
+                            (r, i) => `<div class="rule" data-index="${i}">
+   <div class="pair"><label class="field">Wochentag<select data-field="day">${weekdays.map((d, j) => option(j, d, r.day)).join('')}</select></label>
+   <label class="field">Rhythmus<select data-field="every">${numbers(12)
+       .map((j) => option(j + 1, j ? 'Alle ' + (j + 1) + ' Wochen' : 'Jede Woche', r.every))
+       .join('')}</select></label></div>
+   <div class="pair"><label class="field">Startdatum<input data-field="start" type="date" max="9999-12-31" required value="${r.start}"></label>
+   <label class="field">Ende (optional)<input data-field="end" type="date" max="9999-12-31" value="${r.end}"></label></div>
+   <div class="flex" style="margin-top:10px"><span class="preview flex1">${preview(r)}</span>${rules.length > 1 ? tool('removeRule', 'trash', 'Regel entfernen') : ''}</div></div>`,
+                        )
+                        .join('') +
+                    '<button type="button" data-action="addRule" class="restore">' +
+                    icon('plus') +
+                    'Weitere Regel</button><p class="sm" style="margin-top:8px">Vorschau der nächsten Termine. Schulfreie Tage entfallen im Dienstplan.</p>';
+            if (old && mode !== old.mode)
+                target.insertAdjacentHTML(
+                    'beforeend',
+                    '<p class="help">Beim Speichern wird der bisherige Regelplan ersetzt. Einzelne Änderungen im Dienstplan bleiben erhalten.</p>',
+                );
+        }
+        show(
+            old ? 'Begleiter bearbeiten' : 'Begleiter anlegen',
+            `<label class="field">Name<input type="text" id="name" maxlength="100" required autocomplete="off" placeholder="Name" value="${esc(old?.name || '')}"></label>
+ <div class="block"><strong>Einsatz</strong><div id="modes" class="switch"></div></div><div id="fields"></div>
+ ${old ? '<button type="button" id="delete" class="dangerText" style="margin-top:16px">' + icon('trash') + 'Begleiter löschen</button>' : ''}`,
+            () => {
+                const name = $('#name').value.trim(),
+                    error = $('.error');
+                function invalid(message) {
+                    error.textContent = message;
+                    error.scrollIntoView({ block: 'nearest' });
+                }
+                if (!name) return invalid('Bitte einen Namen eingeben.');
+                if (mode === 'weekly' && !days.size)
+                    return invalid('Wähle mindestens einen Wochentag oder „Springer“.');
+                if (
+                    mode === 'custom' &&
+                    rules.some((r) => !r.start || (r.end && (r.end < r.start || r.end < today)))
+                )
+                    return invalid('Prüfe Start- und Enddatum.');
 
-        try {
-            const response = await fetchWithAuth(`/api/companions/${currentCompanionId}/custom-schedules`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(formData)
-            });
-
-            if (!response.ok) {
-                const error = await response.json();
-                throw new Error(error.error || 'Fehler beim Speichern');
+                const fixed = mode === 'weekly' || (mode === 'custom' && combined);
+                const data = {
+                    name,
+                    is_substitute: mode === 'spring',
+                    previous: old?.raw,
+                    customSchedules:
+                        mode === 'custom'
+                            ? rules.map((r) => ({
+                                  id: r.id,
+                                  weekday: r.day,
+                                  interval_weeks: r.every,
+                                  start_date: r.start,
+                                  end_date: r.end || null,
+                              }))
+                            : [],
+                };
+                keys.forEach((key, i) => (data[key] = fixed && days.has(i)));
+                save(
+                    old ? '/api/companions/' + id : '/api/companions',
+                    old ? 'PUT' : 'POST',
+                    data,
+                    'Begleiter gespeichert',
+                );
+            },
+        );
+        const area = $('.content');
+        area.onclick = (e) => {
+            const b = e.target.closest('button');
+            if (!b) return;
+            if (b.dataset.mode) {
+                mode = b.dataset.mode;
+                fields();
             }
+            if (b.hasAttribute('data-weekday')) {
+                const day = +b.dataset.weekday;
+                days.has(day) ? days.delete(day) : days.add(day);
+                b.setAttribute('aria-pressed', String(days.has(day)));
+                $('.error').textContent = '';
+            }
+            if (b.dataset.action === 'addRule') {
+                rules.push({ day: (rules.at(-1).day + 1) % 7, every: 2, start: today, end: '' });
+                fields();
+                area.querySelector('.rule:last-of-type')?.scrollIntoView({ block: 'nearest' });
+            }
+            if (b.dataset.action === 'removeRule') {
+                rules.splice(+b.closest('.rule').dataset.index, 1);
+                fields();
+            }
+            if (b.id === 'delete')
+                ask(
+                    'Begleiter löschen?',
+                    esc(old.name) + ' wird auch aus allen Diensten entfernt.',
+                    'Löschen',
+                    () => {
+                        save('/api/companions/' + id, 'DELETE', undefined, 'Begleiter gelöscht');
+                    },
+                );
+        };
+        area.oninput = (e) => {
+            const key = e.target.dataset.field;
+            if (!key) return;
+            const holder = e.target.closest('.rule'),
+                r = rules[+holder.dataset.index];
+            r[key] = ['day', 'every'].includes(key) ? +e.target.value : e.target.value;
+            holder.querySelector('.preview').textContent = preview(r);
+        };
+        fields();
+    }
 
-            // Reset form
-            document.getElementById('customScheduleForm').reset();
-            document.getElementById('schedulePreview').style.display = 'none';
-
-            // Reload existing schedules in modal
-            await loadExistingCustomSchedules(currentCompanionId);
-
-            // Refresh schedule overview
-            loadScheduleOverview();
-
-            alert('Individueller Zeitplan wurde erfolgreich gespeichert.');
-        } catch (error) {
-            console.error('Failed to save custom schedule:', error);
-            alert('Fehler beim Speichern: ' + error.message);
+    root.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-action]');
+        if (!b || busy) return;
+        switch (b.dataset.action) {
+            case 'close':
+                dialog.close();
+                break;
+            case 'tab':
+                tab = b.dataset.key;
+                onlyOpen = false;
+                if (rosterDays.length) draw();
+                break;
+            case 'filter':
+                onlyOpen = !onlyOpen;
+                draw();
+                break;
+            case 'more':
+                load(true);
+                break;
+            case 'retry':
+                load();
+                break;
+            case 'date':
+                editDay(b.dataset.date);
+                break;
+            case 'person':
+                editPerson(+b.dataset.id);
+                break;
+            case 'new':
+                editPerson();
+                break;
         }
     });
-});
+    root.addEventListener('change', (e) => {
+        if (e.target.id === 'peopleFilter') {
+            peopleFilter = e.target.value;
+            draw();
+        }
+        if (e.target.id === 'minimum')
+            save(
+                '/api/walking-bus-settings',
+                'POST',
+                { min_companions: +e.target.value },
+                'Mindestanzahl gespeichert',
+            );
+    });
+    dialog.addEventListener('click', (e) => {
+        if (!busy && e.target === dialog) dialog.close();
+    });
+    dialog.addEventListener('cancel', (e) => {
+        if (busy) e.preventDefault();
+    });
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted && !dialog.open) load();
+    });
+    load();
+})();

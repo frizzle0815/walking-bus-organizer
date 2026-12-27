@@ -5,238 +5,32 @@
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid px-2">
-    <h1 class="h3 text-center my-3">Begleiter-Verwaltung</h1>
-
-    <!-- Dienstplan -->
-    <div class="card mb-4">
-        <div class="card-header bg-primary text-white">
-            <h5 class="mb-0">
-                <i class="fas fa-calendar-alt me-2"></i>
-                Dienstplan · <span id="weekCount">4</span> Wochen
-            </h5>
-        </div>
-        <div class="card-body">
-            <div id="scheduleContainer" class="schedule-overview">
-                <div class="text-center">
-                    <div class="spinner-border" role="status">
-                        <span class="visually-hidden">Lade Dienstplan...</span>
-                    </div>
-                </div>
-            </div>
-            <div id="scheduleError" class="alert alert-danger mt-2" role="alert" hidden>
-                Der Dienstplan konnte nicht geladen werden.
-                <button type="button" class="btn btn-link p-0" id="retrySchedule">Erneut versuchen</button>
-            </div>
-            <button type="button" id="loadMoreWeeks" class="btn btn-outline-primary w-100 mt-3"
-                    aria-controls="scheduleContainer" hidden>
-                <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
-                Weitere Woche laden
-            </button>
-        </div>
+<main id="companions" class="container-fluid py-2">
+    <nav class="tabs" aria-label="Begleiter und Dienstplan">
+        <button data-action="tab" data-key="plan" aria-pressed="true">
+            <i class="fas fa-calendar-days" aria-hidden="true"></i> Dienstplan
+        </button>
+        <button data-action="tab" data-key="people" aria-pressed="false">
+            <i class="fas fa-users" aria-hidden="true"></i> Begleiter
+        </button>
+    </nav>
+    <div id="rosterError" class="alert alert-danger mt-3" role="alert" hidden>
+        <span></span>
+        <button data-action="retry">Erneut laden</button>
     </div>
-
-    <!-- Begleiter-Verwaltung -->
-    <div class="card mb-4">
-        <div class="card-header bg-secondary text-white">
-            <h5 class="mb-0">
-                <i class="fas fa-users me-2"></i>
-                Begleiter-Verwaltung
-            </h5>
+    <section id="panel" class="mt-3">
+        <div class="text-center" role="status">
+            <span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Lade Dienstplan …
         </div>
-        <div class="card-body">
-            <!-- Mindestanzahl -->
-            <div class="row align-items-center mb-3">
-                <div class="col-md-6">
-                    <label for="minCompanions" class="form-label">Mindestanzahl</label>
-                </div>
-                <div class="col-md-6">
-                    <select disabled id="minCompanions" class="form-select">
-                        <option value="0">0 Begleiter</option>
-                        <option value="1">1 Begleiter</option>
-                        <option value="2">2 Begleiter</option>
-                        <option value="3">3 Begleiter</option>
-                        <option value="4">4 Begleiter</option>
-                        <option value="5">5 Begleiter</option>
-                    </select>
-                </div>
-            </div>
-            
-            <!-- Add Companion Button -->
-            <div class="d-grid mb-3">
-                <button disabled id="addCompanionBtn" class="btn btn-primary btn-lg">
-                    <i class="fas fa-plus"></i> Neuer Begleiter
-                </button>
-            </div>
-
-            <!-- Companions Container -->
-            <div id="companionsContainer">
-                <!-- Companion cards will be inserted here -->
-            </div>
-
-            <!-- Companion Template -->
-            <div class="companion-template d-none">
-                <div class="card mb-3 companion-card">
-                    <div class="card-header d-flex align-items-center bg-light py-2">
-                        <input type="text" class="form-control companion-name me-2" placeholder="Name des Begleiters">
-                        <div class="form-check me-2">
-                            <input type="checkbox" class="form-check-input is-substitute" id="substitute-{id}">
-                            <label class="form-check-label" for="substitute-{id}">Springer</label>
-                        </div>
-                        <button type="button" class="btn btn-outline-primary btn-sm custom-schedule-btn me-2" title="Individueller Zeitplan">
-                            <i class="fas fa-calendar-plus"></i>
-                        </button>
-                        <button class="btn btn-danger btn-sm delete-companion">
-                            <i class="fa-solid fa-trash-can"></i>
-                        </button>
-                    </div>
-                    <div class="card-body">
-                        <div class="days-container">
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input monday" id="mon-companion-{id}">
-                                <label class="form-check-label" for="mon-companion-{id}">Mo</label>
-                            </div>
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input tuesday" id="tue-companion-{id}">
-                                <label class="form-check-label" for="tue-companion-{id}">Di</label>
-                            </div>
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input wednesday" id="wed-companion-{id}">
-                                <label class="form-check-label" for="wed-companion-{id}">Mi</label>
-                            </div>
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input thursday" id="thu-companion-{id}">
-                                <label class="form-check-label" for="thu-companion-{id}">Do</label>
-                            </div>
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input friday" id="fri-companion-{id}">
-                                <label class="form-check-label" for="fri-companion-{id}">Fr</label>
-                            </div>
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input saturday" id="sat-companion-{id}">
-                                <label class="form-check-label" for="sat-companion-{id}">Sa</label>
-                            </div>
-                            <div class="form-check">
-                                <input type="checkbox" class="form-check-input sunday" id="sun-companion-{id}">
-                                <label class="form-check-label" for="sun-companion-{id}">So</label>
-                            </div>
-                        </div>
-                        
-                        <!-- Custom Schedule Display -->
-                        <div class="custom-schedules-display" style="display: none;">
-                            <div class="custom-schedules-list"></div>
-                        </div>
-                        
-                        <!-- Schedule Controls -->
-                        <div class="mt-3 schedule-controls">
-                            <button type="button" class="btn btn-outline-secondary btn-sm switch-to-weekly-btn" style="display: none;">
-                                <i class="fas fa-calendar-week me-1"></i>
-                                Zu wöchentlich wechseln
-                            </button>
-                        </div>
-                        
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Add Companion Modal -->
-<div class="modal fade" id="addCompanionModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">Begleiter hinzufügen</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <select id="companionSelect" class="form-select">
-                    <option value="">Begleiter auswählen...</option>
-                </select>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
-                <button type="button" class="btn btn-primary" id="confirmAddCompanion">Hinzufügen</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Custom Schedule Modal -->
-<div class="modal fade" id="customScheduleModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">Individueller Zeitplan</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <p class="text-muted small mb-3">
-                    <i class="fas fa-info-circle me-1"></i>
-                    Individuelle Zeitpläne sind für komplexere Rhythmen gedacht. Für eine einfache wöchentliche Einteilung nutzt bitte die Wochentags-Checkboxen.
-                </p>
-                <form id="customScheduleForm">
-                    <div class="row">
-                        <div class="col-md-6 mb-3">
-                            <label for="scheduleWeekday" class="form-label">Wochentag</label>
-                            <select id="scheduleWeekday" class="form-select" required>
-                                <option value="">Bitte wählen...</option>
-                                <option value="0">Montag</option>
-                                <option value="1">Dienstag</option>
-                                <option value="2">Mittwoch</option>
-                                <option value="3">Donnerstag</option>
-                                <option value="4">Freitag</option>
-                                <option value="5">Samstag</option>
-                                <option value="6">Sonntag</option>
-                            </select>
-                        </div>
-                        
-                        <div class="col-md-6 mb-3">
-                            <label for="scheduleInterval" class="form-label">Alle X Wochen</label>
-                            <input type="number" id="scheduleInterval" class="form-control" min="1" max="12" value="2" required>
-                        </div>
-                    </div>
-                    
-                    <div class="row">
-                        <div class="col-md-6 mb-3">
-                            <label for="scheduleStartDate" class="form-label">Startdatum</label>
-                            <input type="date" id="scheduleStartDate" class="form-control" required>
-                        </div>
-                        
-                        <div class="col-md-6 mb-3">
-                            <label for="scheduleEndDate" class="form-label">Enddatum (optional)</label>
-                            <input type="date" id="scheduleEndDate" class="form-control">
-                        </div>
-                    </div>
-                    
-                    <!-- Preview Section -->
-                    <div class="mt-4" id="schedulePreview" style="display: none;">
-                        <h6 class="text-muted mb-2">
-                            <i class="fas fa-eye me-1"></i>
-                            Vorschau der nächsten Termine:
-                        </h6>
-                        <div id="previewDates" class="small text-muted"></div>
-                    </div>
-                </form>
-                
-                <!-- Existing Custom Schedules -->
-                <div class="mt-4" id="existingSchedules">
-                    <h6 class="text-muted mb-2">
-                        <i class="fas fa-list me-1"></i>
-                        Bestehende individuelle Zeitpläne:
-                    </h6>
-                    <div id="schedulesList"></div>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Abbrechen</button>
-                <button type="button" class="btn btn-primary" id="saveCustomSchedule">Speichern</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-
+    </section>
+    <dialog aria-labelledby="modalHeading">
+        <form>
+            <div class="title flex"></div>
+            <div class="content"></div>
+            <div class="bottom"></div>
+        </form>
+    </dialog>
+    <div role="status" class="notice" hidden></div>
+</main>
 <script src="{{ url_for('static', filename='js/companions.js') }}"></script>
 {% endblock %}
