@@ -86,6 +86,26 @@ class PageAssets(unittest.TestCase):
             self.assertIn('v1.07b', client.get('/calendar').text)
             self.assertNotEqual(development, app_cache.build_version())
 
+    def test_temp_login_link_preview_without_session(self):
+        client = self.app.test_client(use_cookies=False)
+        url = 'https://example.test/temp-login/Example123'
+        page = client.get(url, headers={'User-Agent': 'WhatsApp', 'Accept': 'text/html'})
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn('Set-Cookie', page.headers)
+        tags = re.findall(r'<meta property="og:([^"]+)" content="([^"]+)"', page.text)
+        preview = dict(tags)
+        self.assertEqual(len(tags), len(preview))
+        self.assertEqual(preview['url'], url)
+        self.assertEqual(preview['title'], 'Walking Bus')
+        self.assertEqual(preview['description'], 'Dein persönlicher Zugang zur Walking Bus App.')
+        self.assertEqual(preview['image'], 'https://example.test/static/icons/walkbus-512.png')
+        with client.get(preview['image']) as image:
+            self.assertEqual(image.status_code, 200)
+            self.assertEqual(image.mimetype, preview['image:type'])
+            self.assertEqual(struct.unpack('>II', image.data[16:24]),
+                             (int(preview['image:width']), int(preview['image:height'])))
+        self.assertIn('content="Plane deinen Walking Bus"', client.get('/').text)
+
     def test_pwa_launch_icons_and_token_url(self):
         client = self.app.test_client()
         manifest = client.get('/manifest?token=Example123').json

@@ -33,12 +33,14 @@
         <title>{{ title }}</title>
     
         <!-- Open Graph Meta Tags -->
-        <meta property="og:title" content="{{ title }}">
         <meta property="og:type" content="website">
         <meta property="og:url" content="{{ request.url }}">
+        <meta property="og:site_name" content="Walking Bus Organizer">
+        {% block link_preview %}
+        <meta property="og:title" content="{{ title }}">
         <meta property="og:image" content="{{ url_for('static', filename='icons/icon-og.png', _external=True) }}">
         <meta property="og:description" content="Plane deinen Walking Bus">
-        <meta property="og:site_name" content="Walking Bus Organizer">
+        {% endblock %}
     
         <!-- Favicon -->
         <link rel="shortcut icon" href="{{ url_for('static', filename='icons/favicon.ico') }}">

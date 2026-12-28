@@ -1,5 +1,15 @@
 {% extends "_login_base.html" %}
 
+{% block link_preview %}
+        <meta property="og:title" content="Walking Bus">
+        <meta property="og:description" content="Dein persönlicher Zugang zur Walking Bus App.">
+        <meta property="og:image" content="{{ url_for('static', filename='icons/walkbus-512.png', _external=True) }}">
+        <meta property="og:image:type" content="image/png">
+        <meta property="og:image:width" content="512">
+        <meta property="og:image:height" content="512">
+        <meta property="og:image:alt" content="Gelber Walking Bus zwischen Bäumen im Sonnenschein">
+{% endblock %}
+
 {% block access %}
 <div id="link-loading" role="status">
     <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
