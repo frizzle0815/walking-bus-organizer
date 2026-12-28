@@ -10,16 +10,17 @@ function dashboard(...stations) {
         const marker = {setAttribute() {}};
         const header = {
             marker,
-            classList: {toggle(name, on) { header[name] = on; }},
             querySelector() { return marker; }
         };
-        return {
+        const card = {
             dataset: {}, header, people,
+            classList: {toggle(name, on) { card[name] = on; }},
             querySelector(selector) {
                 if (selector === '.station-header') return header;
                 return this.people.includes(selector.replace('.participant-status-', '')) ? {} : null;
             }
         };
+        return card;
     });
     const context = vm.createContext({
         document: {addEventListener() {}, querySelectorAll: () => cards},
@@ -43,15 +44,15 @@ test('Offene Stationen behalten den Bus, nur vollständig anwesende Gruppen erha
     assert.deepEqual(view.refresh(), ['default', 'default', 'default', 'ready', 'default']);
     const first = view.cards[0];
     assert.match(first.header.marker.className, /fa-bus-simple/);
-    assert.equal(view.cards[3].header['station-completed'], false);
+    assert.equal(view.cards[3]['station-completed'], false);
     first.people[1] = 'attending';
     view.animate();
-    assert.equal(first.header['station-completed'], true);
+    assert.equal(first['station-completed'], true);
     assert.match(first.header.marker.className, /fa-check/);
     assert.match(view.cards[4].header.marker.className, /fa-bus-simple/);
     first.people[1] = 'active';
     view.animate();
-    assert.equal(first.header['station-completed'], false);
+    assert.equal(first['station-completed'], false);
     assert.match(first.header.marker.className, /fa-bus-simple/);
 });
 

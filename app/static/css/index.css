@@ -110,7 +110,6 @@
     }
     .station-card[data-progress="ready"] {
         --route-marker: var(--wb-blue);
-        --route-line: var(--wb-blue);
         --route-heading: var(--ready-heading);
         --route-edge: var(--ready-edge);
     }
@@ -126,6 +125,7 @@
         pointer-events: none;
     }
     .station-card[data-station-id]:last-child::before { bottom: 0; }
+    .station-card[data-progress="ready"]::before { background-color: var(--wb-blue); }
 
     .station-header {
         position: relative;
@@ -284,9 +284,22 @@
         .participant-status-attending.arrival-confirmed::before {
             animation: drawArrival .36s ease-out;
         }
-        .station-header.station-completed::before {
+        .station-completed .station-header::before {
             animation: drawArrival .45s ease-in-out;
         }
+        /* Die graue Fläche schrumpft zum unteren Ende des blauen Abschnitts. */
+        .station-card.station-completed::before {
+            background-image: linear-gradient(var(--route-line), var(--route-line));
+            background-position: bottom;
+            background-repeat: no-repeat;
+            background-size: 100% 0;
+            animation: drawRoute .52s ease-in-out;
+        }
+    }
+
+    @keyframes drawRoute {
+        from { background-size: 100% 100%; }
+        to { background-size: 100% 0; }
     }
 
     @keyframes drawArrival {

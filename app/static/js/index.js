@@ -607,7 +607,7 @@ function updateStationProgress(animate = false) {
         if (card.dataset.progress === progress) continue;
 
         card.dataset.progress = progress;
-        header.classList.toggle('station-completed', animate && progress === 'ready');
+        card.classList.toggle('station-completed', animate && progress === 'ready');
         const icon = header.querySelector('.station-marker');
         icon.className = 'station-marker fas ' + (ready ? 'fa-check' : 'fa-bus-simple');
         icon.setAttribute('aria-label', ready ? 'Alle Angemeldeten sind da' : 'Station');
