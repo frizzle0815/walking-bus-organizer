@@ -358,3 +358,60 @@
     #app-menu button:not(.menu-logout):hover, .menu-trigger:hover { color: var(--wb-blue); }
     #app-menu .menu-logout:hover { text-decoration: underline; }
 }
+
+/* Installation bleibt optional, die Teilnehmerliste lässt sich weiter bedienen. */
+#install-hint {
+    position: fixed;
+    z-index: 1031;
+    inset-inline: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    margin-inline: auto;
+    max-width: 410px;
+    max-height: 85vh;
+    overflow: auto;
+    padding: 16px 16px 5px;
+    background: var(--card-bg);
+    color: var(--text-color);
+    border: 1px solid var(--bs-border-color);
+    border-radius: 18px;
+    box-shadow: 0 6px 30px #08182f33, 0 1px 5px #08182f14;
+    font-size: .9rem;
+}
+
+.install-heading { display: flex; align-items: center; gap: 12px; }
+.install-heading img { border-radius: 10px; }
+#install-title { margin: 0 0 2px; font-size: 1.05rem; font-weight: 700; }
+.install-heading p { margin: 0; color: var(--wb-muted); line-height: 1.35; }
+#install-steps { margin: 12px 0 4px; padding: 10px 0 10px 1.4em; border-block: 1px solid var(--bs-border-color); }
+#install-steps li + li { margin-top: 6px; }
+#install-steps li::marker { color: var(--wb-muted); font-weight: 600; }
+#install-steps svg {
+    width: 1.35em;
+    height: 1.35em;
+    vertical-align: -.28em;
+    fill: none;
+    stroke: var(--wb-blue);
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    stroke-width: 1.8;
+}
+
+#install-hint button {
+    background: transparent;
+    border: 0;
+    border-radius: 11px;
+    min-height: 44px;
+    font-weight: 600;
+    color: var(--wb-blue);
+}
+#install-hint #install-now { background: #1262d6; color: white; width: 100%; margin-top: 14px; font-size: 1rem; }
+.install-actions { display: flex; justify-content: space-between; gap: 4px; margin-top: 3px; }
+#install-hint #install-later { color: var(--wb-muted); }
+#install-hint button:active { opacity: .7; }
+
+@media (prefers-reduced-motion: no-preference) {
+    #install-hint { animation: show-install-hint .24s ease-out; }
+    @keyframes show-install-hint {
+        from { transform: translateY(28px); opacity: 0; }
+    }
+}

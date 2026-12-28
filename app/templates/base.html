@@ -70,6 +70,9 @@
  <div class="container {% if hide_menu %}mt-0{% else %}mt-4{% endif %}">
      {% block content %}{% endblock %}
  </div>
+ {% if not hide_menu %}
+     {% include '_install_hint.html' %}
+ {% endif %}
 <script src="{{ url_for('static', filename='js/base.js') }}"></script>
 </body>
 </html>

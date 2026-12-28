@@ -167,12 +167,15 @@ window.PWAManager = {
         try {
             const browserToken = localStorage.getItem('browser_token');
             console.log('[PWA-MANAGER] Setting up iOS auto-login');
-            await fetchWithAuth('/api/pwa-setup', {
+            const response = await fetchWithAuth('/api/pwa-setup', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ browser_token: browserToken })
             });
-            console.log('[PWA-MANAGER] iOS setup successful');
+            if (response?.ok) {
+                this.loginPreparedAt = Date.now();
+                window.dispatchEvent(new Event('pwa-login-ready'));
+            }
         } catch (error) {
             console.log('[PWA-MANAGER] iOS setup failed:', error);
         }
@@ -183,24 +186,98 @@ window.PWAManager = {
     }
 };
 
-const installApp = document.getElementById('install-app');
-if (installApp) {
-    let deferredPrompt;
+function setupInstallHint() {
+    const menuButton = document.getElementById('install-app');
+    const hint = document.getElementById('install-hint');
+    if (!menuButton || !hint) return;
+
+    const menu = document.getElementById('app-menu');
+    const install = document.getElementById('install-now');
+    const standalone = window.matchMedia('(display-mode: standalone)');
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const android = /Android/i.test(navigator.userAgent);
+    const preference = 'walkingbus.installHint';
+    const week = 7 * 24 * 60 * 60 * 1000;
+    let deferredPrompt = null;
+    let installed = false;
+
+    function runningAsApp() {
+        return installed || navigator.standalone || standalone.matches;
+    }
+
+    function close(choice) {
+        hint.hidden = true;
+        if (choice) localStorage.setItem(preference, choice);
+    }
+
+    function show() {
+        install.hidden = ios;
+        document.getElementById('install-steps').hidden = !ios;
+        hint.hidden = false;
+    }
+
+    function update() {
+        menuButton.hidden = runningAsApp() || !(ios || deferredPrompt);
+        if (menuButton.hidden) return close();
+        // Installationsangebot und Anmeldevorbereitung können in beliebiger Reihenfolge eintreffen.
+        if (!(ios || android) || !document.getElementById('stations') ||
+            !window.PWAManager.loginPreparedAt || document.hidden || !hint.hidden) return;
+        const saved = localStorage.getItem(preference);
+        if (saved === 'done' || Number(saved) > Date.now()) return;
+        show();
+        localStorage.setItem(preference, 'done');
+    }
+
+    function installApp() {
+        if (runningAsApp() || (!ios && !deferredPrompt)) return;
+        // Der Anmeldelink gilt fünf Minuten. Der Systemdialog braucht den direkten Klick.
+        if (Date.now() - (window.PWAManager.loginPreparedAt || 0) >= 4 * 60 * 1000) {
+            window.PWAManager.setupIOSAutoLogin();
+        }
+        if (ios) {
+            show();
+        } else if (deferredPrompt) {
+            const prompt = deferredPrompt;
+            deferredPrompt = null;
+            menuButton.hidden = true;
+            close();
+            prompt.prompt().catch(error => console.warn('[PWA] Installation fehlgeschlagen', error));
+        }
+        window.bootstrap?.Offcanvas.getInstance(menu)?.hide();
+    }
+
     window.addEventListener('beforeinstallprompt', event => {
+        if (runningAsApp()) return;
+        if (android) event.preventDefault();
         deferredPrompt = event;
-        installApp.hidden = false;
-    });
-    installApp.addEventListener('click', () => {
-        if (!deferredPrompt) return;
-        deferredPrompt.prompt();
-        deferredPrompt = null;
-        installApp.hidden = true;
+        update();
     });
     window.addEventListener('appinstalled', () => {
+        installed = true;
         deferredPrompt = null;
-        installApp.hidden = true;
+        close('done');
+        menuButton.hidden = true;
     });
+    window.addEventListener('pwa-login-ready', update);
+    standalone.addEventListener?.('change', update);
+    document.addEventListener('visibilitychange', update);
+    menuButton.addEventListener('click', installApp);
+    install.addEventListener('click', installApp);
+    document.getElementById('install-dismiss').addEventListener('click', () => close('done'));
+    document.getElementById('install-later').addEventListener('click', () => close(Date.now() + week));
+
+    // Auch die letzte Zeile lässt sich über den Hinweis scrollen.
+    if (window.ResizeObserver) {
+        new ResizeObserver(() => {
+            document.body.style.paddingBottom = hint.hidden ? '' :
+                `calc(${hint.offsetHeight + 20}px + env(safe-area-inset-bottom))`;
+        }).observe(hint);
+    }
+    update();
 }
+
+setupInstallHint();
 
 // Bootstrap übernimmt Fokus, Hintergrund und Escape. Auf dem Handy lässt
 // sich das Menü zusätzlich nach rechts wegwischen.

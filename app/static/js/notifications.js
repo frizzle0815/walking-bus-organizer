@@ -181,7 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 find('#iosGuide').hidden = !ios;
                 showStatus(ios ? 'Zum Home-Bildschirm hinzufügen' : 'Walking Bus installieren',
                     ios ? 'Öffne die Seite in Safari. Tippe auf Teilen und dann auf „Zum Home-Bildschirm“. Öffne WalkBus über das neue Symbol.' :
-                        'Wähle im Menü „Als App installieren“ und öffne WalkBus anschließend über das neue Symbol.');
+                        'Wähle im Menü „App installieren“ und öffne WalkBus anschließend über das neue Symbol.');
                 return;
             }
             if (!navigator.serviceWorker || !window.PushManager || !window.Notification) {
