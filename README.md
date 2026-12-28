@@ -1,6 +1,6 @@
 # Walking Bus Organizer
 
-![Walking Bus Organizer - Funktionsübersicht](docs/images/Screenshot_v1.30_Descriptions.png)
+![Walking Bus Organizer – Mobile Startseite mit Fahrtagen, Begleitung, Stationen und Teilnahme](docs/images/walking-bus-uebersicht.png)
 
 Der **Walking Bus Organizer** ist eine Webanwendung von Eltern für Eltern zur Organisation eines oder mehrerer Walking-Bus-Linien. Er koordiniert Begleitpersonen, Abfahrtszeiten, Zusagen und Absagen sowie die Zuordnung der Kinder zu den einzelnen Haltestellen.
 
