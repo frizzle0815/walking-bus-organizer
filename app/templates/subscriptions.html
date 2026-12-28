@@ -1,4 +1,5 @@
-{% extends "base.html" %}
+{% extends "_management_base.html" %}
+{% block title %}Push-Abos{% endblock %}
 
 {% block content %}
 <div class="container-fluid mt-4">
@@ -12,7 +13,8 @@
             <div class="mb-3">
                 <label for="broadcastTarget" class="form-label">Empfänger auswählen</label>
                 <select class="form-select mb-3" id="broadcastTarget">
-                    <option value="all">An Alle</option>
+                    <option value="">Bitte auswählen</option>
+                    <option value="all">Alle Buslinien</option>
                     {% for bus_id, bus_data in grouped_subscriptions.items() %}
                         <option value="{{ bus_id }}">{{ bus_data.bus_name }} ({{ bus_data.subscriptions|length }} Geräte)</option>
                     {% endfor %}
@@ -115,9 +117,7 @@
                             <td>
                                 {% if not sub.is_active %}
                                 <button class="btn btn-sm btn-danger delete-subscription" 
-                                        data-subscription-id="{{ sub.id }}"
-                                        data-endpoint="{{ sub.endpoint }}"
-                                        data-token="{{ sub.token_identifier }}">
+                                        data-delete="{{ url_for('main.remove_paused_subscription', subscription_id=sub.id) }}">
                                     <i class="fas fa-trash"></i>
                                 </button>
                                 {% endif %}

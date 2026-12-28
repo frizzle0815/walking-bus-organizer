@@ -15,6 +15,7 @@ from ..models import (
 from ..services.push_service import PushService
 
 from . import bp
+from .management import require_admin
 from .common import get_current_walking_bus_id, get_platform
 
 
@@ -36,6 +37,7 @@ def notifications_view():
 
 
 @bp.route("/subscriptions")
+@require_admin
 def subscription_overview():
     total_subs = PushSubscription.query.count()
     current_app.logger.info(f"[SUBS][VIEW] Total subscriptions found: {total_subs}")
@@ -247,26 +249,9 @@ def delete_push_subscription():
     walking_bus_id = get_current_walking_bus_id()
     identifier = session['token_identifier']
 
-    # Handle user-initiated deletion of specific subscription
-    WalkingBus.query.filter_by(id=walking_bus_id).with_for_update().one()
     if request.json.get('user_initiated'):
-        token_identifier = request.json.get('token_identifier')
-        endpoint = request.json.get('endpoint')
-        current_app.logger.info(f"[NOTI] Processing user deletion for token {token_identifier}")
-
-        subscription = PushSubscription.query.filter_by(
-            token_identifier=token_identifier,
-            endpoint=endpoint,
-            walking_bus_id=walking_bus_id
-        ).first()
-
-        if subscription:
-            db.session.delete(subscription)
-            db.session.commit()
-            current_app.logger.info(f"[NOTI] Successfully deleted user-specified subscription")
-            return jsonify({'status': 'success', 'removed_count': 1})
-
-        return jsonify({'status': 'success', 'removed_count': 0})
+        return jsonify(error='Bitte die Verwaltung verwenden.'), 403
+    WalkingBus.query.filter_by(id=walking_bus_id).with_for_update().one()
 
     # Handle system cleanup (scheduler worker)
     if request.json.get('complete_removal'):
@@ -374,12 +359,20 @@ def test_notification():
     })
 
 
-@bp.route('/api/notifications/broadcast', methods=['POST'])
-@require_auth
-def broadcast_notification():
-    walking_bus_id = get_current_walking_bus_id()
-    push_service = PushService(walking_bus_id)
+@bp.delete('/api/verwaltung/abos/<int:subscription_id>')
+@require_admin
+def remove_paused_subscription(subscription_id):
+    sub = PushSubscription.query.filter_by(id=subscription_id).with_for_update().first_or_404()
+    if sub.is_active:
+        return jsonify(error='Das Gerät ist wieder aktiv.'), 409
+    db.session.delete(sub)
+    db.session.commit()
+    return jsonify(success=True)
 
+
+@bp.route('/api/notifications/broadcast', methods=['POST'])
+@require_admin
+def broadcast_notification():
     data = request.json
     message = data.get('message', '').strip()
     target_bus_id = data.get('target_bus_id')
@@ -405,21 +398,16 @@ def broadcast_notification():
         'requireInteraction': True
     }
 
-    # Get subscriptions based on target
-    subscriptions = push_service.get_subscriptions()
-    if target_bus_id:
-        subscriptions = [s for s in subscriptions if s.walking_bus_id == target_bus_id]
+    if target_bus_id == 'all':
+        buses = WalkingBus.query.all()
+    elif type(target_bus_id) is int:
+        buses = [WalkingBus.query.filter_by(id=target_bus_id).first_or_404()]
+    else:
+        return jsonify(error='Bitte die Empfänger auswählen.'), 400
+    for bus in buses:
+        push_service = PushService(bus.id)
+        for subscription in push_service.get_subscriptions():
+            success, error, _ = push_service.send_notification(subscription, notification_data)
+            results.append({'success': success, 'error': error})
 
-    for subscription in subscriptions:
-        success, error, _ = push_service.send_notification(subscription, notification_data)
-        results.append({
-            'endpoint': subscription.endpoint,
-            'success': success,
-            'error': error
-        })
-
-
-    return jsonify({
-        'status': 'success',
-        'results': results,
-    })
+    return jsonify(status='success', results=results)

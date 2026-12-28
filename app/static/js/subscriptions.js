@@ -2,25 +2,30 @@ document.getElementById('sendBroadcast').addEventListener('click', async () => {
     const message = document.getElementById('broadcastMessage').value.trim();
     const target = document.getElementById('broadcastTarget').value;
 
+    if (!target) return alert('Bitte die Empfänger auswählen.');
     if (!message) {
         alert('Bitte geben Sie eine Nachricht ein');
         return;
     }
 
+    if (target === 'all' && !confirm('Nachricht wirklich an alle Buslinien senden?')) return;
     try {
-        const response = await fetchWithAuth('/api/notifications/broadcast', {
+        const response = await adminFetch('/api/notifications/broadcast', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
                 message,
-                target_bus_id: target === 'all' ? null : parseInt(target)
+                target_bus_id: target === 'all' ? 'all' : Number(target)
             })
         });
 
         if (response.ok) {
-            alert('Nachricht wurde gesendet');
+            const {results} = await response.json();
+            const sent = results.filter(result => result.success).length;
+            alert(`${sent} von ${results.length} Nachrichten versendet.`);
+            if (!sent || sent < results.length) return;
             document.getElementById('broadcastMessage').value = '';
         } else {
             throw new Error('Fehler beim Senden der Nachricht');
@@ -32,40 +37,14 @@ document.getElementById('sendBroadcast').addEventListener('click', async () => {
 });
 
 document.querySelectorAll('.delete-subscription').forEach(button => {
-    button.addEventListener('click', async (e) => {
-        const button = e.target.closest('button');
-        const endpoint = button.dataset.endpoint;
-        const tokenIdentifier = button.dataset.token;
-
-        console.log('Deleting subscription:', {
-            endpoint,
-            tokenIdentifier
-        });
-
-        if (confirm('Möchten Sie diese pausierte Geräteregistrierung wirklich löschen?')) {
-            try {
-                const response = await fetchWithAuth(`/api/notifications/subscription`, {
-                    method: 'DELETE',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        endpoint: endpoint,
-                        token_identifier: tokenIdentifier,
-                        complete_removal: true,
-                        user_initiated: true
-                    })
-                });
-
-                if (response.ok) {
-                    window.location.reload();
-                } else {
-                    throw new Error('Fehler beim Löschen der Subscription');
-                }
-            } catch (error) {
-                alert('Fehler beim Löschen der Subscription');
-                console.error(error);
-            }
+    button.addEventListener('click', async () => {
+        if (!confirm('Möchten Sie diese pausierte Geräteregistrierung wirklich löschen?')) return;
+        try {
+            const response = await adminFetch(button.dataset.delete, {method: 'DELETE'});
+            if (response.ok) location.reload();
+            else alert('Gerät konnte nicht gelöscht werden. Bitte aktualisieren.');
+        } catch {
+            alert('Fehler beim Löschen des Abos.');
         }
     });
 });

@@ -15,6 +15,7 @@ from ..init_buses import init_walking_buses
 from ..models import AuthToken, Participant, PushSubscription, TempToken, WalkingBus, db
 
 from . import bp
+from .management import require_admin
 from .common import get_platform
 
 
@@ -109,6 +110,7 @@ def auth_activity():
 
 
 @bp.route("/auth-tokens")
+@require_admin
 def list_auth_tokens():
     tokens = AuthToken.query.order_by(AuthToken.last_used.desc()).all()
     temp_tokens = TempToken.query.order_by(TempToken.created_at.desc()).all()
@@ -134,7 +136,6 @@ def list_auth_tokens():
     enhanced_tokens = []
     for token in tokens:
         token_dict = {
-            'id': token.id,
             'token_identifier': token.token_identifier,
             'platform': get_platform(token.client_info),
             'created_at': token.created_at,
@@ -161,7 +162,7 @@ def list_auth_tokens():
 
 
 @bp.route("/api/cleanup-tokens", methods=["POST"])
-@require_auth
+@require_admin
 def cleanup_tokens():
     """Manually cleanup expired tokens"""
     try:
@@ -178,15 +179,18 @@ def cleanup_tokens():
         return jsonify({"error": str(e)}), 500
 
 
-@bp.route("/api/auth-token/<token_id>", methods=["DELETE"])
-@require_auth
-def revoke_auth_token(token_id):
-    token = AuthToken.query.get(token_id)
-    if token and token.walking_bus_id == session['walking_bus_id']:
+@bp.route("/api/auth-token/<int:bus_id>/<identifier>", methods=["DELETE"])
+@require_admin
+def revoke_auth_token(bus_id, identifier):
+    # Erneuerungen teilen sich die Kennung. Historische Tokens unverändert lassen.
+    active = AuthToken.query.filter_by(walking_bus_id=bus_id, token_identifier=identifier,
+                                       is_active=True).with_for_update().all()
+    if not active:
+        return jsonify(error='Dieser Zugang ist nicht mehr aktiv.'), 404
+    for token in active:
         token.invalidate("Manually revoked")
-        db.session.commit()
-        return jsonify({"success": True})
-    return jsonify({"error": "Token not found"}), 404
+    db.session.commit()
+    return jsonify(success=True)
 
 
 @bp.route('/api/check-auth-cookie', methods=['GET'])

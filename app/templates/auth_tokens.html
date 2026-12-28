@@ -1,4 +1,5 @@
-{% extends "base.html" %}
+{% extends "_management_base.html" %}
+{% block title %}Zugänge{% endblock %}
 
 {% block content %}
 <div class="container mt-5">
@@ -29,10 +30,10 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for token in temp_tokens %}
+                            {% for token in temp_tokens if token.walking_bus_id == bus_id %}
                             <tr class="{{ 'table-danger' if token.expiry < current_time }}">
                                 <td>{{ loop.index }}</td>
-                                <td>{{ token.id[:8] }}...</td>
+                                <td>{{ token.id[:4] }}…</td>
                                 <td>{{ token.walking_bus_name }}</td>
                                 <td>
                                     {% if token.is_pwa_token %}
@@ -114,7 +115,7 @@
                             <td>{{ token.expires_at.strftime('%d.%m.%Y %H:%M') }}</td>
                             <td>
                                 <button class="btn btn-danger btn-sm" 
-                                        onclick="revokeToken('{{ token.id }}')">
+                                        data-revoke="{{ url_for('main.revoke_auth_token', bus_id=bus_id, identifier=token.token_identifier) }}">
                                     <i class="fas fa-ban"></i> Deaktivieren
                                 </button>
                             </td>

@@ -1,11 +1,12 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Weather Dashboard</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/weather.css') }}">
-</head>
-<body>
-    <h1>Weather Dashboard</h1>
+{% extends "_management_base.html" %}
+{% block title %}Wetter{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/weather.css') }}">{% endblock %}
+{% block content %}
+    <h1>Wetter</h1>
+    <label for="weather-bus">Buslinie</label>
+    <select id="weather-bus" class="form-select">
+        {% for bus in buses %}<option value="{{ bus.id }}">{{ bus.name }}</option>{% endfor %}
+    </select>
     
     <div class="weather-data">
         <h2>Weather Calculation Details</h2>
@@ -24,5 +25,4 @@
     </div>
 
 <script src="{{ url_for('static', filename='js/weather.js') }}"></script>
-</body>
-</html>
+{% endblock %}

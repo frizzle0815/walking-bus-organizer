@@ -1092,7 +1092,10 @@ class LiveTests(unittest.TestCase):
         get.assert_not_called()
         refresh_weather(self.app)
         redis.set.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, '1', nx=True, ex=600)
-        self.assertTrue(self.client.post('/api/weather/update').json['skipped'])
+        with patch.dict(os.environ, ADMIN_PASSWORD='Admin-Test'):
+            admin = self.app.test_client()
+            admin.post('/verwaltung', data={'password': 'Admin-Test'})
+            self.assertTrue(admin.post('/api/weather/update', headers={'X-WB-Admin': '1'}).json['skipped'])
         get.assert_called_once()
         redis.publish.assert_called_once()
         calculation = WeatherCalculation.query.filter_by(walking_bus_id=73, date=self.now.date()).one()

@@ -13,6 +13,7 @@ services:
       - DATABASE_URL=postgresql://walkingbus:password@db:5432/walkingbus
       - REDIS_URL=redis://redis:6379
       - SECRET_KEY=${SECRET_KEY}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       - WALKING_BUSES=1:bus_name1:password1,2:bus_name2:password2
       - FLASK_ENV=production
       - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY:-}

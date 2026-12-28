@@ -23,7 +23,8 @@ class PushTests(unittest.TestCase):
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        env = patch.dict(os.environ, WALKING_BUSES='', REDIS_URL='redis://localhost:6379', VAPID_KEY_STORAGE=tmp.name + '/keys.json')
+        env = patch.dict(os.environ, WALKING_BUSES='', ADMIN_PASSWORD='Admin-Test',
+                         REDIS_URL='redis://localhost:6379', VAPID_KEY_STORAGE=tmp.name + '/keys.json')
         env.start()
         cls.addClassCleanup(env.stop)
         from app.routes import bp
@@ -69,6 +70,11 @@ class PushTests(unittest.TestCase):
         self.client.set_cookie('auth_token', token)
         self.token = db.session.get(AuthToken, token)
 
+    def admin_client(self):
+        admin = self.app.test_client()
+        self.assertEqual(admin.post('/verwaltung', data={'password': 'Admin-Test'}).status_code, 303)
+        return admin
+
     def save(self, ids):
         result = self.client.post(self.url, json=dict(subscription=self.device, participantIds=ids))
         self.assertEqual(result.status_code, 200, result.json)
@@ -78,7 +84,10 @@ class PushTests(unittest.TestCase):
         self.save([2])
         self.assertEqual(self.client.get(self.url).json['participantIds'], [2])
         self.assertEqual(len(self.service.get_subscriptions()), 1)
-        self.client.post('/api/notifications/broadcast', json={'message': 'Test'})
+        admin = self.admin_client()
+        response = admin.post('/api/notifications/broadcast', headers={'X-WB-Admin': '1'},
+                              json={'message': 'Test', 'target_bus_id': 92})
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(self.http.call_count, 1)
 
     def test_renewal(self):
@@ -135,9 +144,21 @@ class PushTests(unittest.TestCase):
         db.session.commit()
         worker.cleanup_database(self.app)
         self.assertFalse(PushSubscription.query.filter_by(walking_bus_id=92).count())
-        self.assertEqual(self.client.get('/subscriptions').status_code, 200)
+        self.assertEqual(self.admin_client().get('/subscriptions').status_code, 200)
         TempToken.query.filter_by(walking_bus_id=92).delete()
         db.session.commit()
+
+    def test_admin_removes_only_paused_devices(self):
+        sub = self.service.get_subscriptions()[0]
+        url = f'/api/verwaltung/abos/{sub.id}'
+        headers = {'X-WB-Admin': '1'}
+        admin = self.admin_client()
+        self.assertEqual(admin.delete(url, headers=headers).status_code, 409)
+        sub.is_active = False
+        db.session.commit()
+        self.assertEqual(self.client.delete(url, headers=headers).status_code, 401)
+        self.assertEqual(admin.delete(url, headers=headers).status_code, 200)
+        self.assertIsNone(self.client.get(self.url).json.get('subscription'))
 
     def test_delivery_errors(self):
         sub = self.service.get_subscriptions()[0]
@@ -284,6 +305,6 @@ class PushTests(unittest.TestCase):
     def test_settings_and_log(self):
         self.assertEqual(self.client.get('/notifications').status_code, 200)
         self.service.prepare_schedule_notifications()
-        overview = self.client.get('/subscriptions')
+        overview = self.admin_client().get('/subscriptions')
         self.assertEqual(overview.status_code, 200)
         self.assertIn(b'Angenommen (201)', overview.data)

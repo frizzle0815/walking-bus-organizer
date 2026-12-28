@@ -11,10 +11,12 @@ from ..models import SchedulerJob, WalkingBusSchedule, db
 from ..services.weather_service import WeatherService
 
 from . import bp
+from .management import require_admin
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock
 
 
 @bp.route("/scheduler")
+@require_admin
 def scheduler_view():
     # Define day order mapping
     day_order = {
@@ -50,7 +52,7 @@ def scheduler_view():
             'next_run': job.next_run_time,
             'type': job.job_type,
             'function_name': 'send_walking_bus_notifications',
-            'function_description': 'Sends push notifications 1h before bus start'
+            'function_description': 'Erinnerung 55 Minuten vor dem Start'
         })
 
         # Sort jobs by day_order

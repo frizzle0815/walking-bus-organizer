@@ -43,6 +43,7 @@ services:
       DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
       REDIS_URL: redis://redis:6379
       SECRET_KEY: ${SECRET_KEY}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       WALKING_BUSES: ${WALKING_BUSES}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
       WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
@@ -180,7 +181,7 @@ Unter **Environment variables** im Stack-Editor legst du die Variablen an. Die W
 | `AUTH_TOKEN_INACTIVITY_DAYS` | Tage ohne sichtbare Nutzung bis zur erneuten Anmeldung (Standard 45). |
 | `AUTH_TOKEN_RETENTION_DAYS` | Aufbewahrung ab Deaktivierung (Standard 90 Tage). Der Scheduler bereinigt beim Start und täglich um 03:00 Uhr deutscher Zeit. Beide Werte in web und scheduler gleich setzen. |
 | `LOGIN_LINK_VALIDITY_MINUTES` | Zum Beispiel `60`. |
-| `ADMIN_PASSWORD` | Ein eigenes, starkes Administrationspasswort. |
+| `ADMIN_PASSWORD` | Passwort für `/verwaltung` im Webdienst und für die Registrierungs-App. Ohne Passwort bleibt die Verwaltung gesperrt. |
 | `SCHOOL_COORDINATES` | Koordinaten der Schule, z. B. `52.5200,13.4050`. |
 | `SCHOOL_RADIUS` | Zum Beispiel `30` (Meter). |
 | `CONTACT_NAME`, `CONTACT_ADDRESS`, `CONTACT_PHONE`, `CONTACT_EMAIL` | Eigene Kontaktdaten für die Registrierungsanwendung. |

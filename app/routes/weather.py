@@ -6,20 +6,23 @@ from flask import current_app, jsonify, render_template, request
 
 from .. import WEEKDAY_MAPPING, get_current_date, get_current_time
 from ..auth import require_auth
-from ..models import WalkingBusSchedule, Weather, WeatherCalculation, db
+from ..models import WalkingBus, WalkingBusSchedule, Weather, WeatherCalculation, db
 from ..services.weather_service import WeatherService
 from ..services.weather_forecast import local_time, precipitation_kind
 
 from . import bp
+from .management import require_admin
 from .common import get_current_walking_bus_id
 
 
 @bp.route("/weather")
+@require_admin
 def weather():
-    return render_template("weather.html")
+    return render_template("weather.html", buses=WalkingBus.query.order_by(WalkingBus.name).all())
 
 
 @bp.route('/weather/database')
+@require_admin
 def weather_database():
     return render_template('weather_database.html')
 
@@ -63,14 +66,14 @@ def get_bus_weather():
 
 
 @bp.route("/api/weather/update", methods=["POST"])
-@require_auth
+@require_admin
 def update_weather():
     result = WeatherService().update_weather()
     return jsonify(**result, timestamp=get_current_time().strftime("%Y-%m-%d %H:%M:%S"))
 
 
 @bp.route("/api/weather/clear", methods=["POST"])
-@require_auth
+@require_admin
 def clear_weather_database():
     try:
         # Log the start of operation
@@ -106,6 +109,7 @@ def clear_weather_database():
 
 
 @bp.route('/api/weather/all')
+@require_admin
 def get_all_weather():
     minutely_data = Weather.query.filter_by(forecast_type='minutely').order_by(Weather.timestamp).all()
     hourly_data = Weather.query.filter_by(forecast_type='hourly').order_by(Weather.timestamp).all()
@@ -126,8 +130,9 @@ def get_all_weather():
 
 
 @bp.route('/api/weather/calculations')
+@require_admin
 def get_weather_calculations():
-    walking_bus_id = get_current_walking_bus_id()
+    walking_bus_id = request.args.get('bus', type=int)
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
     now = get_current_time()
     today = now.date()
@@ -143,6 +148,7 @@ def get_weather_calculations():
 
 
 @bp.route('/api/weather/debug')
+@require_admin
 def weather_debug():
     records = Weather.query.order_by(Weather.timestamp).all()
     calculations = WeatherCalculation.query.all()

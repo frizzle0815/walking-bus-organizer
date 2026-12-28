@@ -1,7 +1,7 @@
-async function revokeToken(tokenId) {
+async function revokeToken(url) {
     if (confirm('Möchten Sie diesen Token wirklich deaktivieren?')) {
         try {
-            const response = await window.fetchWithAuth(`/api/auth-token/${tokenId}`, {
+            const response = await adminFetch(url, {
                 method: 'DELETE'
             });
 
@@ -16,6 +16,10 @@ async function revokeToken(tokenId) {
         }
     }
 }
+
+document.querySelectorAll('[data-revoke]').forEach(button => {
+    button.addEventListener('click', () => revokeToken(button.dataset.revoke));
+});
 
 document.querySelectorAll('[data-bs-toggle="collapse"]').forEach(button => {
     button.addEventListener('click', () => {

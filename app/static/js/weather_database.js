@@ -1,6 +1,6 @@
         async function loadDatabaseInfo() {
             try {
-                const response = await fetch('/api/weather/debug');
+                const response = await adminFetch('/api/weather/debug');
                 const data = await response.json();
                 console.log('[WEATHER-DB] API Response:', data);
                 console.log('[WEATHER-DB] Timeframe:', data.query_timeframe);

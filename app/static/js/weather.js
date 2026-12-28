@@ -2,7 +2,7 @@ async function updateWeather() {
     const updateResult = document.getElementById('updateResult');
     const lastUpdateSpan = document.getElementById('lastUpdate');
     try {
-        const response = await fetch('/api/weather/update', {
+        const response = await adminFetch('/api/weather/update', {
             method: 'POST'
         });
         const data = await response.json();
@@ -29,7 +29,7 @@ async function clearDatabase() {
 
     const updateResult = document.getElementById('updateResult');
     try {
-        const response = await fetch('/api/weather/clear', {
+        const response = await adminFetch('/api/weather/clear', {
             method: 'POST'
         });
         const data = await response.json();
@@ -50,8 +50,12 @@ async function clearDatabase() {
 
 async function loadCalculationDetails() {
     try {
-        const response = await fetch('/api/weather/calculations');
+        const select = document.getElementById('weather-bus');
+        const bus = select.value;
+        const response = await adminFetch('/api/weather/calculations?bus=' + bus);
+        if (!response.ok) return;
         const data = await response.json();
+        if (select.value !== bus) return;
 
         const lastUpdateSpan = document.getElementById('lastUpdate');
         if (data.last_update) {
@@ -92,5 +96,6 @@ async function loadCalculationDetails() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('weather-bus').addEventListener('change', loadCalculationDetails);
     loadCalculationDetails();  // Lädt nur die vorhandenen Berechnungen
 });

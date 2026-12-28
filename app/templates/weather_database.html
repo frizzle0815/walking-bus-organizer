@@ -1,11 +1,8 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Weather Database Inspector</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/weather_database.css') }}">
-</head>
-<body>
-    <h1>Weather Database Inspector</h1>
+{% extends "_management_base.html" %}
+{% block title %}Wetterdatenbank{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/weather_database.css') }}">{% endblock %}
+{% block content %}
+    <h1>Wetterdatenbank</h1>
     
     <div class="data-container">
         <button onclick="loadDatabaseInfo()" class="refresh-button">Refresh Data</button>
@@ -32,5 +29,4 @@
     </div>
 
     <script src="{{ url_for('static', filename='js/weather_database.js') }}"></script>
-</body>
-</html>
+{% endblock %}
