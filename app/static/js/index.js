@@ -371,7 +371,7 @@ function displayCompanions(companions, minCompanions, showAttendance) {
     companionsInfo.className = 'companions-info';
 
     const icon = document.createElement('i');
-    icon.className = 'fas fa-user-tie companions-icon';
+    icon.className = 'fas fa-user-group companions-icon';
 
     const companionsList = document.createElement('div');
     companionsList.className = 'companions-list';
@@ -591,12 +591,12 @@ function updateStationProgress(animate = false) {
 
         const header = card.querySelector('.station-header');
         const progress = ready ? 'ready' : 'default';
-        if (header.dataset.progress === progress) continue;
+        if (card.dataset.progress === progress) continue;
 
-        header.dataset.progress = progress;
+        card.dataset.progress = progress;
         header.classList.toggle('station-completed', animate && progress === 'ready');
         const icon = header.querySelector('.station-marker');
-        icon.className = 'station-marker fas me-2 ' + (ready ? 'fa-check' : 'fa-bus-simple');
+        icon.className = 'station-marker fas ' + (ready ? 'fa-check' : 'fa-bus-simple');
         icon.setAttribute('aria-label', ready ? 'Alle Angemeldeten sind da' : 'Station');
     }
 }
@@ -652,10 +652,10 @@ function render_summaryCard(dailyStatus, statsTotal) {
     header.innerHTML = `
         <h5 class="d-flex justify-content-between align-items-center mb-0">
             <span>${formatServerDate(new Date(dailyStatus.currentDate))}</span>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center">
                 ${hasValidWeather ? `
                     <img src="/static/icons/weather/${dailyStatus.weather.data.icon}.svg"
-                         alt="Weather icon"
+                         alt=""
                          class="weather-icon">
                     <span class="badge info-badge" id="weather-info">
                         <span>${Math.round(dailyStatus.weather.data.pop * 100)}%</span>
@@ -667,7 +667,10 @@ function render_summaryCard(dailyStatus, statsTotal) {
                         Keine Wetter-Daten
                     </span>
                 `}
-                <span class="badge info-badge" id="stats-total">${statsTotal}</span>
+                <span class="badge info-badge">
+                    <i class="fas fa-user-group" aria-hidden="true"></i>
+                    <span id="stats-total">${statsTotal}</span>
+                </span>
             </div>
         </h5>
     `;
@@ -750,14 +753,14 @@ function render_stationHeader(station, dailyStatus) {
     header.innerHTML = `
         <h5 class="mb-0">
             <div class="station-title">
-                <i class="station-marker fas fa-bus-simple me-2" role="img" aria-label="Station"></i>
+                <i class="station-marker fas fa-bus-simple" role="img" aria-label="Station"></i>
                 <span class="station-name">${station.name}</span>
             </div>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center">
                 ${station.arrival_time ?
                     `<span class="badge info-badge time-badge" data-station-id="${station.id}">
                         <i class="fas fa-clock"></i>
-                        <span class="ms-1">${station.arrival_time}</span>
+                        <span>${station.arrival_time}</span>
                     </span>`
                     : ''}
                 <span class="badge info-badge" id="stats-station-${station.id}">
@@ -774,7 +777,6 @@ function render_participantItem(participant, dailyStatus) {
     const item = document.createElement('li');
     item.classList.add(
         'list-group-item',
-        'py-1',
         'd-flex',
         'justify-content-between',
         'align-items-center',
@@ -812,7 +814,11 @@ function render_participantItem(participant, dailyStatus) {
     const calendarButton = document.createElement('button');
     calendarButton.classList.add('calendar-btn');
     calendarButton.setAttribute('aria-label', `Kalender für ${participant.name}`);
-    calendarButton.innerHTML = '<i class="fas fa-calendar-alt"></i>';
+    calendarButton.innerHTML = `
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="3"/>
+            <path d="M7.5 3v4m9-4v4M3 10h18m-13 4h.2m3.8 0h.2m3.8 0h.2M8 17.5h.2m3.8 0h.2"/>
+        </svg>`;
     calendarButton.onclick = (e) => {
         e.stopPropagation();
         openCalendar(participant.id);

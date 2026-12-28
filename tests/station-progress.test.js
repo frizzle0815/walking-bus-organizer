@@ -9,12 +9,12 @@ function dashboard(...stations) {
     const cards = stations.map(people => {
         const marker = {setAttribute() {}};
         const header = {
-            dataset: {}, marker,
+            marker,
             classList: {toggle(name, on) { header[name] = on; }},
             querySelector() { return marker; }
         };
         return {
-            header, people,
+            dataset: {}, header, people,
             querySelector(selector) {
                 if (selector === '.station-header') return header;
                 return this.people.includes(selector.replace('.participant-status-', '')) ? {} : null;
@@ -33,7 +33,7 @@ function dashboard(...stations) {
     `, context);
     function refresh(code = '') {
         vm.runInContext(code + ';updateStationProgress(false)', context);
-        return cards.map(card => card.header.dataset.progress);
+        return cards.map(card => card.dataset.progress);
     }
     return {cards, refresh, animate: () => context.updateStationProgress(true)};
 }
@@ -72,4 +72,18 @@ test('Eine Station ohne Anmeldungen bleibt neutral', () => {
     assert.deepEqual(view.refresh(), ['ready', 'default']);
     view.cards[1].people[0] = 'attending';
     assert.deepEqual(view.refresh(), ['ready', 'ready']);
+});
+
+test('Die letzte Station schaltet ihren Linienabschnitt unabhängig von den vorherigen um', () => {
+    const view = dashboard(['attending'], ['active'], ['active', 'inactive']);
+    const last = view.cards[2];
+    assert.deepEqual(view.refresh(), ['ready', 'default', 'default']);
+    last.people[0] = 'attending';
+    view.animate();
+    assert.deepEqual(view.cards.map(card => card.dataset.progress), ['ready', 'default', 'ready']);
+    assert.match(last.header.marker.className, /fa-check/);
+    last.people[1] = 'active';
+    view.animate();
+    assert.deepEqual(view.cards.map(card => card.dataset.progress), ['ready', 'default', 'default']);
+    assert.match(last.header.marker.className, /fa-bus-simple/);
 });
