@@ -227,9 +227,21 @@
         filter: brightness(.94) saturate(1.25) drop-shadow(0 1px 1px #577493) drop-shadow(0 0 .6px #6586a7);
     }
     [data-bs-theme="dark"] .summary-header .weather-icon { filter: none; }
-    #weather-info { gap: 5px; color: var(--route-muted); font-weight: 580; }
+    #weather-info { border: 0; gap: 5px; color: var(--route-muted); font-weight: 580; }
     #weather-info span:first-of-type { color: var(--route-ink); font-weight: 680; }
-    #weather-info .route-drop { color: var(--wb-blue); }
+    #weather-info .route-icon { color: var(--wb-blue); }
+    #weather-info[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--wb-blue); }
+    #weather-detail {
+        padding: 8px 10px;
+        margin-bottom: 6px;
+        background: var(--route-subtle);
+        border-radius: 9px;
+        color: var(--route-muted);
+        font-size: .79rem;
+        line-height: 1.5;
+        white-space: pre-line;
+    }
+    #weather-detail::first-line { color: var(--route-ink); font-weight: 650; }
 
     .participants-list { padding: 5px; }
     .participant-item {

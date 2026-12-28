@@ -14,6 +14,8 @@
 const dashboardIcons = {
     group: '<circle cx="9" cy="8" r="3.3"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6.7V12l3.5 2"/>',
+    snow: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3.5 10.5l4-1-1-4M17.5 18.5l-1-4 4-1M3.5 13.5l4 1-1 4M17.5 5.5l-1 4 4 1"/>',
+    sleet: '<path d="M6 4c-1 3-5 7-5 10a5 5 0 0 0 10 0c0-3-4-7-5-10ZM17 5v14M11.5 9l11 6M11.5 15l11-6M15 6l2 2 2-2M15 18l2-2 2 2"/>',
     drop: '<path d="M12 2c-2 4-7 9-7 13a7 7 0 0 0 14 0c0-4-5-9-7-13Z"/>',
     person: '<circle cx="13.8" cy="4" r="2" fill="currentColor"/><path d="m6 13 1.7-4L12 7l4 4 3 1M12 7l-2 7 4 2 1.5 5M10 14l-2 4-4 3" stroke-width="2.45"/>',
     user: '<circle cx="12" cy="5" r="2.6" fill="currentColor"/><path d="M6 15v-4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4M10 11v10m4-10v10" stroke-width="2.5"/>',
@@ -215,7 +217,13 @@ const live = new LiveState({
         }
     },
     clock(time) {
+        const previous = serverTime;
         serverTime = time;
+        const weather = globalDailyStatus?.weather?.data;
+        if (weather?.start && isCurrentDay(globalDailyStatus.currentDate) &&
+            previous < weather.start && time >= weather.start) {
+            renderWeather(document.querySelector('.summary-header'), weather, globalDailyStatus.currentDate);
+        }
         document.getElementById('current-time').textContent = time.slice(0, 5);
         if (globalDailyStatus) updateTimeIcons(globalDailyStatus);
     },
@@ -631,15 +639,23 @@ function render_summaryCard(dailyStatus, statsTotal) {
             <span>${formatServerDate(new Date(dailyStatus.currentDate))}</span>
             <div class="d-flex align-items-center">
                 <img alt="" class="weather-icon" hidden>
-                <span class="badge info-badge" id="weather-info"></span>
+                <button type="button" class="badge info-badge" id="weather-info"
+                        aria-controls="weather-detail" aria-expanded="false"></button>
                 <span class="badge info-badge">
                     ${dashboardIcon('group')}
                     <span id="stats-total">${statsTotal}</span>
                 </span>
             </div>
         </h5>
+        <div id="weather-detail" hidden></div>
     `;
-    renderWeather(header, dailyStatus.weather?.data);
+    const info = header.querySelector('#weather-info');
+    const detail = header.querySelector('#weather-detail');
+    info.onclick = () => {
+        detail.hidden = !detail.hidden;
+        info.ariaExpanded = String(!detail.hidden);
+    };
+    renderWeather(header, dailyStatus.weather?.data, dailyStatus.currentDate);
 
     const weekContainer = document.createElement('div');
     weekContainer.classList.add('week-container', 'list-group', 'list-group-flush', 'participants-list');
@@ -1114,22 +1130,73 @@ function initializeSizeControls() {
     slider.addEventListener('change', saveScale);
 }
 
+function weatherAmount(value) {
+    return value > 0 && value < .01 ? '<0,01' : value.toFixed(2).replace('.', ',');
+}
+
 // Erstansicht und Live-Aktualisierung verwenden dieselbe Darstellung.
-function renderWeather(header, data) {
+function renderWeather(header, data, date) {
     const info = header.querySelector('#weather-info');
     const image = header.querySelector('.weather-icon');
-    if (!data?.icon || data.pop == null || data.precipitation == null) {
+    const detail = header.querySelector('#weather-detail');
+    if (!data?.icon || data.precipitation == null) {
         image.hidden = true;
         info.textContent = 'Keine Wetterdaten';
+        info.disabled = true;
+        info.ariaLabel = 'Keine Wetterdaten';
+        info.ariaExpanded = 'false';
+        detail.hidden = true;
         return;
     }
+    const {precipitation, snow, start, end, calculation_type: source} = data;
+    const started = isCurrentDay(date) && start && serverTime.slice(0, 5) >= start;
+    const pop = started ? Number(precipitation > 0) : data.pop;
+    const percent = pop == null ? '–' : Math.round(pop * 100) + '%';
+    const kind = data.precipitation_type || 'rain';
+    const symbol = {snow: 'snow', mixed: 'sleet'}[kind] || 'drop';
+    const label = {snow: 'Schnee', mixed: 'Regen und Schnee'}[kind] || 'Regen';
+    const amount = weatherAmount(precipitation);
     image.src = `/static/icons/weather/${data.icon}.svg`;
     image.hidden = false;
+    info.disabled = false;
     info.innerHTML = `
-        ${dashboardIcon('drop')}
-        <span>${Math.round(data.pop * 100)}%</span>
-        <span>${Number(data.precipitation).toFixed(2)}mm</span>
+        ${dashboardIcon(symbol)}
+        <span>${percent}</span>
+        <span>${source?.includes('daily') ? '≈' : ''}${amount}mm</span>
     `;
+    info.ariaLabel = `${label}, ${percent}, ${amount} mm. Wetterdetails`;
+    const resolution = {
+        minutely: 'Minutenprognose',
+        hourly: 'Stundenprognose, anteilig',
+        combined: 'Minuten- und Stundenprognose',
+        'combined-daily': 'Prognose mit anteiligen Tageswerten',
+        daily: 'Grobe Schätzung aus dem Tageswert'
+    }[source] || 'Prognose';
+    const lines = [start && end ? `${start}–${end} Uhr · ${resolution}` : resolution];
+    if (kind === 'mixed' && snow != null) {
+        lines.push(`Regen ${weatherAmount(precipitation - snow)} mm · Schnee ${weatherAmount(snow)} mm`);
+    } else {
+        lines.push(`${label} ${amount} mm`);
+    }
+    if (kind !== 'rain') {
+        lines.push('Schneemenge als Wasseräquivalent.');
+        if (source === 'minutely' || source === 'combined') {
+            lines.push('Schneeanteil aus der Wetterprognose geschätzt.');
+        }
+    }
+    if (started || (source === 'minutely' && isCurrentDay(date))) {
+        lines.push(precipitation > 0 ? 'Niederschlag vorhergesagt.' : 'Kein Niederschlag vorhergesagt.');
+    } else if (source === 'daily') {
+        lines.push('Die Wahrscheinlichkeit gilt für den ganzen Tag.');
+    } else {
+        lines.push('Höchstes Niederschlagsrisiko im Zeitfenster.');
+    }
+    if (data.last_updated) {
+        lines.push('Stand ' + new Date(data.last_updated).toLocaleString('de-DE', {
+            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: live.snapshot?.timezone
+        }));
+    }
+    detail.textContent = lines.join('\n');
 }
 
 async function updateWeatherDisplay() {
@@ -1141,7 +1208,7 @@ async function updateWeatherDisplay() {
             day.weather = forecasts[date];
         }
         const forecast = forecasts[globalDailyStatus.currentDate];
-        renderWeather(document.querySelector('.summary-header'), forecast?.status === 'success' ? forecast.data : null);
+        renderWeather(document.querySelector('.summary-header'), forecast?.data, globalDailyStatus.currentDate);
     } catch (error) {
         console.error('[WEATHER] Error:', error);
     }

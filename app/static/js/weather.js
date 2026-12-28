@@ -63,49 +63,28 @@ async function loadCalculationDetails() {
             const dayData = data[day];
             const container = document.getElementById(day);
 
-            let html = `<h3>${dayData.date}</h3>`;
-
-            // Only show time window for minutely/hourly data
-            if (dayData.startTime && dayData.endTime) {
-                html += `<p>Time window: ${dayData.startTime} - ${dayData.endTime}</p>`;
+            if (!dayData.available) {
+                container.textContent = `${dayData.date} · Keine Wetterdaten für das Fahrtfenster`;
+                return;
             }
-
-            html += '<div class="calculation-step">Used Records:';
-
-            // Handle different data types
-            if (dayData.calculation_details) {
-                if (dayData.calculation_details.data_type === 'minutely') {
-                    html += '<div class="used-records">Minutely Records:<br>';
-                    dayData.calculation_details.minutely_used.forEach(record => {
-                        html += `${record.timestamp}: ${record.precipitation}mm<br>`;
-                    });
-                    html += '</div>';
-                } else if (dayData.calculation_details.data_type === 'hourly') {
-                    html += '<div class="used-records">Hourly Records:<br>';
-                    dayData.calculation_details.hourly_used.forEach(record => {
-                        html += `${record.timestamp}: ${record.total_precipitation}mm (PoP: ${(record.pop * 100).toFixed(1)}%) (${record.overlap_minutes} min overlap = ${record.contribution}mm)<br>`;
-                    });
-                    html += '</div>';
-                } else if (dayData.calculation_details.data_type === 'daily') {
-                    html += '<div class="used-records">Daily Record:<br>';
-                    const daily = dayData.calculation_details.daily_used;
-                    html += `${daily.timestamp}: ${daily.total_precipitation}mm (PoP: ${(daily.pop * 100).toFixed(1)}%) (1/24 for hourly estimation = ${(daily.total_precipitation / 24).toFixed(2)}mm) `;
-                    html += `(PoP: ${(daily.pop * 100).toFixed(1)}%)<br>`;
-                    html += '</div>';
-                }
-            }
-            html += '</div>';
-
-            // Show results section
-            html += `<div class="calculation-step">
-                Final Results:<br>
-                Weather Icon: <img src="/static/icons/weather/${dayData.result?.icon || 'not-available'}.svg" alt="weather icon" style="width: 50px; height: 50px;"> (${dayData.result?.icon || 'N/A'})<br>
-                Precipitation Probability: ${((dayData.result?.pop || 0) * 100).toFixed(1)}%<br>
-                Total Precipitation: ${dayData.result?.precipitation || 0}mm<br>
-                Created at: ${dayData.result?.created_at ? new Date(dayData.result.created_at.replace(' ', 'T')).toLocaleString() : 'N/A'}
-            </div>`;
-
-            container.innerHTML = html;
+            const {calculation_details: details, result} = dayData;
+            const percent = pop => pop == null ? '–' : Math.round(pop * 100) + '%';
+            const mm = value => value.toLocaleString('de-DE', {maximumFractionDigits: 5});
+            const rows = details.records.map(row => {
+                const unit = row.type === 'daily' ? 'mm/Tag' : 'mm/h';
+                return `${row.timestamp} · ${row.type} · ${mm(row.value)} ${unit} · ${percent(row.pop)}
+                    · ${row.minutes} min → ${mm(row.contribution)} mm`;
+            });
+            container.innerHTML = `
+                <h3>${dayData.date}</h3>
+                <p>${dayData.startTime}–${dayData.endTime} Uhr · ${details.coverage_type}</p>
+                <div class="calculation-step">
+                    <img src="/static/icons/weather/${result.icon}.svg" alt="" width="50" height="50">
+                    ${percent(result.pop)} · ${mm(result.precipitation)} mm insgesamt<br>
+                    Regen ${mm(result.precipitation - result.snow)} mm · Schnee ${mm(result.snow)} mm Wasseräquivalent
+                </div>
+                <div class="used-records">${rows.join('<br>')}</div>
+            `;
         });
     } catch (error) {
         console.error('Error loading calculation details:', error);

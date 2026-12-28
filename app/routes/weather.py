@@ -4,10 +4,11 @@ from datetime import datetime, timedelta
 
 from flask import current_app, jsonify, render_template, request
 
-from .. import TIMEZONE, get_current_date, get_current_time
+from .. import WEEKDAY_MAPPING, get_current_date, get_current_time
 from ..auth import require_auth
 from ..models import WalkingBusSchedule, Weather, WeatherCalculation, db
 from ..services.weather_service import WeatherService
+from ..services.weather_forecast import local_time, precipitation_kind
 
 from . import bp
 from .common import get_current_walking_bus_id
@@ -24,12 +25,26 @@ def weather_database():
 
 
 def weather_for_dates(bus_id, dates):
-    calculations = WeatherCalculation.query.filter_by(walking_bus_id=bus_id).filter(
-        WeatherCalculation.date.in_(dates))
-    return {calc.date.isoformat(): dict(status='success', data=dict(
-        icon=calc.icon, precipitation=calc.precipitation, pop=calc.pop,
-        calculation_type=calc.calculation_type, last_updated=calc.last_updated and calc.last_updated.isoformat()
-    )) for calc in calculations}
+    rows = db.session.query(WeatherCalculation, WalkingBusSchedule).join(
+        WalkingBusSchedule, WalkingBusSchedule.walking_bus_id == WeatherCalculation.walking_bus_id
+    ).filter(WeatherCalculation.walking_bus_id == bus_id, WeatherCalculation.date.in_(dates))
+    now = get_current_time()
+    forecasts = {}
+    for calc, plan in rows:
+        weekday = WEEKDAY_MAPPING[calc.date.weekday()]
+        start = getattr(plan, f'{weekday}_start')
+        end = getattr(plan, f'{weekday}_end')
+        pop = calc.pop
+        if calc.date == now.date() and start and now.time() >= start and calc.precipitation is not None:
+            pop = float(calc.precipitation > 0)
+        forecasts[calc.date.isoformat()] = dict(status='success', data=dict(
+            icon=calc.icon, precipitation=calc.precipitation, pop=pop, snow=calc.snow,
+            precipitation_type=precipitation_kind(calc.precipitation, calc.snow, calc.icon),
+            start=start and start.strftime('%H:%M'), end=end and end.strftime('%H:%M'),
+            calculation_type=calc.calculation_type,
+            last_updated=calc.last_updated and local_time(calc.last_updated).isoformat()
+        ))
+    return forecasts
 
 
 @bp.route('/api/weather/get-calculations')
@@ -103,6 +118,7 @@ def get_all_weather():
         'hourly': [{
             'timestamp': record.timestamp.isoformat() + 'Z',
             'total_precipitation': record.total_precipitation,
+            'snow': record.snow,
             'pop': record.pop,
             'weather_icon': record.weather_icon
         } for record in hourly_data]
@@ -113,99 +129,16 @@ def get_all_weather():
 def get_weather_calculations():
     walking_bus_id = get_current_walking_bus_id()
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-    weather_service = WeatherService()
-
-    # Get latest update timestamp
-    latest_calc = WeatherCalculation.query.order_by(
-        WeatherCalculation.last_updated.desc()
-    ).first()
-    latest_weather = Weather.query.order_by(
-        Weather.created_at.desc()
-    ).first()
-
-    # Get the most recent timestamp
-    last_update = None
-    if latest_calc and latest_weather:
-        last_update = max(latest_calc.last_updated, latest_weather.created_at)
-    elif latest_calc:
-        last_update = latest_calc.last_updated
-    elif latest_weather:
-        last_update = latest_weather.created_at
-
-    # Rest of your existing code...
-
-    result = {
-        'last_update': last_update.isoformat() if last_update else None
-    }
-
-    def serialize_calculation(calc):
-        """Helper function to ensure all time objects are converted to strings"""
-        if not calc:
-            return None
-
-        serialized = dict(calc)
-
-        # Convert all potential time objects in the main dict
-        if 'start_time' in serialized:
-            serialized['startTime'] = serialized['start_time'].strftime('%H:%M')
-            del serialized['start_time']
-        if 'end_time' in serialized:
-            serialized['endTime'] = serialized['end_time'].strftime('%H:%M')
-            del serialized['end_time']
-
-        # Handle nested calculation details
-        if 'calculation_details' in serialized:
-            details = serialized['calculation_details']
-            if 'start_time' in details:
-                details['startTime'] = details['start_time'].strftime('%H:%M')
-                del details['start_time']
-            if 'end_time' in details:
-                details['endTime'] = details['end_time'].strftime('%H:%M')
-                del details['end_time']
-
-        return serialized
-
-    if not schedule:
-        return jsonify({
-            'today': {'available': False, 'message': 'No schedule configured'},
-            'tomorrow': {'available': False, 'message': 'No schedule configured'},
-            'dayAfterTomorrow': {'available': False, 'message': 'No schedule configured'},
-            'dayAfterAfterTomorrow': {'available': False, 'message': 'No schedule configured'},
-            'dayAfterAfterAfterTomorrow': {'available': False, 'message': 'No schedule configured'}
-        })
-
-    current_time = get_current_time()
-    dates = [
-        current_time.date(),
-        (current_time + timedelta(days=1)).date(),
-        (current_time + timedelta(days=2)).date(),
-        (current_time + timedelta(days=3)).date(),
-        (current_time + timedelta(days=4)).date(),
-        (current_time + timedelta(days=5)).date(),
-    ]
-
-    day_keys = [
-        'today',
-        'tomorrow',
-        'dayAfterTomorrow',
-        'dayAfterAfterTomorrow',
-        'dayAfterAfterAfterTomorrow',
-        'dayAfterAfterAfterAfterTomorrow'
-    ]
-
-    for i, date_key in enumerate(day_keys):
-        calculation = weather_service.get_weather_for_timeframe(dates[i], schedule, include_details=True)
-        if calculation:
-            serialized_calc = serialize_calculation(calculation)
-            serialized_calc['date'] = dates[i].strftime('%Y-%m-%d')
-            result[date_key] = serialized_calc
-        else:
-            result[date_key] = {
-                'available': False,
-                'message': 'No weather data available',
-                'date': dates[i].strftime('%Y-%m-%d')
-            }
-
+    now = get_current_time()
+    today = now.date()
+    forecasts = WeatherService.forecast_for_dates(today, today + timedelta(days=6))
+    updated = db.session.query(db.func.max(Weather.created_at)).scalar()
+    result = {'last_update': local_time(updated).isoformat() if updated else None}
+    keys = ['today', 'tomorrow', 'dayAfterTomorrow', 'dayAfterAfterTomorrow',
+            'dayAfterAfterAfterTomorrow', 'dayAfterAfterAfterAfterTomorrow']
+    for offset, key in enumerate(keys):
+        date = today + timedelta(days=offset)
+        result[key] = forecasts.calculate(date, schedule, now) or dict(available=False, date=date.isoformat())
     return jsonify(result)
 
 
@@ -216,12 +149,12 @@ def weather_debug():
 
     # Filter records to show only current and future data
     current_time = get_current_time()
-    future_records = [r for r in records if (r.timestamp.replace(tzinfo=TIMEZONE) if r.timestamp.tzinfo is None else r.timestamp) >= current_time]
+    future_records = [r for r in records if local_time(r.timestamp) >= current_time]
 
     response = {
         'query_timeframe': {
-            'oldest': records[0].timestamp.astimezone(TIMEZONE).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records',
-            'newest': records[-1].timestamp.astimezone(TIMEZONE).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records'
+            'oldest': local_time(records[0].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records',
+            'newest': local_time(records[-1].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records'
         },
         'total_records': len(records),
         'types': {
@@ -231,8 +164,9 @@ def weather_debug():
         },
         'sample_records': [{
             'type': r.forecast_type,
-            'timestamp': r.timestamp.astimezone(TIMEZONE).strftime('%Y-%m-%d %H:%M:%S %Z'),
+            'timestamp': local_time(r.timestamp).strftime('%Y-%m-%d %H:%M:%S %Z'),
             'precipitation': r.precipitation if r.forecast_type == 'minutely' else r.total_precipitation,
+            'snow': r.snow,
             'pop': r.pop,
             'weather_icon': r.weather_icon
         } for r in future_records[:500]],
@@ -241,9 +175,10 @@ def weather_debug():
             'date': calc.date.strftime('%Y-%m-%d'),
             'icon': calc.icon,
             'precipitation': calc.precipitation,
+            'snow': calc.snow,
             'pop': calc.pop,
             'calculation_type': calc.calculation_type,
-            'last_updated': calc.last_updated.astimezone(TIMEZONE).strftime('%Y-%m-%d %H:%M:%S %Z')
+            'last_updated': calc.last_updated and local_time(calc.last_updated).strftime('%Y-%m-%d %H:%M:%S %Z')
         } for calc in calculations]
     }
 

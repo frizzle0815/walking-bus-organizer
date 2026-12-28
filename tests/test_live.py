@@ -943,6 +943,33 @@ class LiveTests(unittest.TestCase):
         response.close()
         self.redis.pubsub.return_value.__exit__.assert_called_once()
 
+    @patch('app.services.weather_service.requests.get')
+    def test_weather_recalculates_schedule_from_cached_snow(self, get):
+        from app.services.push_service import PushService
+        self.addCleanup(db.session.rollback)
+        tomorrow = self.now.date() + timedelta(days=1)
+        weekday = WEEKDAY_MAPPING[tomorrow.weekday()]
+        stamp = datetime.combine(tomorrow, time(7), tzinfo=TIMEZONE).timestamp()
+        api = f'/api/weather/get-calculations?date={tomorrow}'
+        service = WeatherService()
+        service.save_records(dict(hourly=[dict(
+            dt=stamp, weather=[dict(id=601, icon='13d')], snow={'1h': 1.2}, pop=.45)]))
+        settings = self.client.get('/api/walking-bus-schedule').json
+        with patch.object(db.session, 'commit', side_effect=db.session.flush):
+            for start, amount in [('07:20', .8), ('07:45', .3)]:
+                settings[weekday] = dict(start=start, end='08:00', active=True)
+                self.assertEqual(self.client.put('/api/walking-bus-schedule', json=settings).status_code, 200)
+                response = self.client.get(api).json['data']
+                self.assertAlmostEqual(response['snow'], amount)
+                self.assertAlmostEqual(response['precipitation'], amount)
+                self.assertEqual(response['pop'], .45)
+                self.assertEqual(response['precipitation_type'], 'snow')
+            cached = WeatherCalculation.query.filter_by(walking_bus_id=73, date=tomorrow).one()
+            payload = PushService._reminder(db.session.get(Participant, 100), tomorrow, True, None, cached, None)
+            self.assertIn('Schnee', payload['body'])
+            self.assertNotIn('Regen', payload['body'])
+        get.assert_not_called()
+
     @patch('app.services.weather_service.redis_client')
     @patch('app.services.weather_service.requests.get')
     def test_weather_job_and_shared_limit(self, get, redis):

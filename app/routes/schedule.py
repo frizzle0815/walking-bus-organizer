@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 from .. import WEEKDAY_MAPPING, redis_client
 from ..auth import require_auth
 from ..models import SchedulerJob, WalkingBusSchedule, db
+from ..services.weather_service import WeatherService
 
 from . import bp
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock
@@ -180,6 +181,8 @@ def update_schedule():
         db.session.add(schedule)
     for field, value in values.items():
         setattr(schedule, field, value)
+    db.session.flush()
+    WeatherService().update_weather_calculations(schedule)
     commit_bus_change(walking_bus_id)
     current_app.logger.info(f"[SCHEDULE] Schedule update completed for bus {walking_bus_id}")
 

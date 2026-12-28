@@ -177,6 +177,7 @@ class Weather(db.Model):
     forecast_type = db.Column(db.String(10), primary_key=True)
     precipitation = db.Column(db.Float, default=0.0)
     total_precipitation = db.Column(db.Float, nullable=True)
+    snow = db.Column(db.Float)  # Anteil an der Gesamtmenge, mm/h bzw. mm pro Tag
     pop = db.Column(db.Float, nullable=True)
     weather_icon = db.Column(db.String(50), nullable=True)
     created_at = db.Column(db.DateTime, default=get_current_time)
@@ -196,7 +197,8 @@ class WeatherCalculation(db.Model):
     icon = db.Column(db.String(50))
     precipitation = db.Column(db.Float)
     pop = db.Column(db.Float)
-    calculation_type = db.Column(db.String(20))  # 'minutely' or 'hourly'
+    snow = db.Column(db.Float)  # Wasseräquivalent der Fahrt in mm
+    calculation_type = db.Column(db.String(20))
     last_updated = db.Column(db.DateTime, default=datetime.utcnow)
     
     __table_args__ = (db.UniqueConstraint('walking_bus_id', 'date'),)

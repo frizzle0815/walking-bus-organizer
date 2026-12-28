@@ -6,6 +6,7 @@ import time
 from pywebpush import webpush, WebPushException
 from requests.exceptions import RequestException
 from ..auth import INACTIVITY
+from .weather_forecast import precipitation_kind
 from sqlalchemy import or_, and_
 from ..models import (
     db,
@@ -160,11 +161,21 @@ class PushService:
             message_parts = [base_message]
 
             if weather_info and weather_info.precipitation is not None:
-                weather_message = "Es bleibt trocken ☀️"
-                if weather_info.precipitation > 0.5:
-                    weather_message = f"Starker Regen erwartet 🌧️ ({weather_info.precipitation:.2f}mm)"
-                elif weather_info.precipitation > 0:
-                    weather_message = f"Leichter Regen erwartet 🌦️ ({weather_info.precipitation:.2f}mm)"
+                total = weather_info.precipitation
+                kind = precipitation_kind(total, weather_info.snow, weather_info.icon)
+                amount = '<0,01' if 0 < total < 0.01 else f'{total:.2f}'.replace('.', ',')
+                if total > 0:
+                    if kind == 'snow':
+                        weather_message = f"Schnee erwartet ❄️ ({amount} mm Wasseräquivalent)"
+                    elif kind == 'mixed':
+                        weather_message = f"Regen und Schnee erwartet 🌨️ ({amount} mm insgesamt)"
+                    else:
+                        label = "Starker Regen" if total > 0.5 else "Leichter Regen"
+                        weather_message = f"{label} erwartet 🌧️ ({amount} mm)"
+                elif weather_info.pop:
+                    weather_message = f"Niederschlag möglich ({weather_info.pop:.0%})"
+                else:
+                    weather_message = "Kein Niederschlag vorhergesagt"
                 message_parts.append(weather_message)
 
             if daily_note:

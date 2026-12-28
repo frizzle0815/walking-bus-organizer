@@ -52,5 +52,46 @@ test('Das Wettersymbol folgt der Prognose und der Tropfen bleibt auch bei 0 % si
     assert.equal(image.src, '/static/icons/weather/overcast-rain.svg');
     assert.match(info.innerHTML, /route-drop/);
     assert.match(info.innerHTML, /80%/);
-    assert.match(info.innerHTML, /0\.64mm/);
+    assert.match(info.innerHTML, /0,64mm/);
+});
+
+test('Flocke, Schneeregen und kleine Mengen bleiben in der kompakten Wetteranzeige unterscheidbar', () => {
+    const ctx = dashboard();
+    const info = {}, detail = {}, image = {};
+    const header = {querySelector: s => ({'#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
+    const weather = {start: '07:20', end: '08:00', pop: .3, icon: 'snow', precipitation_type: 'snow',
+        snow: .001, precipitation: .001, calculation_type: 'hourly'};
+    ctx.renderWeather(header, weather, '2026-09-07');
+    assert.match(info.innerHTML, /route-snow/);
+    assert.match(info.innerHTML, /100%/);
+    assert.match(info.innerHTML, /<0,01mm/);
+    assert.match(detail.textContent, /Wasseräquivalent/);
+    ctx.renderWeather(header, {...weather, precipitation_type: 'mixed', snow: .2, precipitation: .5,
+        calculation_type: 'daily'}, '2026-09-08');
+    assert.match(info.innerHTML, /route-sleet/);
+    assert.match(info.innerHTML, /30%/);
+    assert.match(info.innerHTML, /≈0,50mm/);
+    assert.match(detail.textContent, /Regen 0,30 mm · Schnee 0,20 mm/);
+    assert.match(detail.textContent, /ganzen Tag/);
+    ctx.renderWeather(header, {...weather, precipitation: 0, snow: 0}, '2026-09-07');
+    assert.match(info.innerHTML, />0%/);
+});
+
+test('Bei geöffneter App schaltet die Prognose mit der Serverzeit zum Fahrtbeginn um', () => {
+    const info = {}, detail = {}, image = {};
+    const header = {querySelector: s => ({'#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
+    const context = vm.createContext({
+        document: {addEventListener() {}, querySelector: () => header, querySelectorAll: () => [], getElementById: () => ({})},
+        showLoadError() {}, LiveState: class { constructor(view) { this.view = view; } }
+    });
+    vm.runInContext(source + `
+        live.snapshot = {today: '2026-09-07'};
+        serverTime = '07:19:59';
+        const data = {start: '07:20', end: '08:00', pop: .35, icon: 'rain', precipitation: .1};
+        globalDailyStatus = {currentDate: live.snapshot.today, weather: {data}};
+        renderWeather(document.querySelector('.summary-header'), data, globalDailyStatus.currentDate);
+    `, context);
+    assert.match(info.innerHTML, /35%/);
+    vm.runInContext("live.view.clock('07:20:00')", context);
+    assert.match(info.innerHTML, /100%/);
 });

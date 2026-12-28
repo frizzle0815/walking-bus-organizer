@@ -28,6 +28,7 @@
                                 <th>Date</th>
                                 <th>Icon</th>
                                 <th>Precipitation</th>
+                                <th>Snow (water equivalent)</th>
                                 <th>PoP</th>
                                 <th>Calculation Type</th>
                                 <th>Last Updated</th>
@@ -44,6 +45,7 @@
                                 <td>${calc.date || 'N/A'}</td>
                                 <td>${calc.icon || 'N/A'}</td>
                                 <td>${calc.precipitation !== null ? calc.precipitation + ' mm' : 'N/A'}</td>
+                                <td>${calc.snow != null ? calc.snow + ' mm' : '–'}</td>
                                 <td>${calc.pop !== null ? (calc.pop * 100).toFixed(1) + '%' : 'N/A'}</td>
                                 <td>${calc.calculation_type || 'N/A'}</td>
                                 <td>${calc.last_updated ? calc.last_updated.replace('T', ' ').split('.')[0] : 'N/A'}</td>
@@ -63,6 +65,7 @@
                                 <th>Type</th>
                                 <th>Timestamp</th>
                                 <th>Precipitation</th>
+                                <th>Snow (water equivalent)</th>
                                 <th>PoP</th>
                                 <th>Icon</th>
                             </tr>
@@ -75,7 +78,8 @@
                         <tr>
                             <td>${record.type}</td>
                             <td>${record.timestamp.replace('T', ' ').split('.')[0]}</td>
-                            <td>${record.precipitation !== null ? record.precipitation + ' mm' : 'N/A'}</td>
+                            <td>${record.precipitation ?? '–'} ${record.type === 'daily' ? 'mm' : 'mm/h'}</td>
+                            <td>${record.snow == null ? '–' : record.snow + (record.type === 'daily' ? ' mm' : ' mm/h')}</td>
                             <td>${record.pop !== null ? (record.pop * 100).toFixed(1) + '%' : 'N/A'}</td>
                             <td>${record.weather_icon || 'N/A'}</td>
                         </tr>
