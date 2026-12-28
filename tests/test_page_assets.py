@@ -46,3 +46,19 @@ class PageAssets(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         calendar = self.app.test_client().get('/calendar')
         self.assertRegex(calendar.text, r'id="calendar-container" data-today="\d{4}-\d{2}-\d{2}"')
+
+    def test_side_menu_routes_and_active_page(self):
+        paths = ['/', '/admin', '/companions', '/calendar', '/notifications', '/share']
+        for path in paths:
+            with self.subTest(path=path), self.app.test_request_context(path):
+                html = render_template('base.html')
+                menu = html.split('<nav aria-label="Hauptmenü">')[1].split('</nav>')[0]
+                self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths)
+                self.assertEqual(re.findall(r'href="([^"]+)" aria-current="page"', menu), [path])
+                self.assertEqual('id="fontSizeSlider"' in html, path == '/')
+                self.assertIn('id="darkModeToggle"', html)
+                self.assertIn('id="install-app" hidden', html)
+
+        with self.app.test_request_context('/login'):
+            html = render_template('login.html', hide_menu=True, git_revision={})
+            self.assertNotIn('id="app-menu"', html)

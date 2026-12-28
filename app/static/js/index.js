@@ -1142,44 +1142,28 @@ function updateAlerts(isWalkingBusDay, dailyStatus) {
 
 
 function initializeSizeControls() {
-        const slider = document.getElementById('fontSizeSlider');
-        const stationsContainer = document.getElementById('stations');
-        const COMPACT_THRESHOLD = 1.05; // Threshold for switching to compact view
+    const slider = document.getElementById('fontSizeSlider');
+    const stations = document.getElementById('stations');
+    if (!slider) return;
 
-        // Add debug logging
-        console.log('Found slider:', slider);
-        console.log('Found stations container:', stationsContainer);
-
-        // Load saved scale
-        const savedScale = localStorage.getItem('cardScale') || 1;
-        document.documentElement.style.setProperty('--base-scale', savedScale);
-        slider.value = savedScale;
-
-        // Initial layout check
-        checkLayoutMode(savedScale);
-
-        // Add both 'input' and 'change' events for better response
-        ['input', 'change'].forEach(eventType => {
-            slider.addEventListener(eventType, (e) => {
-                console.log('Slider value changed:', e.target.value); // Debug log
-                const newScale = parseFloat(e.target.value);
-                document.documentElement.style.setProperty('--base-scale', newScale);
-                localStorage.setItem('cardScale', newScale);
-
-                // Check if we need to switch layout
-                checkLayoutMode(newScale);
-            });
-        });
-
-        function checkLayoutMode(scale) {
-            console.log('Checking layout mode. Scale:', scale); // Debug log
-            if (scale <= COMPACT_THRESHOLD) {
-                stationsContainer.classList.add('compact-view');
-            } else {
-                stationsContainer.classList.remove('compact-view');
-            }
-        }
+    function applyScale() {
+        const scale = slider.valueAsNumber;
+        document.documentElement.style.setProperty('--base-scale', scale);
+        stations.classList.toggle('compact-view', scale <= 1.05);
+        slider.setAttribute('aria-valuetext', Math.round(scale * 100) + ' Prozent');
+        const fill = (scale - slider.min) / (slider.max - slider.min);
+        slider.style.setProperty('--fill', fill * 100 + '%');
     }
+
+    slider.value = localStorage.getItem('cardScale') || 1;
+    applyScale();
+    function saveScale() {
+        applyScale();
+        localStorage.setItem('cardScale', slider.value);
+    }
+    slider.addEventListener('input', saveScale);
+    slider.addEventListener('change', saveScale);
+}
 
 async function updateWeatherDisplay() {
     try {

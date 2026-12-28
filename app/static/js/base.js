@@ -183,37 +183,50 @@ window.PWAManager = {
     }
 };
 
- // PWA installation handling
- let deferredPrompt;
-
- window.addEventListener('beforeinstallprompt', (e) => {
-    deferredPrompt = e;
-    const installAppItem = document.getElementById('install-app-item');
-    if (installAppItem) {
-        installAppItem.style.display = 'block';
-    }
-});
-
 const installApp = document.getElementById('install-app');
 if (installApp) {
-    installApp.addEventListener('click', async () => {
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', event => {
+        deferredPrompt = event;
+        installApp.hidden = false;
+    });
+    installApp.addEventListener('click', () => {
         if (!deferredPrompt) return;
-
-        // Show the install prompt
         deferredPrompt.prompt();
-
-        // Wait for the user to respond to the prompt
-        const { outcome } = await deferredPrompt.userChoice;
-        console.log(`User response to the install prompt: ${outcome}`);
-
-        // Clear the deferredPrompt variable
         deferredPrompt = null;
+        installApp.hidden = true;
+    });
+    window.addEventListener('appinstalled', () => {
+        deferredPrompt = null;
+        installApp.hidden = true;
+    });
+}
 
-        // Hide the install button
-        const installAppItem = document.getElementById('install-app-item');
-        if (installAppItem) {
-            installAppItem.style.display = 'none';
+// Bootstrap übernimmt Fokus, Hintergrund und Escape. Auf dem Handy lässt
+// sich das Menü zusätzlich nach rechts wegwischen.
+function setupSideMenu(menu) {
+    let start;
+    menu.addEventListener('touchstart', event => {
+        start = event.touches.length === 1 && !event.target.closest('input, label')
+            ? event.touches[0] : null;
+    }, { passive: true });
+
+    menu.addEventListener('touchend', event => {
+        if (!start) return;
+        const end = event.changedTouches[0];
+        const dx = end.clientX - start.clientX;
+        const dy = end.clientY - start.clientY;
+        start = null;
+        if (dx > 55 && dx > 2 * Math.abs(dy)) {
+            bootstrap.Offcanvas.getInstance(menu)?.hide();
         }
+    });
+
+    menu.addEventListener('show.bs.offcanvas', () => {
+        menu.querySelector('.offcanvas-body').scrollTop = 0;
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) bootstrap.Offcanvas.getInstance(menu)?.hide();
     });
 }
 
@@ -235,32 +248,13 @@ if (installApp) {
      // UI Components initialization
      const darkModeToggle = document.getElementById('darkModeToggle');
      const prefersDarkScheme = window.matchMedia('(prefers-color-scheme: dark)');
-     const navbar = document.querySelector('.navbar-collapse');
-
-     // Size control visibility
-     const sizeControlContainer = document.getElementById('size-control-container');
-     if (sizeControlContainer && window.location.pathname === '/') {
-         sizeControlContainer.style.display = 'block';
-     }
-
-     // Navbar click handling
-     if (navbar) {
-         document.addEventListener('click', (event) => {
-             if (navbar.classList.contains('show') &&
-                 !navbar.contains(event.target) &&
-                 !event.target.classList.contains('navbar-toggler')) {
-                 document.querySelector('.navbar-toggler').click();
-             }
-         });
-     }
+     const menu = document.getElementById('app-menu');
+     if (menu) setupSideMenu(menu);
 
      const root = document.documentElement;
      function applyTheme(theme) {
          root.dataset.bsTheme = theme;
-         darkModeToggle?.setAttribute('aria-pressed', String(theme === 'dark'));
-         const icon = darkModeToggle?.querySelector('i');
-         icon?.classList.toggle('fa-sun', theme === 'dark');
-         icon?.classList.toggle('fa-moon', theme !== 'dark');
+         darkModeToggle?.setAttribute('aria-checked', String(theme === 'dark'));
      }
 
      applyTheme(root.dataset.bsTheme);
