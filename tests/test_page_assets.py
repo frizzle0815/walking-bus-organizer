@@ -60,7 +60,10 @@ class PageAssets(unittest.TestCase):
                 self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths)
                 settings = html.split('<div class="menu-settings">')[1].split('</div>')[0]
                 self.assertIn('id="open-guide" href="/#anleitung"', settings)
-                self.assertIn('class="menu-version"', html)
+                version = html.split('<a class="menu-version"')[1].split('</a>')[0]
+                self.assertIn('href="https://github.com/frizzle0815/walking-bus-organizer"', version)
+                self.assertIn('target="_blank" rel="noopener noreferrer"', version)
+                self.assertIn('auf GitHub öffnen', version)
                 self.assertEqual(re.findall(r'href="([^"]+)" aria-current="page"', menu), [path])
                 self.assertEqual('id="fontSizeSlider"' in html, path == '/')
                 for element in ('connection-status', 'notification-status', 'current-time'):

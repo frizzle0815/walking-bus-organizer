@@ -351,11 +351,25 @@
     padding-inline: 12px;
 }
 #app-menu .menu-version {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 46px;
+    color: var(--wb-muted);
     font-size: .72rem;
-    margin: 0;
+    text-decoration: none;
     text-align: right;
+    text-wrap: balance;
     overflow-wrap: anywhere;
 }
+#app-menu .menu-version:hover { color: var(--wb-blue); }
+#app-menu .menu-version svg {
+    width: 18px;
+    height: auto;
+    stroke: none;
+    fill: black;
+}
+[data-bs-theme="dark"] #app-menu .menu-version svg { fill: white; }
 
 .app-bar :focus-visible, #app-menu :focus-visible {
     outline: 2px solid var(--wb-focus);
