@@ -57,11 +57,13 @@ test('Das Wettersymbol folgt der Prognose und der Tropfen bleibt auch bei 0 % si
 
 test('Flocke, Schneeregen und kleine Mengen bleiben in der kompakten Wetteranzeige unterscheidbar', () => {
     const ctx = dashboard();
-    const info = {}, detail = {}, image = {};
-    const header = {querySelector: s => ({'#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
+    const toggle = {}, info = {}, detail = {}, image = {};
+    const header = {querySelector: s => ({'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
     const weather = {start: '07:20', end: '08:00', pop: .3, icon: 'snow', precipitation_type: 'snow',
         snow: .001, precipitation: .001, calculation_type: 'hourly'};
     ctx.renderWeather(header, weather, '2026-09-07');
+    assert.equal(toggle.disabled, false);
+    assert.match(toggle.ariaLabel, /Schnee/);
     assert.match(info.innerHTML, /route-snow/);
     assert.match(info.innerHTML, /100%/);
     assert.match(info.innerHTML, /<0,01mm/);
@@ -78,8 +80,8 @@ test('Flocke, Schneeregen und kleine Mengen bleiben in der kompakten Wetteranzei
 });
 
 test('Bei geöffneter App schaltet die Prognose mit der Serverzeit zum Fahrtbeginn um', () => {
-    const info = {}, detail = {}, image = {};
-    const header = {querySelector: s => ({'#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
+    const toggle = {}, info = {}, detail = {}, image = {};
+    const header = {querySelector: s => ({'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
     const context = vm.createContext({
         document: {addEventListener() {}, querySelector: () => header, querySelectorAll: () => [], getElementById: () => ({})},
         showLoadError() {}, LiveState: class { constructor(view) { this.view = view; } }

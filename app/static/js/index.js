@@ -638,9 +638,10 @@ function render_summaryCard(dailyStatus, statsTotal) {
         <h5 class="d-flex justify-content-between align-items-center mb-0">
             <span>${formatServerDate(new Date(dailyStatus.currentDate))}</span>
             <div class="d-flex align-items-center">
-                <img alt="" class="weather-icon" hidden>
-                <button type="button" class="badge info-badge" id="weather-info"
-                        aria-controls="weather-detail" aria-expanded="false"></button>
+                <button type="button" id="weather-toggle" aria-controls="weather-detail" aria-expanded="false">
+                    <img alt="" class="weather-icon" hidden>
+                    <span class="badge info-badge" id="weather-info"></span>
+                </button>
                 <span class="badge info-badge">
                     ${dashboardIcon('group')}
                     <span id="stats-total">${statsTotal}</span>
@@ -649,11 +650,11 @@ function render_summaryCard(dailyStatus, statsTotal) {
         </h5>
         <div id="weather-detail" hidden></div>
     `;
-    const info = header.querySelector('#weather-info');
+    const toggle = header.querySelector('#weather-toggle');
     const detail = header.querySelector('#weather-detail');
-    info.onclick = () => {
+    toggle.onclick = () => {
         detail.hidden = !detail.hidden;
-        info.ariaExpanded = String(!detail.hidden);
+        toggle.ariaExpanded = String(!detail.hidden);
     };
     renderWeather(header, dailyStatus.weather?.data, dailyStatus.currentDate);
 
@@ -1136,15 +1137,16 @@ function weatherAmount(value) {
 
 // Erstansicht und Live-Aktualisierung verwenden dieselbe Darstellung.
 function renderWeather(header, data, date) {
+    const toggle = header.querySelector('#weather-toggle');
     const info = header.querySelector('#weather-info');
     const image = header.querySelector('.weather-icon');
     const detail = header.querySelector('#weather-detail');
     if (!data?.icon || data.precipitation == null) {
         image.hidden = true;
         info.textContent = 'Keine Wetterdaten';
-        info.disabled = true;
-        info.ariaLabel = 'Keine Wetterdaten';
-        info.ariaExpanded = 'false';
+        toggle.disabled = true;
+        toggle.ariaLabel = 'Keine Wetterdaten';
+        toggle.ariaExpanded = 'false';
         detail.hidden = true;
         return;
     }
@@ -1158,13 +1160,13 @@ function renderWeather(header, data, date) {
     const amount = weatherAmount(precipitation);
     image.src = `/static/icons/weather/${data.icon}.svg`;
     image.hidden = false;
-    info.disabled = false;
+    toggle.disabled = false;
     info.innerHTML = `
         ${dashboardIcon(symbol)}
         <span>${percent}</span>
         <span>${source?.includes('daily') ? '≈' : ''}${amount}mm</span>
     `;
-    info.ariaLabel = `${label}, ${percent}, ${amount} mm. Wetterdetails`;
+    toggle.ariaLabel = `${label}, ${percent}, ${amount} mm. Wetterdetails`;
     const resolution = {
         minutely: 'Minutenprognose',
         hourly: 'Stundenprognose, anteilig',
