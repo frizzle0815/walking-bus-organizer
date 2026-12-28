@@ -307,55 +307,35 @@ function setupSideMenu(menu) {
     });
 }
 
-// Der Browser lädt normale Links sofort. Nur der Wechsel über das Seitenmenü
-// soll animieren, kein Login, Neuladen oder Blättern im Verlauf.
+// Der Link lädt sofort. Die Zielseite startet beide Animationen gemeinsam.
 function setupMenuNavigation(menu) {
-    const motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
-    const native = 'onpageswap' in window && 'CSSViewTransitionRule' in window;
-    let destination;
-
-    if (native) {
-        window.addEventListener('pageswap', event => {
-            if (!destination || event.activation?.entry?.url !== destination || !motion.matches) {
-                event.viewTransition?.skipTransition();
-            }
-            destination = null;
-        });
-    }
     if (!menu) return;
-
+    let pending;
+    function clearPending() {
+        pending?.removeAttribute('aria-busy');
+        pending = null;
+    }
     menu.querySelector('nav').addEventListener('click', event => {
         const link = event.target.closest('a');
         if (!link || event.defaultPrevented || event.button !== 0 ||
             event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target) return;
+        clearPending();
         if (link.hasAttribute('aria-current')) {
             event.preventDefault();
             bootstrap.Offcanvas.getInstance(menu)?.hide();
             return;
         }
-        destination = link.href;
+        pending = link;
+        pending.setAttribute('aria-busy', 'true');
     });
-    menu.addEventListener('hide.bs.offcanvas', () => { destination = null; });
-    if (native) return;
-
-    // Ältere Browser merken sich das Ziel nur für das nächste Dokument im Tab.
-    const key = 'walkingbus.menuDestination';
+    menu.addEventListener('hide.bs.offcanvas', clearPending);
     window.addEventListener('pagehide', () => {
+        if (!pending) return;
         try {
-            if (destination && motion.matches) sessionStorage.setItem(key, destination);
+            sessionStorage.setItem('walkingbus.menuDestination', pending.href);
         } catch { /* Navigation funktioniert auch ohne Speicher. */ }
-        destination = null;
+        clearPending();
     });
-    try {
-        const target = sessionStorage.getItem(key);
-        sessionStorage.removeItem(key);
-        if (target === location.href && motion.matches) {
-            const finish = () => document.body.classList.remove('menu-arrival');
-            menu.addEventListener('animationend', finish, {once: true});
-            menu.addEventListener('animationcancel', finish, {once: true});
-            document.body.classList.add('menu-arrival');
-        }
-    } catch { /* Kein Übergang bei gesperrtem Speicher. */ }
 }
 
 setupMenuNavigation(document.getElementById('app-menu'));

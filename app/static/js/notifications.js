@@ -277,5 +277,5 @@ document.addEventListener('DOMContentLoaded', () => {
         if (choice.size && Notification.permission !== 'denied') submit('save');
         else confirmAction('remove');
     };
-    init();
+    init().finally(globalThis.revealMenuPage);
 });

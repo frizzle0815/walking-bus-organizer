@@ -355,32 +355,45 @@
     #app-menu .menu-logout:hover { text-decoration: underline; }
 }
 
-/* Beim Dokumentwechsel bleibt das bisherige Menü über der neuen Seite. */
+/* Der Seitenwechsel beginnt erst mit den ersten Daten der gewählten Ansicht. */
+#app-menu nav a[aria-busy="true"]::after,
+.menu-waiting #app-menu nav a[aria-current]::after {
+    content: "";
+    margin-left: auto;
+    width: 16px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-    @view-transition { navigation: auto; }
+    #app-menu nav a[aria-busy="true"]::after,
+    .menu-waiting #app-menu nav a[aria-current]::after { animation: spin .7s linear infinite; }
 
-    .app-bar { view-transition-name: app-bar; }
-    #app-menu.show { view-transition-name: side-menu; }
-
-    ::view-transition { background: var(--bg-color); }
-    ::view-transition-group(app-bar) { z-index: 1; }
-    ::view-transition-group(side-menu) { z-index: 2; }
-    ::view-transition-old(root), ::view-transition-old(app-bar) { display: none; }
-    ::view-transition-new(app-bar) { animation: none; }
-    ::view-transition-new(root) {
-        animation: menu-page-in .32s cubic-bezier(.2, .8, .25, 1) both;
+    /* Die Abdunklung bleibt beim Dokumentwechsel bis zum Schließen erhalten. */
+    .menu-waiting::before, .menu-arrival::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 1040;
+        background: rgb(0 0 0 / 50%);
     }
-    ::view-transition-old(side-menu) {
-        animation: menu-slide-out .32s cubic-bezier(.2, .8, .25, 1) both;
-    }
+    .menu-arrival::before { animation: fadeBackdrop .26s ease-out forwards; }
+    @keyframes fadeBackdrop { to { opacity: 0; } }
 
-    /* Ersatz für Browser ohne dokumentübergreifende View Transitions. */
-    .menu-arrival > .container {
+    .menu-waiting > .container { visibility: hidden; }
+    .menu-waiting #app-menu {
+        visibility: visible;
+        transform: none;
+        transition: none;
+    }
+    .menu-content > .container {
         animation: menu-page-in .32s cubic-bezier(.2, .8, .25, 1);
     }
-    .menu-arrival #app-menu:not(.show, .showing) {
+    .menu-arrival #app-menu {
+        transition: none;
         animation: menu-slide-out .32s cubic-bezier(.2, .8, .25, 1);
-        pointer-events: none;
     }
 }
 

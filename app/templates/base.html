@@ -67,6 +67,50 @@
  {% if not hide_menu %}
      {% include '_navigation.html' %}
  {% endif %}
+ <script>
+    // Vor dem ersten Zeichnen prüfen, damit die Zielseite nicht kurz aufblitzt.
+    (function prepareMenuArrival() {
+        const key = 'walkingbus.menuDestination';
+        let target;
+        try {
+            target = sessionStorage.getItem(key);
+            sessionStorage.removeItem(key);
+        } catch { return; }
+        const menu = document.getElementById('app-menu');
+        if (!menu || target !== location.href ||
+            !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+        const navigation = performance.getEntriesByType('navigation')[0];
+        if (navigation && navigation.type !== 'navigate') return;
+
+        const classes = document.body.classList;
+        classes.add('menu-waiting');
+        menu.inert = true;
+        const finish = () => {
+            classes.remove('menu-waiting', 'menu-arrival');
+            menu.inert = false;
+        };
+        const closeMenu = () => {
+            if (!classes.replace('menu-waiting', 'menu-arrival')) return;
+            menu.addEventListener('animationend', finish, {once: true});
+            setTimeout(finish, 450);
+        };
+
+        // Bei langer Wartezeit die Ladeansicht freigeben. Die Inhalte gleiten
+        // auch dann erst herein, wenn der erste Abruf abgeschlossen ist.
+        const timeout = setTimeout(closeMenu, 1000);
+        window.revealMenuPage = () => {
+            clearTimeout(timeout);
+            closeMenu();
+            classes.add('menu-content');
+            setTimeout(() => classes.remove('menu-content'), 450);
+        };
+        window.addEventListener('pagehide', () => {
+            clearTimeout(timeout);
+            finish();
+            classes.remove('menu-content');
+        }, {once: true});
+    })();
+ </script>
  <div class="container {% if hide_menu %}mt-0{% else %}mt-4{% endif %}">
      {% block content %}{% endblock %}
  </div>

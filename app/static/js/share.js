@@ -201,5 +201,5 @@
     });
     document.addEventListener('visibilitychange', refresh);
     setInterval(refresh, 60000);
-    refresh();
+    refresh().finally(globalThis.revealMenuPage);
 })();

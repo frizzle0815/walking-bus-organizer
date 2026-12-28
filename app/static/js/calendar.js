@@ -265,5 +265,5 @@ document.addEventListener('DOMContentLoaded', () => {
 
     more.addEventListener('click', loadCalendar);
     document.getElementById('retryCalendar').addEventListener('click', loadCalendar);
-    loadCalendar();
+    loadCalendar().finally(globalThis.revealMenuPage);
 });

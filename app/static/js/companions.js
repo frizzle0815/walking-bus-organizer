@@ -648,5 +648,5 @@
     window.addEventListener('pageshow', (event) => {
         if (event.persisted && !dialog.open) load();
     });
-    load();
+    load().finally(globalThis.revealMenuPage);
 })();

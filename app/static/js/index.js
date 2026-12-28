@@ -204,6 +204,7 @@ const live = new LiveState({
         document.getElementById('loading-overlay').style.display = 'none';
         if (!pwaInitialized) {
             pwaInitialized = true;
+            window.revealMenuPage?.();
             window.PWAManager.check().catch(console.warn);
             navigator.serviceWorker?.register('/offline-worker.js').catch(console.warn);
         }

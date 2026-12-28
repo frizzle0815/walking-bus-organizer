@@ -597,5 +597,5 @@
             }
         }
     };
-    load();
+    load().finally(globalThis.revealMenuPage);
 })();

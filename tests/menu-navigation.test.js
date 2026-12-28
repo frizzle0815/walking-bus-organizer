@@ -5,20 +5,30 @@ const vm = require('node:vm');
 
 const base = fs.readFileSync('app/static/js/base.js', 'utf8');
 const script = base.slice(base.indexOf('function setupMenuNavigation'), base.indexOf(' // Main initialization'));
+const template = fs.readFileSync('app/templates/base.html', 'utf8');
+const arrival = template.match(/\(function prepareMenuArrival\(\)[\s\S]*?\}\)\(\);/)[0];
 
-function page({native = true, motion = true, href = '/', storage = new Map()} = {}) {
+function page({motion = true, href = '/', storage = new Map(), type = 'navigate'} = {}) {
     const window = Object.assign(new EventTarget(), {matchMedia: () => ({matches: motion})});
-    if (native) Object.assign(window, {onpageswap: null, CSSViewTransitionRule: class {}});
     const menu = new EventTarget();
     const nav = new EventTarget();
     menu.querySelector = () => nav;
     const classes = new Set();
+    const timers = new Map();
     let closed = false;
-    vm.runInNewContext(script, {
-        window, location: {href},
+    vm.runInNewContext(arrival + '\n' + script, {
+        window, location: {href}, performance: {getEntriesByType: () => [{type}]},
         document: {getElementById: () => menu, body: {classList: {
-            add: name => classes.add(name), remove: name => classes.delete(name)
+            add: name => classes.add(name),
+            remove: (...names) => names.forEach(name => classes.delete(name)),
+            replace(old, name) {
+                if (!classes.delete(old)) return false;
+                classes.add(name);
+                return true;
+            }
         }}},
+        setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+        clearTimeout(fn) { timers.delete(fn); },
         bootstrap: {Offcanvas: {getInstance: () => ({hide() { closed = true; }})}},
         sessionStorage: {
             getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
@@ -27,51 +37,74 @@ function page({native = true, motion = true, href = '/', storage = new Map()} = 
     });
     return {
         click(target, options = {}) {
-            nav.closest = () => ({href: target, hasAttribute: () => target === href});
+            const link = {href: target, hasAttribute: () => target === href,
+                setAttribute() {}, removeAttribute() {}};
+            nav.closest = () => link;
             return nav.dispatchEvent(Object.assign(new Event('click', {cancelable: true}), {button: 0}, options));
         },
-        swap(url) {
-            let skipped = false;
-            window.dispatchEvent(Object.assign(new Event('pageswap'), {
-                activation: {entry: {url}}, viewTransition: {skipTransition() { skipped = true; }}
-            }));
-            return !skipped;
+        leave() { window.dispatchEvent(new Event('pagehide')); },
+        expire(ms) {
+            for (const [fn, delay] of [...timers]) {
+                if (delay === ms) { timers.delete(fn); fn(); }
+            }
         },
         closed: () => closed, menu, window, classes
     };
 }
 
-test('Nur der angeklickte Menülink animiert einmalig, der Browser folgt dem Link selbst', () => {
-    const p = page();
-    assert.equal(p.click('/calendar'), true);
-    assert.equal(p.swap('/calendar'), true);
-    assert.equal(p.swap('/calendar'), false);
-    p.click('/admin');
-    assert.equal(p.swap('/login'), false);
-    p.click('/admin', {ctrlKey: true});
-    assert.equal(p.swap('/admin'), false);
+function navigate(options = {}) {
+    const storage = new Map();
+    const source = page({storage});
+    assert.equal(source.click('/admin'), true);
+    source.leave();
+    return page({storage, href: '/admin', ...options});
+}
+
+test('Menü und Inhalt animieren gemeinsam nach dem ersten Datenabruf', () => {
+    const p = navigate();
+    assert.deepEqual([...p.classes], ['menu-waiting']);
+    p.window.revealMenuPage();
+    p.menu.dispatchEvent(new Event('animationcancel')); // Ladesymbol verschwindet
+    assert.deepEqual([...p.classes], ['menu-arrival', 'menu-content']);
+    p.menu.dispatchEvent(new Event('animationend'));
+    p.expire(450);
+    assert.equal(p.menu.inert, false);
+    assert.equal(p.classes.size, 0);
+});
+
+test('Bei langsamer Antwort geht das Menü vorab zu und der Inhalt animiert erst bei Ankunft', () => {
+    const p = navigate();
+    p.expire(1000);
+    assert.deepEqual([...p.classes], ['menu-arrival']);
+    p.expire(450);
+    assert.equal(p.menu.inert, false);
+    p.window.revealMenuPage();
+    assert.deepEqual([...p.classes], ['menu-content']);
+    p.leave();
+    assert.equal(p.classes.size, 0);
+});
+
+test('Keine Animation für Umleitung, Verlauf, Neuladen und reduzierte Bewegung', () => {
+    for (const options of [{href: '/login'}, {type: 'reload'}, {type: 'back_forward'}, {motion: false}]) {
+        assert.equal(navigate(options).classes.size, 0);
+    }
+});
+
+test('Nur der erste passende Aufruf im selben Tab animiert', () => {
+    const storage = new Map();
+    const p = page({storage});
     assert.equal(p.click('/'), false);
     assert.equal(p.closed(), true);
-});
-
-test('Menü schließen und reduzierte Bewegung verhindern den Seitenübergang', () => {
-    const p = page();
-    p.click('/share');
-    p.menu.dispatchEvent(new Event('hide.bs.offcanvas'));
-    assert.equal(p.swap('/share'), false);
-    const reduced = page({motion: false});
-    assert.equal(reduced.click('/admin'), true);
-    assert.equal(reduced.swap('/admin'), false);
-});
-
-test('Ohne View Transitions animiert nur das nächste passende Dokument im Tab', () => {
-    const options = {native: false, storage: new Map()};
-    const p = page(options);
+    p.click('/admin', {ctrlKey: true});
+    p.leave();
+    assert.equal(storage.size, 0);
     p.click('/companions');
-    p.window.dispatchEvent(new Event('pagehide'));
-    const target = page({...options, href: '/companions'});
-    assert.equal(target.classes.has('menu-arrival'), true);
-    target.menu.dispatchEvent(new Event('animationend'));
-    assert.equal(target.classes.size, 0);
-    assert.equal(page({...options, href: '/companions'}).classes.size, 0);
+    p.menu.dispatchEvent(new Event('hide.bs.offcanvas'));
+    p.leave();
+    assert.equal(storage.size, 0);
+    p.click('/calendar');
+    p.leave();
+    const target = page({storage, href: '/calendar'});
+    assert.equal(target.classes.has('menu-waiting'), true);
+    assert.equal(page({storage, href: '/calendar'}).classes.size, 0);
 });
