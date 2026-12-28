@@ -359,6 +359,45 @@
     #app-menu .menu-logout:hover { text-decoration: underline; }
 }
 
+/* Beim Dokumentwechsel bleibt das bisherige Menü über der neuen Seite. */
+@media (prefers-reduced-motion: no-preference) {
+    @view-transition { navigation: auto; }
+
+    .app-bar { view-transition-name: app-bar; }
+    #app-menu.show { view-transition-name: side-menu; }
+
+    ::view-transition { background: var(--bg-color); }
+    ::view-transition-group(app-bar) { z-index: 1; }
+    ::view-transition-group(side-menu) { z-index: 2; }
+    ::view-transition-old(root), ::view-transition-old(app-bar) { display: none; }
+    ::view-transition-new(app-bar) { animation: none; }
+    ::view-transition-new(root) {
+        animation: menu-page-in .32s cubic-bezier(.2, .8, .25, 1) both;
+    }
+    ::view-transition-old(side-menu) {
+        animation: menu-slide-out .32s cubic-bezier(.2, .8, .25, 1) both;
+    }
+
+    /* Ersatz für Browser ohne dokumentübergreifende View Transitions. */
+    .menu-arrival > .container {
+        animation: menu-page-in .32s cubic-bezier(.2, .8, .25, 1);
+    }
+    .menu-arrival #app-menu:not(.show, .showing) {
+        animation: menu-slide-out .32s cubic-bezier(.2, .8, .25, 1);
+        pointer-events: none;
+    }
+}
+
+@keyframes menu-page-in {
+    from { transform: translateX(max(-32vw, -170px)); opacity: .35; }
+    to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes menu-slide-out {
+    from { visibility: visible; transform: translateX(0); }
+    to { visibility: visible; transform: translateX(calc(100% + 32px)); }
+}
+
 /* Installation bleibt optional, die Teilnehmerliste lässt sich weiter bedienen. */
 #install-hint {
     position: fixed;

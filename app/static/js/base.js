@@ -307,6 +307,59 @@ function setupSideMenu(menu) {
     });
 }
 
+// Der Browser lädt normale Links sofort. Nur der Wechsel über das Seitenmenü
+// soll animieren, kein Login, Neuladen oder Blättern im Verlauf.
+function setupMenuNavigation(menu) {
+    const motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
+    const native = 'onpageswap' in window && 'CSSViewTransitionRule' in window;
+    let destination;
+
+    if (native) {
+        window.addEventListener('pageswap', event => {
+            if (!destination || event.activation?.entry?.url !== destination || !motion.matches) {
+                event.viewTransition?.skipTransition();
+            }
+            destination = null;
+        });
+    }
+    if (!menu) return;
+
+    menu.querySelector('nav').addEventListener('click', event => {
+        const link = event.target.closest('a');
+        if (!link || event.defaultPrevented || event.button !== 0 ||
+            event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target) return;
+        if (link.hasAttribute('aria-current')) {
+            event.preventDefault();
+            bootstrap.Offcanvas.getInstance(menu)?.hide();
+            return;
+        }
+        destination = link.href;
+    });
+    menu.addEventListener('hide.bs.offcanvas', () => { destination = null; });
+    if (native) return;
+
+    // Ältere Browser merken sich das Ziel nur für das nächste Dokument im Tab.
+    const key = 'walkingbus.menuDestination';
+    window.addEventListener('pagehide', () => {
+        try {
+            if (destination && motion.matches) sessionStorage.setItem(key, destination);
+        } catch { /* Navigation funktioniert auch ohne Speicher. */ }
+        destination = null;
+    });
+    try {
+        const target = sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        if (target === location.href && motion.matches) {
+            const finish = () => document.body.classList.remove('menu-arrival');
+            menu.addEventListener('animationend', finish, {once: true});
+            menu.addEventListener('animationcancel', finish, {once: true});
+            document.body.classList.add('menu-arrival');
+        }
+    } catch { /* Kein Übergang bei gesperrtem Speicher. */ }
+}
+
+setupMenuNavigation(document.getElementById('app-menu'));
+
  // Main initialization
  document.addEventListener('DOMContentLoaded', async () => {
      console.log('[BASE.HTML] fetchWithAuth available:', typeof window.fetchWithAuth);
