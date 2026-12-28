@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const script = fs.readFileSync('app/static/js/calendar.js', 'utf8');
+const script = fs.readFileSync('app/static/js/day-editor.js', 'utf8') +
+    fs.readFileSync('app/static/js/calendar.js', 'utf8');
 
 function element() {
     const children = [];
@@ -82,7 +83,8 @@ test('Day editor keeps a note draft separate from a cancellation and restores th
         const data = JSON.parse(options.body);
         posts.push([url, data]);
         const reply = data.reason === undefined ? {note: data.note || null} :
-            {is_active: !data.reason, reason_type: data.reason ? 'MANUAL_OVERRIDE' : 'ACTIVE', reason: data.reason};
+            {is_active: !data.reason, reason_type: data.reason ? 'MANUAL_OVERRIDE' : 'ACTIVE',
+                reason: data.reason, original_reason: data.reason ? '' : null};
         return {ok: true, json: async () => reply};
     };
     const document = {
@@ -123,8 +125,12 @@ test('Day editor keeps a note draft separate from a cancellation and restores th
     assert.equal(open, false);
     assert.ok(cell.classes.has('day-active'));
     assert.deepEqual(posts, [
-        ['/api/walking-bus-override', {date, reason: 'Sturm'}],
-        ['/api/daily-note', {date, note: 'Neuer Entwurf'}],
-        ['/api/walking-bus-override', {date, reason: ''}]
+        ['/api/walking-bus-override', {date, reason: 'Sturm', previous: {
+            is_active: true, reason_type: 'ACTIVE', reason: '', original_reason: null
+        }}],
+        ['/api/daily-note', {date, note: 'Neuer Entwurf', previous: 'Bisherige Notiz'}],
+        ['/api/walking-bus-override', {date, reason: '', previous: {
+            is_active: false, reason_type: 'MANUAL_OVERRIDE', reason: 'Sturm', original_reason: ''
+        }}]
     ]);
 });

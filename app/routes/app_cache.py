@@ -17,7 +17,7 @@ STATIC = ROOT / 'static'
 SHELLS = ('main.index', 'main.admin', 'main.companions', 'main.calendar_view', 'main.share')
 MENU_FILES = {
     'css/base.css', 'js/base.js', 'js/auth.js', 'js/activity.js',
-    'js/live-state.js', 'js/push-device.js',
+    'js/live-state.js', 'js/push-device.js', 'css/day-editor.css', 'js/day-editor.js',
     *(f'{ext}/{page}.{ext}' for ext in ('css', 'js')
       for page in ('index', 'admin', 'companions', 'calendar', 'share', 'notifications')),
 }

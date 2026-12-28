@@ -601,6 +601,52 @@ class LiveTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get('/api/calendar/months/' + path).status_code, 400)
 
+    @patch('app.routes.calendar.get_current_date', return_value=datetime(2027, 3, 1).date())
+    def test_calendar_and_roster_share_status_notes_and_reject_stale_edits(self, clock):
+        start = clock.return_value
+        date = start.isoformat()
+        roster_url = f'/api/companions/roster?weeks=1&start={date}'
+        bus_url = '/api/walking-bus-override'
+        note_url = '/api/daily-note'
+
+        def compare():
+            calendar = self.client.get('/api/calendar/months/2027/2/1').json[0]
+            day = self.client.get(roster_url).json['days'][0]
+            self.assertEqual(day['isActive'], calendar['is_active'])
+            self.assertEqual(day['reasonType'], calendar['reason_type'])
+            self.assertEqual((day['reasonInfo'] or {}).get('reason', ''), calendar['reason'])
+            self.assertEqual(day['originalReason'], calendar['original_reason'])
+            self.assertEqual(day['note'], calendar['note'])
+            return day
+
+        def cleanup():
+            for model in (DailyNote, WalkingBusOverride, CompanionSchedule, Companion):
+                model.query.filter_by(walking_bus_id=73).delete()
+            db.session.commit()
+        self.addCleanup(cleanup)
+        person = Companion(walking_bus_id=73, name='Ersatz', is_substitute=True)
+        db.session.add(CompanionSchedule(walking_bus_id=73, companion=person, date=start,
+                                         is_scheduled=True, is_manual_override=True))
+        db.session.commit()
+        original = compare()
+        self.assertEqual(original['companions'][0]['name'], 'Ersatz')
+        first = dict(date=date, note='Treffpunkt', previous=None)
+        self.assertEqual(self.client.post(note_url, json=first).status_code, 200)
+        self.assertEqual(self.client.post(note_url, json={**first, 'note': 'Veraltet'}).status_code, 409)
+        previous = dict(is_active=True, reason='', reason_type='ACTIVE', original_reason=None)
+        cancel = dict(date=date, reason='Sturm', previous=previous)
+        result = self.client.post(bus_url, json=cancel)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.client.post(bus_url, json=cancel).status_code, 409)
+        cancelled = compare()
+        self.assertFalse(cancelled['isActive'])
+        self.assertEqual(cancelled['reasonType'], 'MANUAL_OVERRIDE')
+        self.assertEqual(cancelled['companions'], [])
+        self.assertEqual(cancelled['note'], 'Treffpunkt')
+        self.assertEqual(self.client.post(bus_url, json=dict(date=date, reason='', previous=result.json)).status_code, 200)
+        self.assertEqual(self.client.post(note_url, json=dict(date=date, note='', previous='Treffpunkt')).status_code, 200)
+        self.assertEqual(compare(), original)
+
     def test_companion_roster(self):
         monday = datetime(2026, 12, 28).date()
         people = [Companion(walking_bus_id=73, name=str(i), monday=i == 0, is_substitute=i == 1)

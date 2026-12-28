@@ -168,10 +168,31 @@
     font-size: 0.8rem;
 }
 #companions .calendar {
+    --day-gap: 5px;
     display: grid;
     grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
-    gap: 5px;
+    gap: var(--day-gap);
     padding: 6px;
+}
+#companions .calendar.scrollable {
+    /* Fünf Tage behalten ihre volle Breite, weitere Spalten sind seitlich erreichbar. */
+    grid-template-columns: repeat(var(--columns), calc((100% - 4 * var(--day-gap)) / 5));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-color: var(--muted) var(--grey);
+}
+#companions .scrollTrack {
+    background: var(--grey);
+    border-radius: 4px;
+    margin: 6px 6px 0;
+    overflow: hidden;
+}
+#companions .scrollTrack span {
+    display: block;
+    height: 4px;
+    border-radius: inherit;
+    background: var(--muted);
+    opacity: .65;
 }
 #companions .weekday {
     text-align: center;
@@ -209,6 +230,14 @@
     border-color: var(--line);
     color: var(--muted);
 }
+#companions :is(.day, .swatch).cancelled {
+    background: var(--wb-red);
+    border-color: var(--rose);
+    color: #77172d;
+}
+[data-bs-theme='dark'] #companions .day.cancelled {
+    color: #fff1f3;
+}
 #companions .day.past {
     opacity: 0.76;
 }
@@ -226,8 +255,14 @@
 #companions .top.first {
     font-size: 0.81rem;
 }
-#companions .change {
-    font-size: 0.72rem;
+#companions .dayIcons {
+    display: inline-flex;
+    gap: 3px;
+    font-size: 0.68rem;
+    margin-left: auto;
+}
+#companions .dayIcons:empty {
+    display: none;
 }
 #companions :is(.personTag, .missing) {
     display: block;
@@ -530,13 +565,18 @@ html:has(#companions dialog[open]) {
     font-weight: 600;
     max-width: 56%;
 }
-#companions .bottom:has(#restore) {
+#companions #dayTabs {
+    margin: 12px 14px 0;
+}
+#companions #dutyFooter {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     padding-top: 6px;
 }
 #companions #restore {
     grid-column: 1/-1;
+    background: transparent;
+    color: var(--blue);
     margin: 0;
     border: 0;
     min-height: 40px;
@@ -611,12 +651,12 @@ html:has(#companions dialog[open]) {
     color: var(--wb-green-text);
     font-weight: 600;
 }
-#companions :is(.dangerText, .error) {
+#companions :is(.dangerText, .error, #dutyError) {
     color: var(--absent);
     font-size: 0.88rem;
     font-weight: 650;
 }
-#companions .error:not(:empty) {
+#companions :is(.error, #dutyError):not(:empty) {
     margin-top: 10px;
 }
 #companions .notice {
@@ -661,19 +701,6 @@ html:has(#companions dialog[open]) {
         font-size: 0.72rem;
         column-gap: 8px;
     }
-    #companions .calendar.many {
-        gap: 3px;
-        padding: 4px;
-    }
-    #companions .many .day {
-        padding-inline: 2px;
-    }
-    #companions .many .personTag {
-        font-size: 0.7rem;
-    }
-    #companions .many .missing {
-        font-size: 0.68rem;
-    }
     #companions .cover {
         letter-spacing: -0.2px;
     }
@@ -708,8 +735,12 @@ html:has(#companions dialog[open]) {
         font-size: 0.7rem;
     }
     #companions .calendar {
-        gap: 4px;
+        --day-gap: 4px;
         padding: 4px;
+    }
+    #companions .dayIcons {
+        font-size: .59rem;
+        gap: 2px;
     }
     #companions .peopleBar select,
     #companions .switch button {

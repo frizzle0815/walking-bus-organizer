@@ -7,9 +7,9 @@
         check: 'check',
         group: 'users',
         edit: 'pen',
+        note: 'note-sticky',
         reset: 'rotate-left',
         needs: 'user-plus',
-        minus: 'minus',
         swap: 'right-left',
         plus: 'plus',
         trash: 'trash-can',
@@ -151,22 +151,25 @@
     async function save(url, method, body, message) {
         if (busy) return;
         pending(true);
-        const submit = $('.bottom [type=submit]');
+        const duty = dayModal.classList.contains('show');
+        const activeForm = duty ? dayModal : form;
+        const submit = duty ? $('#saveDuty') : $('.bottom [type=submit]');
         let conflict;
         const text = submit?.textContent;
         if (submit) submit.innerHTML = spinner + ' Speichern …';
-        form.inert = true;
+        activeForm.inert = true;
         try {
             await api(url, method, body);
         } catch (error) {
             if ([404, 409].includes(error.status)) {
                 conflict = error.message;
-            } else if (dialog.open) {
-                $('.error').textContent =
+            } else if (dialog.open || duty) {
+                const errorBox = duty ? $('#dutyError') : $('.error');
+                errorBox.textContent =
                     error instanceof TypeError
                         ? 'Verbindung fehlgeschlagen. Bitte erneut versuchen.'
                         : error.message;
-                $('.error').scrollIntoView({ block: 'nearest' });
+                errorBox.scrollIntoView({ block: 'nearest' });
                 return;
             } else {
                 draw();
@@ -174,11 +177,12 @@
                 return;
             }
         } finally {
-            form.inert = false;
+            activeForm.inert = false;
             if (submit) submit.textContent = text;
             pending(false);
         }
-        dialog.close();
+        if (duty) bootstrap.Modal.getInstance(dayModal).hide();
+        else dialog.close();
         await load();
         notify(conflict || message);
     }
@@ -212,9 +216,13 @@
         const planned = new Set(day.plannedIds);
         const missing = day.isActive && day.date >= today ? Math.max(0, minimum - list.length) : 0;
         const manual = day.isActive && (list.length !== planned.size || list.some((p) => !planned.has(p.id)));
-        const reason = day.reasonInfo?.reason;
-        const off = day.isActive ? null : reason?.short_reason || reason?.full_reason || reason || 'Kein Bus';
-        return { d: day.date, list, planned, missing, manual, off };
+        const override = day.reasonType === 'MANUAL_OVERRIDE';
+        const off = day.isActive ? null : day.reasonInfo?.reason || 'Kein Bus';
+        return { d: day.date, list, planned, missing, manual, override, off, note: day.note };
+    }
+
+    function dayIcons({ manual, override, note }) {
+        return `<span class="dayIcons">${note ? icon('note') : ''}${manual || override ? icon('edit') : ''}</span>`;
     }
     const dutyLabel = (p, planned) => esc(p.name) + (planned.has(p.id) ? '' : ' (Vertretung)');
     function personTag(p, planned) {
@@ -222,25 +230,26 @@
         return `<span class="personTag${cover ? ' cover' : ''}">${cover ? icon('swap') : ''}${esc(p.name)}</span>`;
     }
 
-    function cell({ d, list, manual, missing, planned, off }, newMonth) {
+    function cell(day, newMonth) {
+        const { d, list, manual, override, missing, planned, off, note } = day;
         const label = +d.slice(-2) + (newMonth ? '.' + Number(d.slice(5, 7)) : '');
         const names = list.map((p) => dutyLabel(p, planned));
         const summary = off
-            ? esc(off)
+            ? (override ? 'Abgesagt · ' : '') + esc(off)
             : [
                   names.length + ' Begleiter',
                   names.join(', '),
                   missing ? missing + (missing === 1 ? ' fehlt' : ' fehlen') : '',
-                  manual ? 'Manuell geändert' : '',
+                  manual || override ? 'Manuell geändert' : '',
               ]
                   .filter(Boolean)
                   .join(' · ');
         const past = d < today;
         return `<button type="button" data-action="date" data-date="${d}"
-  class="day ${off ? 'off' : missing ? 'open' : ''} ${d === today ? 'today' : past ? 'past' : ''}"
-  aria-label="${longDate(d)}, ${summary}" title="${summary}" ${d === today ? 'aria-current="date"' : ''}>
+  class="day ${off ? (override ? 'cancelled' : 'off') : missing ? 'open' : ''} ${d === today ? 'today' : past ? 'past' : ''}"
+  aria-label="${longDate(d)}, ${summary}${note ? ' · Notiz vorhanden' : ''}" title="${summary}" ${d === today ? 'aria-current="date"' : ''}>
   <span class="top${newMonth ? ' first' : ''}">
-      <span>${label}</span>${manual ? icon('edit', 'change') : off ? icon('minus') : ''}
+      <span>${label}</span>${dayIcons(day)}
   </span>
   ${off ? '<span class="holiday">' + esc(off) + '</span>' : list.map((p) => personTag(p, planned)).join('')}
   ${missing ? `<span class="missing">${missing} ${missing === 1 ? 'fehlt' : 'fehlen'}</span>` : ''}</button>`;
@@ -266,8 +275,8 @@
                 heading('Offene Dienste', open.length, 'needs') +
                 open
                     .map(
-                        ({ d, list, planned, missing }) =>
-                            `<button data-action="date" data-date="${d}" class="line"><span class="flex1"><span class="name">${longDate(d)}</span><span class="desc">${list.length ? list.length + ' eingeteilt · ' + list.map((p) => dutyLabel(p, planned)).join(', ') : 'Niemand eingeteilt'}</span></span><span class="meta">${missing} ${missing === 1 ? 'fehlt' : 'fehlen'}</span>${icon('right')}</button>`,
+                        ({ d, list, planned, missing, ...flags }) =>
+                            `<button data-action="date" data-date="${d}" class="line"><span class="flex1"><span class="name">${longDate(d)} ${dayIcons(flags)}</span><span class="desc">${list.length ? list.length + ' eingeteilt · ' + list.map((p) => dutyLabel(p, planned)).join(', ') : 'Niemand eingeteilt'}</span></span><span class="meta">${missing} ${missing === 1 ? 'fehlt' : 'fehlen'}</span>${icon('right')}</button>`,
                     )
                     .join('');
         } else if (!days.length) {
@@ -277,7 +286,8 @@
         } else {
             body =
                 heading(range, weeks + ' Wochen') +
-                `<div class="calendar ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}">` +
+                `<div class="calendar ${columns.length > 5 ? 'scrollable' : ''}" style="--columns:${columns.length}"
+                    ${columns.length > 5 ? 'tabindex="0" role="region" aria-label="Dienstplan, seitlich verschiebbar"' : ''}>` +
                 columns.map((i) => '<div class="weekday">' + weekdays[i].slice(0, 2) + '</div>').join('') +
                 days
                     .map((day, i) => cell(day, i > 0 && day.d.slice(0, 7) !== days[i - 1].d.slice(0, 7)))
@@ -291,9 +301,9 @@
             '</div>' +
             (onlyOpen
                 ? ''
-                : `<div class="key"><span><i class="swatch"></i>Besetzt</span><span><i class="swatch open"></i>Offen</span><span><i class="swatch off"></i>Kein Bus</span><span>${icon('edit')}Geändert</span><span>${icon('swap', 'coverIcon')}Vertretung</span></div>`) +
+                : `<div class="key"><span><i class="swatch"></i>Besetzt</span><span><i class="swatch open"></i>Offen</span><span><i class="swatch off"></i>Kein Bus</span><span><i class="swatch cancelled"></i>Abgesagt</span><span>${icon('edit')}Geändert</span><span>${icon('note')}Notiz</span><span>${icon('swap', 'coverIcon')}Vertretung</span></div>`) +
             `<button class="wide outline" data-action="more">${icon('plus')}Weitere Woche laden</button>
- <p class="note">Tippe auf einen Tag, um die Einteilung zu ändern.</p>`
+ <p class="note">Tippe auf einen Tag für Begleiter, Bus und Notizen.</p>`
         );
     }
 
@@ -349,7 +359,29 @@
     function draw() {
         for (const button of root.querySelectorAll('[data-key]'))
             button.setAttribute('aria-pressed', String(button.dataset.key === tab));
+        const offset = $('.calendar')?.scrollLeft;
         $('#panel').innerHTML = tab === 'plan' ? roster() : peopleTab();
+        const grid = $('.calendar.scrollable');
+        if (grid) {
+            grid.scrollLeft = offset || 0;
+            if (grid.offsetHeight === grid.clientHeight) showScrollPosition(grid);
+        }
+    }
+
+    // Mobile Browser blenden die native Scrollleiste außerhalb der Wischbewegung aus.
+    function showScrollPosition(grid) {
+        const track = document.createElement('div');
+        track.className = 'scrollTrack';
+        track.setAttribute('aria-hidden', 'true');
+        const thumb = document.createElement('span');
+        track.append(thumb);
+        grid.before(track);
+        function update() {
+            thumb.style.width = (100 * grid.clientWidth / grid.scrollWidth) + '%';
+            thumb.style.transform = `translateX(${100 * grid.scrollLeft / grid.clientWidth}%)`;
+        }
+        grid.addEventListener('scroll', update, { passive: true });
+        update();
     }
 
     function show(title, html, action, submit = 'Speichern', danger = false) {
@@ -374,17 +406,60 @@
         show(title, `<p>${body}</p>`, action, ok, true);
     }
 
-    function editDay(d) {
+    const dayModal = $('#reasonModal');
+    // Sonderfahrten außerhalb des Fahrplans werden im großen Kalender angelegt.
+    function setBusAction(date, active, reasonType) {
+        $('#changeStatus').hidden = !active && reasonType !== 'MANUAL_OVERRIDE' &&
+            !activeDays.includes(keys[weekday(date)]);
+    }
+    const openDay = createDayEditor((cell, day, statusChange) => {
+        if (statusChange) {
+            // Nach einer Zu- oder Absage die tatsächliche Besetzung neu laden.
+            $('#dayTabs').hidden = true;
+            setBusAction(day.date, day.is_active, day.reason_type);
+            dayModal.addEventListener('hidden.bs.modal', () => load(), { once: true });
+        } else {
+            rosterDays.find((item) => item.date === day.date).note = day.note;
+            $('#busTab i').hidden = !day.note;
+            draw();
+            return $(`[data-date="${day.date}"]`);
+        }
+    });
+
+    function selectDayPanel(duty) {
+        $('#dutyTab').setAttribute('aria-pressed', String(duty));
+        $('#busTab').setAttribute('aria-pressed', String(!duty));
+        $('#dutyBody').hidden = $('#dutyFooter').hidden = !duty;
+        $('#busBody').hidden = $('#busFooter').hidden = duty;
+        dayModal.setAttribute('aria-describedby', duty ? 'status' : 'dayStatus');
+    }
+    $('#dutyTab').onclick = () => selectDayPanel(true);
+    $('#busTab').onclick = () => selectDayPanel(false);
+    dayModal.addEventListener('hide.bs.modal', (event) => {
+        if (busy) event.preventDefault();
+    });
+
+    function editDay(cell) {
+        const d = cell.dataset.date;
         const day = rosterDays.find((item) => item.date === d);
         const { list, manual, planned, off } = service(day);
-        if (off) return show(longDate(d), '<b>Kein Walking Bus</b><p class="help">' + esc(off) + '</p>');
-        if (d < today)
-            return show(
-                longDate(d),
-                '<p>Vergangene Dienste sind schreibgeschützt.</p><p class="help">' +
-                    (list.map((p) => dutyLabel(p, planned)).join(', ') || 'Niemand eingeteilt') +
-                    '</p>',
-            );
+        if (d < today) {
+            const info = off ? esc(off) : list.map((p) => dutyLabel(p, planned)).join(', ') || 'Niemand eingeteilt';
+            return show(longDate(d), '<p>Vergangene Dienste sind schreibgeschützt.</p>' +
+                '<p class="help">' + info + '</p>' +
+                (day.note ? '<p class="help"><b>Notiz:</b> ' + esc(day.note) + '</p>' : ''));
+        }
+        setBusAction(d, day.isActive, day.reasonType);
+        $('#dayTabs').hidden = Boolean(off);
+        $('#busTab i').hidden = !day.note;
+        selectDayPanel(!off);
+        openDay(cell, {
+            date: d, is_active: day.isActive, reason_type: day.reasonType,
+            reason: day.reasonInfo?.reason || '', original_reason: day.originalReason, note: day.note,
+        });
+        if (off) return;
+        $('#dutyBody').scrollTop = 0;
+        $('#dutyError').textContent = '';
         const chosen = new Set(list.map((p) => p.id));
         const rows = people.map((person) => {
             const tag = planned.has(person.id)
@@ -413,29 +488,21 @@
             $('#restore').disabled =
                 chosen.size === planned.size && [...planned].every((id) => chosen.has(id));
         };
-        show(
-            longDate(d),
-            `<div id="status"></div><p class="sm">Änderungen gelten nur für diesen Tag.</p>
-             <div class="mt-2">${rows.join('') || '<p>Lege zuerst einen Begleiter an.</p>'}</div>`,
-            () => {
-                const restored = manual && $('#restore').disabled;
-                save(
-                    '/api/companions/roster/' + d,
-                    'PUT',
-                    { ids: [...chosen], previousIds: list.map((p) => p.id), plannedIds: [...planned] },
-                    restored ? 'Regelplan wiederhergestellt' : 'Einteilung für ' + fmt(d) + ' gespeichert',
-                );
-            },
-        );
-        for (const el of form.querySelectorAll('input'))
+        $('#dutyPeople').innerHTML = rows.join('') || '<p>Lege zuerst einen Begleiter an.</p>';
+        $('#saveDuty').onclick = () => {
+            const restored = manual && $('#restore').disabled;
+            save(
+                '/api/companions/roster/' + d,
+                'PUT',
+                { ids: [...chosen], previousIds: list.map((p) => p.id), plannedIds: [...planned] },
+                restored ? 'Regelplan wiederhergestellt' : 'Einteilung für ' + fmt(d) + ' gespeichert',
+            );
+        };
+        for (const el of $('#dutyPeople').querySelectorAll('input'))
             el.onchange = () => {
                 el.checked ? chosen.add(+el.value) : chosen.delete(+el.value);
                 fill();
             };
-        $('.bottom').insertAdjacentHTML(
-            'afterbegin',
-            `<button id="restore" type="button" class="restore">${icon('reset')}Regelplan wiederherstellen</button>`,
-        );
         $('#restore').onclick = () => {
             chosen.clear();
             for (const id of planned) chosen.add(id);
@@ -616,7 +683,7 @@
                 load();
                 break;
             case 'date':
-                editDay(b.dataset.date);
+                editDay(b);
                 break;
             case 'person':
                 editPerson(+b.dataset.id);
@@ -646,7 +713,7 @@
         if (busy) e.preventDefault();
     });
     window.addEventListener('pageshow', (event) => {
-        if (event.persisted && !dialog.open) load();
+        if (event.persisted && !dialog.open && !dayModal.classList.contains('show')) load();
     });
     load().finally(globalThis.revealMenuPage);
 })();

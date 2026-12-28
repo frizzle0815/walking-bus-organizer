@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block page_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/day-editor.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/calendar.css') }}">
 {% endblock %}
 
@@ -22,66 +23,6 @@
     </button>
 </div>
 
-<div class="modal fade" id="reasonModal" tabindex="-1" aria-labelledby="modalTitle" aria-describedby="dayStatus" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <i class="fas fa-calendar-days" aria-hidden="true"></i>
-                <h2 id="modalTitle"></h2>
-                <button type="button" data-bs-dismiss="modal" aria-label="Schließen">
-                    <i class="fas fa-xmark" aria-hidden="true"></i>
-                </button>
-            </div>
-            <div class="modal-body">
-                <div id="dayStatus">
-                    <i class="fas fa-bus-simple" aria-hidden="true"></i>
-                    <div>
-                        <strong id="statusText"></strong>
-                        <div id="currentReason"></div>
-                    </div>
-                </div>
-
-                <div id="noteEditor">
-                    <button type="button" id="changeStatus">
-                        <i class="fas" aria-hidden="true"></i>
-                        <span></span>
-                        <i class="fas fa-chevron-right ms-auto" aria-hidden="true"></i>
-                    </button>
-                    <div class="field-title">
-                        <label for="noteInput">Notiz für alle</label>
-                        <span id="noteCount"></span>
-                    </div>
-                    <textarea id="noteInput" rows="3" maxlength="200"
-                              placeholder="Was sollen die Familien wissen?"></textarea>
-                    <button type="button" id="removeNote">
-                        <i class="fas fa-trash-can" aria-hidden="true"></i> Notiz löschen
-                    </button>
-                </div>
-
-                <div id="statusEditor" hidden>
-                    <div id="reasonField">
-                        <div class="field-title">
-                            <label id="reasonLabel" for="reasonInput"></label>
-                            <span id="reasonCount"></span>
-                        </div>
-                        <textarea id="reasonInput" rows="3" maxlength="200" required></textarea>
-                    </div>
-                    <p id="restoreHint" hidden></p>
-                </div>
-                <p id="deletePrompt" hidden>Notiz für diesen Tag wirklich löschen?</p>
-                <div id="saveError" role="alert" hidden></div>
-                <div id="saveResult" role="status"></div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" id="cancelDay" data-bs-dismiss="modal">Schließen</button>
-                <button type="button" id="backToNote" hidden>Zurück</button>
-                <button type="button" id="saveNote" class="primary">Notiz speichern</button>
-                <button type="button" id="toggleWalkingBus" class="primary" hidden></button>
-                <button type="button" id="deleteNote" class="danger" hidden>Notiz löschen</button>
-            </div>
-        </div>
-    </div>
-</div>
-
+{% include '_day_editor.html' %}
 <script src="{{ url_for('static', filename='js/calendar.js') }}"></script>
 {% endblock %}

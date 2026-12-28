@@ -7,13 +7,12 @@ from flask import jsonify, render_template, request
 from .. import WEEKDAY_MAPPING, get_current_date, get_current_time
 from ..auth import require_auth
 from ..models import (
-    Companion, CompanionCustomSchedule, CompanionSchedule, SchoolHoliday, WalkingBus,
-    WalkingBusOverride, WalkingBusSchedule, db,
+    Companion, CompanionCustomSchedule, CompanionSchedule, WalkingBus, WalkingBusSchedule, db,
 )
 from ..services.cleanup_service import week_start
 
 from . import bp
-from .calendar import check_walking_bus_day, day_status
+from .calendar import calendar_days, check_walking_bus_day
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, valid_ids
 
 
@@ -260,24 +259,17 @@ def get_companion_schedule(year, month):
 
 def companion_schedule_days(bus_id, start, weeks):
     """Read the entire interval in batches, including exceptional bus days."""
-    end = start + timedelta(days=7 * weeks - 1)
-    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
-    companions, custom, assignments = companion_plans(bus_id, start, end)
-    overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
-                 .filter(WalkingBusOverride.date.between(start, end))}
-    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date <= end,
-                                          SchoolHoliday.end_date >= start).all()
+    end = start + timedelta(weeks=weeks)
+    calendar, schedule = calendar_days(bus_id, start, end)
+    companions, custom, assignments = companion_plans(bus_id, start, end - timedelta(days=1))
     days = []
-    for offset in range(7 * weeks):
-        date = start + timedelta(days=offset)
-        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
-        active, reason, kind = day_status(date, schedule, overrides.get(date), holiday)
-        reason = {'NO_SCHEDULE': 'Keine Planung', 'INACTIVE_WEEKDAY': 'Kein Bus',
-                  'WEEKEND': 'Wochenende'}.get(kind, reason)
+    for day in calendar:
+        date, active, kind = day['date'], day['is_active'], day['reason_type']
         planned = regular_ids(date, companions, custom) if active else set()
         days.append(dict(
             date=date.isoformat(), weekday=date.strftime('%A'), isActive=active, reasonType=kind,
-            reasonInfo=None if active else dict(reason=reason, reasonType=kind),
+            reasonInfo=dict(reason=day['reason'], reasonType=kind) if day['reason'] else None,
+            originalReason=day['original_reason'], note=day['note'],
             plannedIds=sorted(planned),
             companions=scheduled_companions(date, companions, custom, assignments, planned) if active else []
         ))

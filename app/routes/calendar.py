@@ -10,7 +10,7 @@ from ..models import DailyNote, SchoolHoliday, WalkingBusOverride, WalkingBusSch
 from ..services.holiday_service import HolidayService
 
 from . import bp
-from .common import commit_bus_change, get_current_walking_bus_id
+from .common import commit_bus_change, get_current_walking_bus_id, lock_roster
 
 
 @bp.route("/calendar")
@@ -113,6 +113,26 @@ def calendar_status(base, override):
     return dict(is_active=active, reason=reason, reason_type=kind, original_reason=None)
 
 
+def calendar_days(bus_id, start, end):
+    """Kalender und Dienstplan lesen denselben Zeitraum bis exklusiv end."""
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
+    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date < end,
+                                          SchoolHoliday.end_date >= start).all()
+    overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
+                 .filter(WalkingBusOverride.date >= start, WalkingBusOverride.date < end)}
+    notes = {n.date: n.note for n in DailyNote.query.filter_by(walking_bus_id=bus_id)
+             .filter(DailyNote.date >= start, DailyNote.date < end)}
+
+    days = []
+    for offset in range((end - start).days):
+        date = start + timedelta(days=offset)
+        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
+        base = base_day_status(date, schedule, holiday, True)
+        days.append(dict(date=date, note=notes.get(date),
+                         **calendar_status(base, overrides.get(date))))
+    return days, schedule
+
+
 @bp.route('/api/calendar/months/<int:year>/<int:month>/<int:count>')
 @require_auth
 def get_calendar_months(year, month, count):
@@ -127,21 +147,9 @@ def get_calendar_months(year, month, count):
         return jsonify(error="Ungültiger Kalenderzeitraum"), 400
 
     bus_id = get_current_walking_bus_id()
-    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
-    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date < end,
-                                          SchoolHoliday.end_date >= start).all()
-    overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
-                 .filter(WalkingBusOverride.date >= start, WalkingBusOverride.date < end)}
-    notes = {n.date: n.note for n in DailyNote.query.filter_by(walking_bus_id=bus_id)
-             .filter(DailyNote.date >= start, DailyNote.date < end)}
-
-    days = []
-    for offset in range((end - start).days):
-        date = start + timedelta(days=offset)
-        holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
-        base = base_day_status(date, schedule, holiday, True)
-        days.append(dict(date=date.isoformat(), note=notes.get(date),
-                         **calendar_status(base, overrides.get(date))))
+    days, _ = calendar_days(bus_id, start, end)
+    for day in days:
+        day['date'] = day['date'].isoformat()
     response = jsonify(days)
     if count == 1:
         # Einzelne Folgemonate können außerhalb des letzten Ferienabrufs liegen.
@@ -159,8 +167,12 @@ def toggle_walking_bus_override():
     date = datetime.strptime(data['date'], '%Y-%m-%d').date()
     if date < get_current_date():
         return jsonify(error="Vergangene Tage können nicht mehr geändert werden"), 409
+    lock_roster(walking_bus_id)
     base = check_walking_bus_day_base(date, include_reason=True, walking_bus_id=walking_bus_id)
     override = WalkingBusOverride.query.filter_by(date=date, walking_bus_id=walking_bus_id).first()
+    # Eine zweite Absage aus einer älteren Ansicht darf die erste nicht zurücknehmen.
+    if 'previous' in data and data['previous'] != calendar_status(base, override):
+        return jsonify(error="Der Fahrplan wurde inzwischen geändert. Bitte neu laden."), 409
     if override:
         db.session.delete(override)
         override = None
@@ -187,11 +199,14 @@ def update_daily_note():
         return jsonify(error="Vergangene Tage können nicht mehr geändert werden"), 409
     note = data.get('note', '').strip()
 
+    lock_roster(walking_bus_id)
     daily_note = DailyNote.query.filter_by(
         date=date,
         walking_bus_id=walking_bus_id
     ).first()
 
+    if 'previous' in data and data['previous'] != (daily_note.note if daily_note else None):
+        return jsonify(error="Die Notiz wurde inzwischen geändert. Bitte neu laden."), 409
     if note:
         if daily_note:
             daily_note.note = note
