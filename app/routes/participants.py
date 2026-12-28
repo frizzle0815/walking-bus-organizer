@@ -56,6 +56,9 @@ def update_participants_order():
     after = [pid for change in changes for pid in change['after']]
     if len(after) != len(people) or set(after) != people.keys():
         return jsonify(error="Unvollständige Teilnehmerliste"), 400
+    # Nur beim Löschen einer Station dürfen Kinder in die Auffanggruppe wechseln.
+    if None in groups and not set(groups[None]['after']).issubset(current[None]):
+        return jsonify(error="Bitte eine Station auswählen."), 400
 
     for station_id, change in groups.items():
         for position, pid in enumerate(change['after']):
@@ -150,13 +153,11 @@ def update_participant(participant_id):
         return jsonify(error="Die Station wurde inzwischen geändert."), 409
 
     # A single participant can also change stations without a full reorder.
-    destination = participant.station_id
-    if 'station_id' in data and data['station_id'] is None:
-        destination = None
-    elif 'station_id' in data:
-        if type(data['station_id']) is not int:
-            return jsonify(error="Ungültige Station"), 400
-        destination = Station.query.filter_by(id=data['station_id'], walking_bus_id=bus_id).first_or_404().id
+    destination = data.get('station_id', participant.station_id)
+    if type(destination) is not int:
+        return jsonify(error="Bitte eine Station auswählen."), 400
+    if destination != participant.station_id:
+        Station.query.filter_by(id=destination, walking_bus_id=bus_id).first_or_404()
     if 'position' in data:
         position = data['position']
         if type(position) is not int or position < 0:

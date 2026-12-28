@@ -259,9 +259,10 @@
         const name = `<label>Name<input id="name" autocomplete="off" maxlength="100" required pattern=".*\\S.*" value="${esc(item?.name || '')}"></label>`;
         let fields;
         if (person) {
-            const destinations = p ? [unassigned, ...stops] : stops;
-            fields = `<label>Station<select id="dest">
- ${destinations.map((t) => `<option value="${t.id}" ${t === s ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+            const prompt = stops.length ? 'Bitte Station wählen' : 'Bitte zuerst eine Station anlegen';
+            fields = `<label>Station<select id="dest" required ${stops.length ? '' : 'disabled'}>
+ ${s === unassigned ? `<option value="" disabled selected hidden>${prompt}</option>` : ''}
+ ${stops.map((t) => `<option value="${t.id}" ${t === s ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
  </select></label><p class="sm smallHint" id="move" hidden>Wird an der neuen Station unten angefügt.</p>
  <fieldset><legend>Regelmäßige Teilnahme</legend><div class="days">
  ${day.map((d, i) => `<button type="button" class="day" data-day="${i}" aria-pressed="${days[i] && week[i].on}" ${!week[i].on ? 'disabled' : ''}>${d}</button>`).join('')}
@@ -290,10 +291,9 @@
                 if (!item || name !== item.name) data.name = name;
                 if (person) {
                     const destination = Number($('#dest').value);
-                    if (!p || s.id !== destination) {
-                        data.station_id = destination || null;
-                        if (p) data.previous_station_id = s.id || null;
-                    }
+                    if (!destination) return;
+                    if (!p || s.id !== destination) data.station_id = destination;
+                    if (p) data.previous_station_id = s.id || null;
                     keys.forEach((key, i) => {
                         if (!p || days[i] !== p.days[i]) data[key] = days[i];
                     });
@@ -311,9 +311,12 @@
             }
         );
         if (person) {
-            $('#dest').onchange = () => {
-                $('#move').hidden = Number($('#dest').value) === s.id || $('#dest').value === '0';
+            const dest = $('#dest');
+            dest.onchange = () => {
+                $('form .primary').disabled = !dest.value;
+                $('#move').hidden = !dest.value || Number(dest.value) === s.id;
             };
+            dest.onchange();
             $('.days').onclick = (e) => {
                 const b = e.target.closest('button');
                 if (!b) return;

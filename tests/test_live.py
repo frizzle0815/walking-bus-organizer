@@ -356,6 +356,34 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(people[74], [202, 203, new.json['id']])
         self.assertEqual(people[75], [204, 201])
 
+    def test_unassigned_is_not_a_manual_destination(self):
+        self.setup_order_stations()
+        url = '/api/participants'
+        self.assertEqual(self.client.post(url, json=dict(name='Anna', station_id=None)).status_code, 400)
+        self.assertEqual(self.client.put(url + '/204', json=dict(station_id=None)).status_code, 400)
+        swap = [dict(id=75, before=[204], after=[205]),
+                dict(id=None, before=[205], after=[204])]
+        self.assertEqual(self.client.put(url + '/order', json=swap).status_code, 400)
+        self.assertEqual(db.session.get(Participant, 204).station_id, 75)
+        self.assertIsNone(db.session.get(Participant, 205).station_id)
+
+    def test_station_deletion_preserves_children_for_reassignment(self):
+        self.setup_order_stations()
+        self.assertEqual(self.client.delete('/api/stations/74').status_code, 200)
+
+        def ids():
+            return {s['id']: [p['id'] for p in s['participants']]
+                    for s in self.client.get('/api/stations?admin=1').json}
+
+        self.assertCountEqual(ids()['unassigned'], [201, 202, 203, 205])
+        url = '/api/participants/201'
+        self.assertEqual(self.client.put(url, json=dict(name='Zoe')).status_code, 400)
+        data = dict(station_id=75, previous_station_id=None)
+        self.assertEqual(self.client.put(url, json=data).status_code, 200)
+        result = ids()
+        self.assertEqual(result[75], [204, 201])
+        self.assertCountEqual(result['unassigned'], [202, 203, 205])
+
     def test_participant_order(self):
         self.setup_order_stations()
         def ids(stations):
