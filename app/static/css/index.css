@@ -61,6 +61,11 @@
     body .app-bar .navbar-brand { font-size: 1.125rem; font-weight: 735; letter-spacing: -.035em; }
     .app-bar .navbar-brand { margin-right: auto; }
     .app-bar .menu-trigger { margin-left: 10px; }
+    .app-bar .app-status {
+        position: absolute;
+        left: 50%;
+        transform: translateX(-50%);
+    }
     .app-bar #notification-status { color: var(--route-muted); }
     .app-bar .connection-indicator.connected { color: #20bd77; }
 

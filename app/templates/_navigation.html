@@ -7,7 +7,8 @@
 
 <header class="app-bar fixed-top">
     <a class="navbar-brand" href="{{ url_for('main.index') }}">Walking Bus</a>
-    <div class="d-flex align-items-center gap-2">
+    {% if request.endpoint == 'main.index' %}
+    <div class="app-status d-flex align-items-center gap-2">
         <div id="connection-status">
             <i class="fas fa-circle connection-indicator"></i>
         </div>
@@ -17,8 +18,9 @@
                 <path class="bell-slash" d="M3 3l18 18"/>
             </svg>
         </a>
-        <div id="current-time" class="fw-bold"></div>
     </div>
+    <div id="current-time" class="fw-bold"></div>
+    {% endif %}
     <button class="menu-trigger" type="button" data-bs-toggle="offcanvas" data-bs-target="#app-menu"
             aria-controls="app-menu" aria-haspopup="dialog" aria-label="Menü öffnen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h15M3 12h18M10 18h11"/></svg>

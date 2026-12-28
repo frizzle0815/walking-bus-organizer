@@ -60,6 +60,8 @@ class PageAssets(unittest.TestCase):
                 self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths)
                 self.assertEqual(re.findall(r'href="([^"]+)" aria-current="page"', menu), [path])
                 self.assertEqual('id="fontSizeSlider"' in html, path == '/')
+                for element in ('connection-status', 'notification-status', 'current-time'):
+                    self.assertEqual(f'id="{element}"' in html, path == '/')
                 self.assertIn('id="darkModeToggle"', html)
                 self.assertIn('id="install-app" hidden', html)
 
