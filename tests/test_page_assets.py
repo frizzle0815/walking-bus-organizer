@@ -57,7 +57,7 @@ class PageAssets(unittest.TestCase):
             with self.subTest(path=path), self.app.test_request_context(path):
                 html = render_template('base.html')
                 menu = html.split('<nav aria-label="Hauptmenü">')[1].split('</nav>')[0]
-                self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths)
+                self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths + ['/#anleitung'])
                 self.assertEqual(re.findall(r'href="([^"]+)" aria-current="page"', menu), [path])
                 self.assertEqual('id="fontSizeSlider"' in html, path == '/')
                 for element in ('connection-status', 'notification-status', 'current-time'):

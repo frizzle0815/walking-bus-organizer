@@ -25,6 +25,28 @@
     <div id="stations"></div>
 </div>
 
+<dialog id="guide" aria-labelledby="guide-title" aria-describedby="guide-hint">
+    <header>
+        <h2 id="guide-title">Anleitung</h2>
+        <span id="guide-progress"></span>
+        <button type="button" id="guide-close" aria-label="Anleitung schließen">
+            <i class="fas fa-xmark" aria-hidden="true"></i>
+        </button>
+    </header>
+    <div class="guide-body">
+        <p id="guide-hint">Hier übst du, ohne etwas zu speichern.</p>
+        <ul class="list-group" id="guide-example"></ul>
+        <div aria-live="polite" aria-atomic="true">
+            <h3 id="guide-heading"></h3>
+            <p id="guide-instruction"></p>
+        </div>
+        <footer>
+            <button type="button" id="guide-back">Zurück</button>
+            <button type="button" id="guide-next">Weiter</button>
+        </footer>
+    </div>
+</dialog>
+
 <!-- Calendar Modal -->
 <div id="calendarModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="calendar-name">
     <div class="modal-content">

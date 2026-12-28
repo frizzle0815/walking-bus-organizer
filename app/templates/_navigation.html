@@ -57,6 +57,12 @@
             {% call entry('main.share', 'Login-Link', 'App-Zugang teilen') %}
                 <path d="M10 13.5a4.5 4.5 0 0 0 6.6.1l3.2-3.2a4.5 4.5 0 1 0-6.3-6.3l-1.6 1.6M14 10.5a4.5 4.5 0 0 0-6.6-.1l-3.2 3.2a4.5 4.5 0 1 0 6.3 6.3l1.6-1.6"/>
             {% endcall %}
+            <a id="open-guide" href="{{ url_for('main.index', _anchor='anleitung') }}" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/>
+                </svg>
+                <span>Anleitung<small>Teilnahme und Ankunft üben</small></span>
+            </a>
         </nav>
 
         <button type="button" id="install-app" hidden>

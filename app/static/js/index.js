@@ -134,7 +134,7 @@ function updateRowLock(row) {
 
 function updateLocks(participantId) {
     if (participantId === undefined) {
-        document.querySelectorAll('.participant-item').forEach(updateRowLock);
+        document.querySelectorAll('#stations .participant-item').forEach(updateRowLock);
     } else {
         const row = document.querySelector(`.participant-item[data-participant-id="${participantId}"]`);
         if (row) updateRowLock(row);
@@ -260,6 +260,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => { retryLoad.disabled = false; }, 1500);
     };
     live.start();
+    setupGuide();
 });
 
 function selectDay(date) {
@@ -462,7 +463,7 @@ function calculateParticipantStatusState(participantId, dailyStatus) {
 
 
 // UI Updates für einzelnen Participant
-function updateParticipantStatusUI(participantElement, state) {
+function updateParticipantStatusUI(participantElement, state, today = isCurrentDay(globalDailyStatus.currentDate)) {
 
     const icon = participantElement.querySelector('.traffic-light');
     const button = participantElement.querySelector('.status-button');
@@ -471,7 +472,7 @@ function updateParticipantStatusUI(participantElement, state) {
     const registered = present || state === PARTICIPANT_STATES.ACTIVE;
     button.setAttribute('aria-label', `${arrival.textContent} ${registered ? 'abmelden' : 'anmelden'}`);
     arrival.setAttribute('aria-pressed', present);
-    arrival.title = registered && isCurrentDay(globalDailyStatus.currentDate)
+    arrival.title = registered && today
         ? (present ? 'Ankunft zurücknehmen' : 'Ankunft bestätigen') : arrival.textContent;
     if (!present) participantElement.classList.remove('arrival-confirmed');
     icon.className = present ? 'fas fa-check traffic-light icon-attending' : 'traffic-light';
@@ -614,7 +615,7 @@ function updateStationStats(stationId) {
 
 
 function updateTotalStats() {
-    const allParticipants = document.querySelectorAll('.participant-item');
+    const allParticipants = document.querySelectorAll('#stations .participant-item');
     const totalParticipants = allParticipants.length;
     const activeParticipants = Array.from(allParticipants)
         .filter(p => p.classList.contains('participant-status-active') || p.classList.contains('participant-status-attending')).length;
@@ -757,7 +758,8 @@ function render_stationHeader(station, dailyStatus) {
 }
 
 
-function render_participantItem(participant, dailyStatus) {
+// Die Anleitung bekommt dieselbe Zeile, aber keine Teilnehmer-ID und keine Live-Aktionen.
+function createParticipantRow(name) {
     const item = document.createElement('li');
     item.classList.add(
         'list-group-item',
@@ -766,12 +768,10 @@ function render_participantItem(participant, dailyStatus) {
         'align-items-center',
         'participant-item'
     );
-    item.dataset.participantId = participant.id;
 
     // Name with icon
     const nameSpan = document.createElement('button');
     nameSpan.type = 'button';
-    nameSpan.onclick = () => toggleAttendance(participant.id);
     nameSpan.className = 'participant-name';
 
     const icon = document.createElement('i');
@@ -779,7 +779,7 @@ function render_participantItem(participant, dailyStatus) {
     nameSpan.appendChild(icon);
     const label = document.createElement('span');
     label.className = 'text-truncate';
-    label.textContent = participant.name;
+    label.textContent = name;
     nameSpan.appendChild(label);
 
     // Buttons container
@@ -789,24 +789,18 @@ function render_participantItem(participant, dailyStatus) {
     // Status button
     const statusButton = document.createElement('button');
     statusButton.classList.add('btn', 'btn-sm', 'rounded-pill', 'status-button');
-    statusButton.onclick = (e) => {
-        e.preventDefault();
-        toggleParticipation(participant.id);
-    };
+    statusButton.type = 'button';
 
     // Calendar button
     const calendarButton = document.createElement('button');
     calendarButton.classList.add('calendar-btn');
-    calendarButton.setAttribute('aria-label', `Kalender für ${participant.name}`);
+    calendarButton.setAttribute('aria-label', `Kalender für ${name}`);
     calendarButton.innerHTML = `
         <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="5" width="18" height="16" rx="3"/>
             <path d="M7.5 3v4m9-4v4M3 10h18m-13 4h.2m3.8 0h.2m3.8 0h.2M8 17.5h.2m3.8 0h.2"/>
         </svg>`;
-    calendarButton.onclick = (e) => {
-        e.stopPropagation();
-        openCalendar(participant.id);
-    };
+    calendarButton.type = 'button';
 
     buttonContainer.appendChild(statusButton);
     buttonContainer.appendChild(calendarButton);
@@ -814,7 +808,19 @@ function render_participantItem(participant, dailyStatus) {
     item.appendChild(nameSpan);
     item.appendChild(buttonContainer);
 
-    // Apply initial status
+    return {item, arrival: nameSpan, status: statusButton, calendar: calendarButton};
+}
+
+function render_participantItem(participant, dailyStatus) {
+    const {item, arrival, status, calendar} = createParticipantRow(participant.name);
+    item.dataset.participantId = participant.id;
+    arrival.onclick = () => toggleAttendance(participant.id);
+    status.onclick = () => toggleParticipation(participant.id);
+    calendar.onclick = (event) => {
+        event.stopPropagation();
+        openCalendar(participant.id);
+    };
+
     const state = calculateParticipantStatusState(participant.id, dailyStatus);
     updateParticipantStatusUI(item, state);
 
@@ -1213,5 +1219,82 @@ async function updateWeatherDisplay() {
         renderWeather(document.querySelector('.summary-header'), forecast?.data, globalDailyStatus.currentDate);
     } catch (error) {
         console.error('[WEATHER] Error:', error);
+    }
+}
+
+function setupGuide() {
+    const guide = document.getElementById('guide');
+    const menu = document.getElementById('app-menu');
+    const back = document.getElementById('guide-back');
+    const next = document.getElementById('guide-next');
+    const steps = [
+        {
+            state: PARTICIPANT_STATES.ACTIVE,
+            title: 'Grün heißt angemeldet',
+            text: 'Mia läuft am ausgewählten Tag mit. Tippe auf den Haken rechts, um sie abzumelden.'
+        },
+        {
+            state: PARTICIPANT_STATES.INACTIVE,
+            title: 'Rot heißt abgemeldet',
+            text: 'Mia läuft nicht mit. Tippe auf das Kreuz rechts, um sie wieder anzumelden.'
+        },
+        {
+            state: PARTICIPANT_STATES.ACTIVE,
+            title: 'Ankunft bestätigen',
+            text: 'Als Begleiter tippst du auf das Männchen oder den Namen, sobald Mia da ist. Das geht nur für heute.'
+        },
+        {
+            state: PARTICIPANT_STATES.ATTENDING,
+            title: 'Blau heißt angekommen',
+            text: 'Der blaue Haken und der Rahmen zeigen, dass Mia da ist. Ein weiterer Tipp auf ihren Namen macht das rückgängig.'
+        }
+    ];
+    let step;
+    const {item, arrival, status, calendar} = createParticipantRow('Mia');
+    calendar.disabled = true;
+    status.onclick = () => showStep(step + 1);
+    arrival.onclick = () => showStep(step === 2 ? 3 : 2);
+
+    function showStep(index) {
+        step = index;
+        const {state, title, text} = steps[index];
+        const done = index === steps.length - 1;
+        updateParticipantStatusUI(item, state, true);
+        item.classList.toggle('arrival-confirmed', done);
+        status.disabled = index >= 2;
+        arrival.disabled = !status.disabled;
+        arrival.setAttribute('aria-label', done ? 'Mias Ankunft zurücknehmen' : 'Mias Ankunft bestätigen');
+        document.getElementById('guide-progress').textContent = (index + 1) + ' von ' + steps.length;
+        document.getElementById('guide-heading').textContent = title;
+        document.getElementById('guide-instruction').textContent = text;
+        back.disabled = index === 0;
+        next.textContent = done ? 'Fertig' : 'Weiter';
+        if (guide.open) (done ? next : status.disabled ? arrival : status).focus({preventScroll: true});
+    }
+
+    function start() {
+        if (guide.open) return;
+        document.getElementById('guide-example').replaceChildren(item);
+        showStep(0);
+        guide.showModal();
+    }
+
+    document.getElementById('guide-close').onclick = () => guide.close();
+    back.onclick = () => showStep(step - 1);
+    next.onclick = () => step === steps.length - 1 ? guide.close() : showStep(step + 1);
+    guide.addEventListener('close', () => {
+        item.remove();
+        document.querySelector('.menu-trigger').focus({preventScroll: true});
+    });
+    document.getElementById('open-guide').addEventListener('click', event => {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        menu.addEventListener('hidden.bs.offcanvas', start, {once: true});
+        bootstrap.Offcanvas.getInstance(menu).hide();
+    });
+    // Von einer Unterseite aus nur beim angeforderten Aufruf starten.
+    if (location.hash === '#anleitung') {
+        history.replaceState(history.state, '', location.pathname + location.search);
+        start();
     }
 }
