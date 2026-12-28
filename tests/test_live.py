@@ -81,6 +81,14 @@ class LiveTests(unittest.TestCase):
         with patch.dict(os.environ, WALKING_BUSES=''):
             self.assertNotIn('id="loginForm"', self.client.get('/login').text)
 
+    def test_pwa_start_shows_the_login_landscape_without_menu(self):
+        response = self.client.get('/pwa-login/Example123')
+        self.assertTrue(response.cache_control.no_store)
+        self.assertIn('class="login-bus"', response.text)
+        self.assertIn('js/pwa-login.js', response.text)
+        self.assertNotIn('id="app-menu"', response.text)
+        self.assertNotIn('id="install-hint"', response.text)
+
     def test_login_pages_use_the_menu_version_without_navigation(self):
         from app.routes import app_cache
         with patch.object(app_cache, 'APP_VERSION', 'v1.07b'):

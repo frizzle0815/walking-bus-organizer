@@ -1,3 +1,6 @@
+/* PWACompat zeichnet damit den App-Namen auf das iOS-Startbild. */
+link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; }
+
     body {
         padding-top: 40px;
     }

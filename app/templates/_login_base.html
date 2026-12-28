@@ -10,9 +10,11 @@
         {% include '_login_bus.html' %}
         <h1>Walking Bus</h1>
     </header>
+    {% block access_panel %}
     <section class="access-card">
         {% block access %}{% endblock %}
     </section>
     {% include '_app_version.html' %}
+    {% endblock %}
 </main>
 {% endblock %}

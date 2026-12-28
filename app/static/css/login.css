@@ -120,3 +120,4 @@ body:has(#access) {
 #access .menu-version { margin-top: 12px; font-size: .81rem; }
 #link-loading .spinner-border { margin-right: 6px; color: var(--wb-blue); }
 #access [tabindex="-1"]:focus { outline: none; }
+#pwa-start { color: var(--wb-blue); }

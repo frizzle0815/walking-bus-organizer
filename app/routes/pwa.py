@@ -211,4 +211,4 @@ def pwa_login_route(token):
             return response
 
     # Initial page load
-    return render_template('pwa-login.html')
+    return render_template('pwa-login.html', hide_menu=True, title='Walking Bus')

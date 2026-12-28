@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import struct
 import tempfile
 import unittest
 from datetime import date, datetime
@@ -84,6 +85,21 @@ class PageAssets(unittest.TestCase):
         with patch.object(app_cache, 'APP_VERSION', 'v1.07b'):
             self.assertIn('v1.07b', client.get('/calendar').text)
             self.assertNotEqual(development, app_cache.build_version())
+
+    def test_pwa_launch_icons_and_token_url(self):
+        client = self.app.test_client()
+        manifest = client.get('/manifest?token=Example123').json
+        self.assertEqual(manifest['start_url'], '/pwa-login/Example123')
+        self.assertEqual(manifest['display'], 'standalone')
+        icons = manifest['icons']
+        self.assertEqual({(icon['sizes'], icon.get('purpose', 'any')) for icon in icons},
+                         {('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')})
+        for icon in icons:
+            with self.subTest(path=icon['src']), client.get(icon['src']) as response:
+                self.assertEqual(response.mimetype, 'image/png')
+                width, height = struct.unpack('>II', response.data[16:24])
+                self.assertEqual(icon['sizes'], f'{width}x{height}')
+        self.assertIn('rel="apple-touch-icon" href="/static/icons/walkbus-192.png"', client.get('/').text)
 
     def test_worker_preloads_only_generic_pages_and_versioned_assets(self):
         client = self.app.test_client()
