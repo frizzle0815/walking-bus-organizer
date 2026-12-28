@@ -119,27 +119,23 @@
         --bs-btn-border-color: var(--wb-red-accent);
     }
 
+#notification-status {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 36px;
+    color: var(--wb-muted);
+}
 .notification-indicator {
-    font-size: 0.7rem;
-    transition: all 0.3s ease;
-    position: relative;
-    top: -1px;
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.9;
 }
-
-.notification-indicator.disabled {
-    position: relative;
-}
-
-.notification-indicator.disabled:after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 140%;
-    height: 2px;
-    background: currentColor;
-    transform: translate(-50%, -50%) rotate(45deg);
-}
+.notification-indicator:not(.disabled) .bell-slash { display: none; }
 
 /* Kopfzeile und Seitenmenü */
 .app-bar {

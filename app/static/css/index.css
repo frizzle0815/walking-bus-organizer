@@ -26,12 +26,12 @@
         --route-muted: #526773;
         --route-border: #dce5eb;
         --route-subtle: #edf2f6;
-        --route-heading: #d9f1eb;
-        --route-edge: #aad8cc;
+        --route-heading: var(--card-bg);
+        --route-edge: var(--route-border);
         --route-marker: #096b63;
         --route-line: #8bcabb;
-        --ready-heading: #ddecff;
-        --ready-edge: #98bff7;
+        --ready-heading: #b8d9ff;
+        --ready-edge: #84b8f5;
         --route-gap: 13px;
         font-family: Inter, var(--bs-body-font-family);
         background-color: var(--route-bg);
@@ -43,12 +43,10 @@
         --route-muted: #b0c1ce;
         --route-border: #374958;
         --route-subtle: #2b3c4d;
-        --route-heading: #19463f;
-        --route-edge: #33695f;
         --route-marker: #87e8d5;
         --route-line: #41887a;
-        --ready-heading: #193c69;
-        --ready-edge: #438be6;
+        --ready-heading: #22528c;
+        --ready-edge: #579cee;
     }
 
     body > .container { padding-inline: 10px; }
@@ -189,9 +187,29 @@
         letter-spacing: -.015em;
         font-variant-numeric: tabular-nums;
         font-weight: 690;
-        background: var(--card-bg);
+        background: var(--route-subtle);
         color: var(--route-marker);
         border-radius: 8px;
+    }
+
+    .station-card[data-progress="ready"] .badge { background: var(--card-bg); }
+
+    .route-icon {
+        flex: none;
+        width: 1em;
+        height: 1em;
+        stroke: currentColor;
+        stroke-width: 1.9;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        fill: none;
+    }
+    .time-badge .route-icon { width: 1.1em; height: 1.1em; }
+    .time-badge.walking .route-clock,
+    .time-badge:not(.walking) .route-person { display: none; }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .time-badge.walking .route-person { animation: fa-beat-fade 1s ease-in-out infinite; }
     }
 
     .summary-header { padding-inline: 10px; }
@@ -199,18 +217,19 @@
     .summary-header h5 > span:first-child { flex: none; }
     .summary-header .badge {
         min-height: 26px;
-        background: var(--route-subtle);
         color: var(--route-ink);
     }
-    .summary-header .weather-icon { width: 36px; height: 36px; }
-    #weather-info { gap: 6px; color: var(--route-muted); font-weight: 580; }
-    #weather-info.info-badge span:first-child { color: var(--route-ink); font-weight: 680; }
-    #weather-info.info-badge::before {
-        content: "\f043";
-        color: var(--wb-blue);
-        font: var(--fa-font-solid);
-        font-size: .72rem;
+    .summary-header .route-icon { width: 14px; height: 14px; }
+    /* Die Prognose-SVGs haben viel transparenten Rand und sehr helle Wolken. */
+    .summary-header .weather-icon {
+        width: 46px;
+        height: 46px;
+        filter: brightness(.94) saturate(1.25) drop-shadow(0 1px 1px #577493) drop-shadow(0 0 .6px #6586a7);
     }
+    [data-bs-theme="dark"] .summary-header .weather-icon { filter: none; }
+    #weather-info { gap: 5px; color: var(--route-muted); font-weight: 580; }
+    #weather-info span:first-of-type { color: var(--route-ink); font-weight: 680; }
+    #weather-info .route-drop { color: var(--wb-blue); }
 
     .participants-list { padding: 5px; }
     .participant-item {
@@ -262,9 +281,11 @@
     }
 
     @media (prefers-reduced-motion: no-preference) {
-        .participant-status-attending.arrival-confirmed::before,
-        .station-header.station-completed::before {
+        .participant-status-attending.arrival-confirmed::before {
             animation: drawArrival .36s ease-out;
+        }
+        .station-header.station-completed::before {
+            animation: drawArrival .45s ease-in-out;
         }
     }
 
@@ -396,7 +417,6 @@
         color: var(--status-accent);
         font-size: calc(1rem * var(--base-scale));
     }
-    .traffic-light::before { font-size: .82em; }
     .traffic-light.icon-attending {
         color: white;
         background: #1262d6;
@@ -411,6 +431,7 @@
     }
 
     .status-button[aria-busy="true"] i,
+    .traffic-light[aria-busy="true"] .route-icon,
     .traffic-light[aria-busy="true"]::before {
         visibility: hidden;
     }
@@ -466,10 +487,7 @@
         font-size: .78rem;
     }
 
-    .companions-icon {
-        color: var(--wb-muted);
-        font-size: 0.9rem;
-    }
+    .companions-icon { display: flex; color: var(--wb-muted); font-size: 1rem; }
 
     .companions-list {
         display: flex;
@@ -591,9 +609,10 @@
     @media (max-width: 340px) {
         .compact-view .participant-name { font-size: .76em; letter-spacing: -.035em; }
         .compact-view .participant-name .traffic-light { font-size: calc(.83rem * var(--base-scale)); }
-        #weather-info.info-badge::before { display: none; }
-        .summary-header .weather-icon { width: 30px; }
-        .station-header h5 > .d-flex, #weather-info { gap: 4px; }
+        .summary-header .weather-icon { width: 39px; height: 39px; }
+        .summary-header .badge { font-size: .69rem; padding-inline: 4px; }
+        .summary-header .route-icon { width: 13px; height: 13px; }
+        .station-header h5 > .d-flex, #weather-info { gap: 3px; }
     }
 
     .week-container :is(.override-icon, .note-icon, .companions-warning-icon) {

@@ -10,6 +10,19 @@
         6: 'sunday'
     };
 
+// Gemeinsame Kontursymbole der Startseite.
+const dashboardIcons = {
+    group: '<circle cx="9" cy="8" r="3.3"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6.7V12l3.5 2"/>',
+    drop: '<path d="M12 2c-2 4-7 9-7 13a7 7 0 0 0 14 0c0-4-5-9-7-13Z"/>',
+    person: '<circle cx="13.8" cy="4" r="2" fill="currentColor"/><path d="m6 13 1.7-4L12 7l4 4 3 1M12 7l-2 7 4 2 1.5 5M10 14l-2 4-4 3" stroke-width="2.45"/>',
+    user: '<circle cx="12" cy="5" r="2.6" fill="currentColor"/><path d="M6 15v-4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4M10 11v10m4-10v10" stroke-width="2.5"/>',
+};
+
+function dashboardIcon(name) {
+    return `<svg class="route-icon route-${name}" viewBox="0 0 24 24" aria-hidden="true">${dashboardIcons[name]}</svg>`;
+}
+
 const PARTICIPANT_STATES = {
     ACTIVE: 'active',
     INACTIVE: 'inactive',
@@ -370,8 +383,9 @@ function displayCompanions(companions, minCompanions, showAttendance) {
     const companionsInfo = document.createElement('div');
     companionsInfo.className = 'companions-info';
 
-    const icon = document.createElement('i');
-    icon.className = 'fas fa-user-group companions-icon';
+    const icon = document.createElement('span');
+    icon.className = 'companions-icon';
+    icon.innerHTML = dashboardIcon('group');
 
     const companionsList = document.createElement('div');
     companionsList.className = 'companions-list';
@@ -483,6 +497,8 @@ function updateParticipantStatusUI(participantElement, state) {
     arrival.title = registered && isCurrentDay(globalDailyStatus.currentDate)
         ? (present ? 'Ankunft zurücknehmen' : 'Ankunft bestätigen') : arrival.textContent;
     if (!present) participantElement.classList.remove('arrival-confirmed');
+    icon.className = present ? 'fas fa-check traffic-light icon-attending' : 'traffic-light';
+    icon.innerHTML = present ? '' : dashboardIcon(registered ? 'person' : 'user');
 
     participantElement.classList.remove(
         'participant-status-active',
@@ -495,7 +511,6 @@ function updateParticipantStatusUI(participantElement, state) {
         case PARTICIPANT_STATES.ACTIVE:
         case PARTICIPANT_STATES.ATTENDING:
             participantElement.classList.add(present ? 'participant-status-attending' : 'participant-status-active');
-            icon.className = present ? 'fas fa-check traffic-light icon-attending' : 'fas fa-walking traffic-light icon-active';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-success';
             button.innerHTML = '<i class="fas fa-check"></i>';
             button.disabled = false;
@@ -503,7 +518,6 @@ function updateParticipantStatusUI(participantElement, state) {
 
         case PARTICIPANT_STATES.INACTIVE:
             participantElement.classList.add('participant-status-inactive');
-            icon.className = 'fas fa-person traffic-light icon-inactive';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-danger';
             button.innerHTML = '<i class="fas fa-times"></i>';
             button.disabled = false;
@@ -511,7 +525,6 @@ function updateParticipantStatusUI(participantElement, state) {
 
         case PARTICIPANT_STATES.DISABLED:
             participantElement.classList.add('participant-status-disabled');
-            icon.className = 'fas fa-person traffic-light icon-disabled';
             button.className = 'btn btn-sm rounded-pill status-button btn-outline-secondary';
             button.innerHTML = '<i class="fas fa-times"></i>';
             button.disabled = true;
@@ -644,36 +657,20 @@ function render_summaryCard(dailyStatus, statsTotal) {
     const header = document.createElement('div');
     header.classList.add('station-header', 'summary-header');
 
-    // Update validation to match the WeatherCalculation model structure
-    const hasValidWeather = dailyStatus.weather?.data?.icon &&
-                           dailyStatus.weather.data.pop !== undefined &&
-                           dailyStatus.weather.data.precipitation !== undefined;
-
     header.innerHTML = `
         <h5 class="d-flex justify-content-between align-items-center mb-0">
             <span>${formatServerDate(new Date(dailyStatus.currentDate))}</span>
             <div class="d-flex align-items-center">
-                ${hasValidWeather ? `
-                    <img src="/static/icons/weather/${dailyStatus.weather.data.icon}.svg"
-                         alt=""
-                         class="weather-icon">
-                    <span class="badge info-badge" id="weather-info">
-                        <span>${Math.round(dailyStatus.weather.data.pop * 100)}%</span>
-                        <span>${Number(dailyStatus.weather.data.precipitation).toFixed(2)}mm</span>
-                    </span>
-                ` : `
-                    <img alt="" class="weather-icon" style="display:none">
-                    <span class="badge bg-secondary text-light" id="weather-info">
-                        Keine Wetter-Daten
-                    </span>
-                `}
+                <img alt="" class="weather-icon" hidden>
+                <span class="badge info-badge" id="weather-info"></span>
                 <span class="badge info-badge">
-                    <i class="fas fa-user-group" aria-hidden="true"></i>
+                    ${dashboardIcon('group')}
                     <span id="stats-total">${statsTotal}</span>
                 </span>
             </div>
         </h5>
     `;
+    renderWeather(header, dailyStatus.weather?.data);
 
     const weekContainer = document.createElement('div');
     weekContainer.classList.add('week-container', 'list-group', 'list-group-flush', 'participants-list');
@@ -759,7 +756,8 @@ function render_stationHeader(station, dailyStatus) {
             <div class="d-flex align-items-center">
                 ${station.arrival_time ?
                     `<span class="badge info-badge time-badge" data-station-id="${station.id}">
-                        <i class="fas fa-clock"></i>
+                        ${dashboardIcon('clock')}
+                        ${dashboardIcon('person')}
                         <span>${station.arrival_time}</span>
                     </span>`
                     : ''}
@@ -791,7 +789,7 @@ function render_participantItem(participant, dailyStatus) {
     nameSpan.className = 'participant-name';
 
     const icon = document.createElement('i');
-    icon.classList.add('fas', 'traffic-light');
+    icon.classList.add('traffic-light');
     nameSpan.appendChild(icon);
     const label = document.createElement('span');
     label.className = 'text-truncate';
@@ -979,35 +977,15 @@ function formatServerDate(date) {
 
 
 function updateTimeIcons(dailyStatus) {
-    const [hour, minute] = serverTime.split(':').map(Number);
-    const currentTime = hour * 60 + minute;
-
-    // Force comparison with actual today's date, regardless of selection
-    const isToday = isCurrentDay(dailyStatus.currentDate);
-
+    // Serverzeit, Stationszeit und Fahrtende werden als HH:MM verglichen.
+    const now = serverTime.slice(0, 5);
+    const end = dailyStatus.schedule?.end;
+    const underway = isCurrentDay(dailyStatus.currentDate) && end && now < end;
     document.querySelectorAll('.time-badge').forEach(badge => {
-        const timeText = badge.querySelector('span').textContent;
-        const [hours, minutes] = timeText.split(':');
-        const arrivalTime = parseInt(hours) * 60 + parseInt(minutes);
-        const icon = badge.querySelector('i');
-
-        // Only show walking animation if it's actually today
-        if (isToday && dailyStatus.schedule?.end) {
-            const [endHours, endMinutes] = dailyStatus.schedule.end.split(':');
-            const scheduleEnd = parseInt(endHours) * 60 + parseInt(endMinutes);
-
-            if (currentTime >= arrivalTime && currentTime < scheduleEnd) {
-                icon.className = 'fas fa-person-walking fa-beat-fade';
-            } else {
-                icon.className = 'fas fa-clock';
-            }
-        } else {
-            icon.className = 'fas fa-clock';
-        }
+        const arrival = badge.querySelector('span').textContent;
+        badge.classList.toggle('walking', Boolean(underway && now >= arrival));
     });
 }
-
-
 
 function renderCalendar(calendarData) {
     console.log('[CALENDAR] Starting calendar render');
@@ -1171,6 +1149,24 @@ function initializeSizeControls() {
     slider.addEventListener('change', saveScale);
 }
 
+// Erstansicht und Live-Aktualisierung verwenden dieselbe Darstellung.
+function renderWeather(header, data) {
+    const info = header.querySelector('#weather-info');
+    const image = header.querySelector('.weather-icon');
+    if (!data?.icon || data.pop == null || data.precipitation == null) {
+        image.hidden = true;
+        info.textContent = 'Keine Wetterdaten';
+        return;
+    }
+    image.src = `/static/icons/weather/${data.icon}.svg`;
+    image.hidden = false;
+    info.innerHTML = `
+        ${dashboardIcon('drop')}
+        <span>${Math.round(data.pop * 100)}%</span>
+        <span>${Number(data.precipitation).toFixed(2)}mm</span>
+    `;
+}
+
 async function updateWeatherDisplay() {
     try {
         const snapshot = live.snapshot;
@@ -1179,35 +1175,8 @@ async function updateWeatherDisplay() {
         for (const [date, day] of Object.entries(snapshot.days)) {
             day.weather = forecasts[date];
         }
-        const data = forecasts[globalDailyStatus.currentDate];
-        const weatherInfo = document.getElementById('weather-info');
-        const weatherIcon = document.querySelector('.weather-icon');
-
-        // Check if we have valid weather data in the response
-        const hasValidWeather = data?.status === 'success' &&
-                              data?.data?.icon &&
-                              data?.data?.pop !== undefined &&
-                              data?.data?.precipitation !== undefined;
-
-        if (hasValidWeather) {
-            // Show weather icon and data
-            weatherIcon.style.display = 'block';
-            weatherIcon.src = `/static/icons/weather/${data.data.icon}.svg`;
-
-            weatherInfo.className = 'badge info-badge';
-            weatherInfo.innerHTML = `
-                <span>${Math.round(data.data.pop * 100)}%</span>
-                <span>${Number(data.data.precipitation).toFixed(2)}mm</span>
-            `;
-        } else {
-            // Show "keine Wetter-Daten" when no valid data
-            weatherIcon.style.display = 'none';
-            weatherInfo.className = 'badge bg-secondary text-light';
-            weatherInfo.innerHTML = `
-                <i class="fas fa-cloud-slash me-1"></i>
-                Keine Wetter-Daten
-            `;
-        }
+        const forecast = forecasts[globalDailyStatus.currentDate];
+        renderWeather(document.querySelector('.summary-header'), forecast?.status === 'success' ? forecast.data : null);
     } catch (error) {
         console.error('[WEATHER] Error:', error);
     }

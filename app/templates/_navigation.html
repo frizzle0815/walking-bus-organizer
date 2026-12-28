@@ -12,7 +12,10 @@
             <i class="fas fa-circle connection-indicator"></i>
         </div>
         <a id="notification-status" href="{{ url_for('main.notifications_view') }}" aria-label="Erinnerungen">
-            <i class="fas fa-bell notification-indicator disabled"></i>
+            <svg class="notification-indicator disabled" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18 9a6 6 0 1 0-12 0c0 5-2 5-2 7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1c0-2-2-2-2-7M10 20a2.5 2.5 0 0 0 4 0"/>
+                <path class="bell-slash" d="M3 3l18 18"/>
+            </svg>
         </a>
         <div id="current-time" class="fw-bold"></div>
     </div>
