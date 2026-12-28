@@ -1,12 +1,16 @@
 from os import environ
-from .models import WalkingBus, db
+
+from flask import current_app
 from sqlalchemy.exc import IntegrityError
+
+from .models import WalkingBus, db
 
 
 def init_walking_buses():
     buses_env = environ.get('WALKING_BUSES', '').strip()
     
     if not buses_env:
+        current_app.config['CONFIGURED_BUS_IDS'] = []
         return False
     
     # Store configured bus IDs for later use
@@ -44,7 +48,6 @@ def init_walking_buses():
             print("Database error during bus initialization")
         
         # Store configured bus IDs in app config for use in routes
-        from flask import current_app
         current_app.config['CONFIGURED_BUS_IDS'] = configured_bus_ids
         
         return is_multi_bus

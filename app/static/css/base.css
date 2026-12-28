@@ -350,7 +350,7 @@
     color: var(--wb-red-accent, #b23546);
     padding-inline: 12px;
 }
-#app-menu .menu-version {
+:is(#app-menu, #access) .menu-version {
     display: flex;
     align-items: center;
     gap: 7px;
@@ -362,14 +362,14 @@
     text-wrap: balance;
     overflow-wrap: anywhere;
 }
-#app-menu .menu-version:hover { color: var(--wb-blue); }
-#app-menu .menu-version svg {
+:is(#app-menu, #access) .menu-version:hover { color: var(--wb-blue); }
+:is(#app-menu, #access) .menu-version svg {
     width: 18px;
     height: auto;
     stroke: none;
     fill: black;
 }
-[data-bs-theme="dark"] #app-menu .menu-version svg { fill: white; }
+[data-bs-theme="dark"] :is(#app-menu, #access) .menu-version svg { fill: white; }
 
 .app-bar :focus-visible, #app-menu :focus-visible {
     outline: 2px solid var(--wb-focus);

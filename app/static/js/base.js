@@ -364,10 +364,8 @@ setupMenuNavigation(document.getElementById('app-menu'));
     }
 
      if (window.location.pathname === '/login') {
-        const autoLoginSuccessful = await attemptAutoLogin();
-        if (!autoLoginSuccessful) {
-            loginUser();
-        }
+        loginUser();
+        await attemptAutoLogin();
     }
 
      // UI Components initialization

@@ -1,0 +1,22 @@
+<svg class="login-bus" aria-hidden="true" viewBox="0 -12 300 128" xmlns="http://www.w3.org/2000/svg">
+    <!-- Die Kontur blendet den weißen Rand des quadratischen App-Icons aus. -->
+    <defs>
+        <clipPath id="bus-outline">
+            <path transform="translate(71 -2) scale(.31)" d="M8 328V146Q8 130 26 129L213 125L218 118L234 118L237 112L251 112L250 124L266 124L268 120L306 125L387 130L392 116L409 120L416 130L479 133Q492 134 492 168L496 303Q495 317 478 319L458 320L471 334L466 351L460 351L460 337L446 320L426 320L425 346L413 349L403 356H398L403 348L398 320H376L368 338L374 346L352 345L354 340L362 338L366 322L317 325L331 337L326 352L321 352L321 339L306 325H288L284 352L264 346L264 341L279 342L281 326H244L249 355H225L226 349L235 345L231 326H212L204 342L218 345L210 350L184 345L183 338L190 339L194 326H167L166 350L144 349L144 344L157 343L158 326H104L114 342L102 354H97L101 342L89 327H67L60 352L37 351L39 346L49 345L53 328Z"/>
+        </clipPath>
+        <g id="tree">
+            <path d="M0 0C-17 0-11-34 0-34S17 0 0 0Z" fill="var(--leaf)"/>
+            <path d="M0 10V-15M0-3L5-9" fill="none" stroke="var(--trunk)" stroke-width="2" stroke-linecap="round"/>
+        </g>
+    </defs>
+    <path d="M36 109a114 114 0 0 1 228 0" fill="var(--sky)"/>
+    <circle cx="191" cy="16" r="12" fill="var(--sun)"/>
+    <path d="M48 55q0-7 9-7a12 12 0 0 1 23-1q10-2 12 8ZM221 67q0-6 7-6a9 9 0 0 1 18 0q6 0 7 6Z" fill="var(--cloud)"/>
+    <use href="#tree" transform="translate(41 97) scale(1.2)"/>
+    <use href="#tree" transform="translate(60 101) scale(.8)"/>
+    <use href="#tree" transform="translate(248 99)"/>
+    <use href="#tree" transform="translate(267 102) scale(.7)"/>
+    <path d="M16 109H284" stroke="var(--trunk)" stroke-width="2" stroke-linecap="round"/>
+    <image href="{{ url_for('static', filename='icons/icon-512x512.png') }}" x="71" y="-2"
+           width="158.72" height="158.72" clip-path="url(#bus-outline)"/>
+</svg>

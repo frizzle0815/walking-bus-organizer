@@ -5,7 +5,6 @@ from datetime import datetime
 import jwt
 from flask import current_app, jsonify, render_template, request, session, url_for
 
-from .. import get_git_revision
 from ..auth import (
     LOCKOUT_TIME, MAX_ATTEMPTS, SECRET_KEY, TOKEN_VALIDITY_MINUTES, cleanup_expired_auth_tokens,
     cleanup_expired_tokens, cleanup_old_tokens, create_auth_token, generate_temp_token,
@@ -45,11 +44,10 @@ def temp_login_route(token):
         if not temp_token or datetime.now() > temp_token.expiry:
             return jsonify({
                 "success": False,
-                "error": "Ungültiger oder abgelaufener Login Link"
+                "error": "Der Login-Link ist ungültig oder abgelaufen."
             }), 401
 
         # Regular share token flow
-        current_app.logger.info(f"[TEMP-LOGIN] Processing share token: {token}")
         auth_result = create_auth_token(
             temp_token.walking_bus_id,
             temp_token.walking_bus_name,
@@ -79,7 +77,7 @@ def temp_login_route(token):
         return response
 
     # Initial page load
-    return render_template('temp-login.html')
+    return render_template('temp-login.html', hide_menu=True, title='Login-Link · Walking Bus')
 
 
 @bp.route("/api/temp-token/<token>", methods=["DELETE"])
@@ -252,23 +250,21 @@ def validate_token():
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     ip = request.remote_addr
-    is_multi_bus = init_walking_buses()
+    init_walking_buses()
     configured_bus_ids = current_app.config.get('CONFIGURED_BUS_IDS', [])
     buses = WalkingBus.query.filter(
         WalkingBus.id.in_(configured_bus_ids)
-    ).order_by(WalkingBus.id).all() if is_multi_bus else None
+    ).order_by(WalkingBus.id).all()
+    is_multi_bus = len(buses) > 1
 
     common_data = {
-        'git_revision': get_git_revision(),
         'is_multi_bus': is_multi_bus,
-        'buses': [{'id': bus.id, 'name': bus.name} for bus in (buses or [])],
+        'buses': [{'id': bus.id, 'name': bus.name} for bus in buses],
         'selected_bus_id': None
     }
 
     if request.method == 'GET':
-        return render_template('login.html',
-                     hide_menu=True,
-                     **common_data)
+        return render_template('login.html', hide_menu=True, title='Anmelden · Walking Bus', **common_data)
 
     # Handle POST requests
     if not is_ip_allowed():
@@ -276,7 +272,7 @@ def login():
         if remaining_minutes > 0:
             return jsonify({
                 'success': False,
-                'error': f"Zu viele Versuche. Bitte warten Sie {remaining_minutes} Minuten.",
+                'error': f"Zu viele Versuche. Bitte warte noch {remaining_minutes} Min.",
                 **common_data
             }), 401
 
@@ -291,8 +287,7 @@ def login():
             **common_data
         }), 400
 
-    bus = (WalkingBus.query.get(selected_bus_id) if is_multi_bus
-           else WalkingBus.query.filter(WalkingBus.id.in_(configured_bus_ids)).first())
+    bus = next((b for b in buses if not is_multi_bus or str(b.id) == selected_bus_id), None)
 
     if bus and bus.password == password:
         # Success case - create token and session

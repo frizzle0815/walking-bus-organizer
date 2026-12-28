@@ -27,7 +27,7 @@ class PageAssets(unittest.TestCase):
             for template in self.app.jinja_env.list_templates():
                 with self.subTest(template=template):
                     html = render_template(
-                        template, today='2027-01-03', git_revision={}, tokens=[],
+                        template, today='2027-01-03', tokens=[],
                         grouped_subscriptions={}, grouped_logs={}, grouped_jobs={}, token_count=0, max_tokens=5)
                     for url in re.findall(r'(?:src|href)="(/static/(?:css|js)/[^"]+)"', html):
                         if url.split('?')[0] in checked:
@@ -72,7 +72,7 @@ class PageAssets(unittest.TestCase):
                 self.assertIn('id="install-app" hidden', html)
 
         with self.app.test_request_context('/login'):
-            html = render_template('login.html', hide_menu=True, git_revision={})
+            html = render_template('login.html', hide_menu=True)
             self.assertNotIn('id="app-menu"', html)
 
     def test_menu_version_changes_with_the_build_and_invalidates_cached_pages(self):

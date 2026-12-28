@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
+{% endblock %}
+
+{% block content %}
+<main id="access">
+    <header>
+        {% include '_login_bus.html' %}
+        <h1>Walking Bus</h1>
+    </header>
+    <section class="access-card">
+        {% block access %}{% endblock %}
+    </section>
+    {% include '_app_version.html' %}
+</main>
+{% endblock %}

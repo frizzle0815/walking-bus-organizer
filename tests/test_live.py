@@ -69,6 +69,32 @@ class LiveTests(unittest.TestCase):
         client.set_cookie('auth_token', self.token)
         return client
 
+    def test_login_after_logout_with_one_bus(self):
+        self.assertEqual(self.client.get('/logout').status_code, 200)
+        html = self.client.get('/login').text
+        self.assertIn('id="loginForm"', html)
+        self.assertNotIn('name="walking_bus"', html)
+        self.assertIn('name="password"', html)
+        self.assertTrue(self.client.post('/login', data={'password': 'pw'}).json['success'])
+        self.assertTrue(self.client.get('/api/check-auth-cookie').json['authenticated'])
+
+        with patch.dict(os.environ, WALKING_BUSES=''):
+            self.assertNotIn('id="loginForm"', self.client.get('/login').text)
+
+    def test_login_pages_use_the_menu_version_without_navigation(self):
+        from app.routes import app_cache
+        with patch.object(app_cache, 'APP_VERSION', 'v1.07b'):
+            for path in ['/login', '/temp-login/expired']:
+                with self.subTest(path=path):
+                    html = self.client.get(path).text
+                    self.assertIn('v1.07b', html)
+                    self.assertIn('https://github.com/frizzle0815/walking-bus-organizer', html)
+                    self.assertNotIn('unknown', html)
+                    self.assertNotIn('id="app-menu"', html)
+                    self.assertNotIn('id="install-hint"', html)
+        self.assertIn('Mit Passwort anmelden', html)
+        self.assertEqual(self.client.get('/temp-login/expired', headers={'Accept': 'application/json'}).status_code, 401)
+
     @patch('app.services.cleanup_service.get_current_date', return_value=datetime(2027, 1, 15).date())
     def test_cleanup_keeps_today_future_and_ongoing_periods(self, clock):
         from app.services.cleanup_service import cleanup_past_days, weather_day_start

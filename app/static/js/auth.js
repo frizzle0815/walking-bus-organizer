@@ -148,64 +148,47 @@ document.addEventListener('visibilitychange', () => {
 })();
 
 
-async function loginUser() {
+function loginUser() {
     const form = document.getElementById('loginForm');
-    if (!form) {
-        console.log('[AUTH.HTML] Login form not found, exiting loginUser function.');
-        return;
-    }
+    if (!form) return;
 
-    // Remove any existing submit handlers
-    const newForm = form.cloneNode(true);
-    form.parentNode.replaceChild(newForm, form);
+    const password = form.elements.password;
+    const toggle = document.getElementById('show-password');
+    toggle.onclick = () => {
+        const visible = password.type === 'password';
+        password.type = visible ? 'text' : 'password';
+        toggle.setAttribute('aria-pressed', String(visible));
+        toggle.querySelector('i').className = visible ? 'bi bi-eye-slash' : 'bi bi-eye';
+    };
 
-    newForm.addEventListener('submit', async (event) => {
+    const submit = form.querySelector('[type="submit"]');
+    const error = form.querySelector('.login-error');
+    form.onsubmit = async event => {
         event.preventDefault();
-        console.log('[AUTH.HTML] Form submission prevented, preparing to send login request.');
-
-        const formData = new FormData(newForm);
-
+        if (submit.disabled) return;
+        error.hidden = true;
+        submit.disabled = true;
+        submit.textContent = 'Anmeldung läuft …';
         try {
-            const response = await fetch('/login', {
+            const response = await fetch(form.action, {
                 method: 'POST',
-                body: formData,
-                headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest'
-                }
+                body: new FormData(form),
+                headers: {Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest'}
             });
-
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-
             const data = await response.json();
-            console.log('[AUTH.HTML] Response received:', data);
-
-            if (!data.success) {
-                if (data.buses) {
-                    const select = newForm.querySelector('select[name="walking_bus"]');
-                    if (select) {
-                        select.innerHTML = data.buses.map(bus =>
-                            `<option value="${bus.id}" ${bus.id == data.selected_bus_id ? 'selected' : ''}>${bus.name}</option>`
-                        ).join('');
-                    }
-                }
-                showErrorMessage(newForm, data.error);
+            if (response.ok && data.success && data.auth_token) {
+                await tokenManager.storeToken(data.auth_token);
+                window.location.replace(data.redirect_url);
                 return;
             }
-
-            const { auth_token: authToken, redirect_url: redirectUrl } = data;
-            if (authToken) {
-                console.log('[AUTH.HTML] Processing auth token');
-                await tokenManager.storeToken(authToken);
-                window.location.replace(redirectUrl);
-            }
-        } catch (error) {
-            console.error('[AUTH.HTML] Login error:', error);
-            showErrorMessage(newForm, 'Ein unerwarteter Fehler ist aufgetreten. Bitte versuchen Sie es erneut.');
+            error.textContent = data.error || 'Anmeldung fehlgeschlagen. Bitte versuche es erneut.';
+        } catch {
+            error.textContent = 'Anmeldung fehlgeschlagen. Bitte prüfe deine Verbindung.';
         }
-    });
+        error.hidden = false;
+        submit.disabled = false;
+        submit.textContent = 'Anmelden';
+    };
 }
 
 
@@ -220,21 +203,6 @@ async function attemptAutoLogin() {
     }
 }
 
-
-// Helper function for error display
-function showErrorMessage(form, message) {
-    const errorDiv = document.querySelector('.alert-danger') ||
-                    document.createElement('div');
-    errorDiv.className = 'alert alert-danger';
-    errorDiv.textContent = message;
-
-    const formContainer = form.parentNode;
-    const existingError = formContainer.querySelector('.alert-danger');
-    if (existingError) {
-        formContainer.removeChild(existingError);
-    }
-    formContainer.insertBefore(errorDiv, form);
-}
 
 window.handleLogout = async function() {
     try {
