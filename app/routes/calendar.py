@@ -35,10 +35,15 @@ def check_walking_bus_day_base(date, include_reason=False, walking_bus_id=None):
     return base_day_status(date, schedule, holiday, include_reason)
 
 
-def day_status(date, schedule, override, holiday):
+def day_status(date, schedule, override, holiday, *, finished=False):
     if override:
-        return override.is_active, override.reason, 'MANUAL_OVERRIDE'
-    return base_day_status(date, schedule, holiday, True)
+        status = override.is_active, override.reason, 'MANUAL_OVERRIDE'
+    else:
+        status = base_day_status(date, schedule, holiday, True)
+    # Nur eine tatsächlich angesetzte Fahrt kann beendet sein.
+    if finished and status[0]:
+        return False, 'Der Walking Bus hat heute bereits stattgefunden.', 'TIME_PASSED'
+    return status
 
 
 def base_day_status(date, schedule, holiday, include_reason):

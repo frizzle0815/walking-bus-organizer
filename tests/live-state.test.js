@@ -184,3 +184,30 @@ test('Offline start and interrupted first request both show recovery until onlin
     await new Promise(setImmediate);
     assert.equal(live.writable(1), true);
 });
+
+test('Die Endzeit löst nur für eine laufende Fahrt einmalig einen neuen Abruf aus', async () => {
+    for (const active of [true, false]) {
+        const {live, streams, requests, snapshot, ready} = setup();
+        const day = snapshot.days[snapshot.today];
+        day.schedule = {end: '08:00'};
+        day.isWalkingBusDay = snapshot.week[0].is_active = active;
+        const connected = live.connect();
+        streams[0].emit({...ready, time: '07:59:59'});
+        requests[0].resolve(snapshot);
+        await connected;
+        assert.equal(requests.length, 1);
+        const tick = {...ready, type: 'heartbeat', time: '08:00:00'};
+        streams[0].emit(tick);
+        assert.equal(requests.length, active ? 2 : 1);
+        if (active) {
+            assert.equal(live.writable(1), false);
+            day.isWalkingBusDay = snapshot.week[0].is_active = false;
+            requests[1].resolve(snapshot);
+            streams[1].emit({...tick, type: 'ready'});
+            await new Promise(setImmediate);
+        }
+        streams.at(-1).emit({...tick, time: '08:00:10'});
+        assert.equal(requests.length, active ? 2 : 1);
+        assert.equal(live.state, 'connected');
+    }
+});

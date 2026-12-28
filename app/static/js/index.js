@@ -38,18 +38,16 @@ const WALKING_BUS_STATES = {
 };
 
 const REASON_TYPES = {
-    ACTIVE: 'ACTIVE',
     HOLIDAY: 'HOLIDAY',
     WEEKEND: 'WEEKEND',
     TIME_PASSED: 'TIME_PASSED',
     MANUAL_OVERRIDE: 'MANUAL_OVERRIDE',
-    INACTIVE_WEEKDAY: 'INACTIVE_WEEKDAY',
     NO_SCHEDULE: 'NO_SCHEDULE'
 };
 
 
 const isCurrentDay = date => date === live.snapshot?.today;
-const checkTimePassed = end => Boolean(end && serverTime > end + ':00');
+const checkTimePassed = end => Boolean(end && serverTime >= end + ':00');
 
 function createParticipantMap(stations) {
     const map = new Map();
@@ -65,45 +63,31 @@ function createParticipantMap(stations) {
     return map;
 }
 
-function createReasonMap(stateReason, holidayData, isWalkingBusDay, scheduleData, reason) {
-    const validatedWalkingBusDay = isWalkingBusDay ?? false;
-
-    if (stateReason === REASON_TYPES.HOLIDAY && holidayData) {
-        return `Heute findet kein Walking Bus statt.\n${holidayData.name}`;
-    }
-
-    if (stateReason === REASON_TYPES.MANUAL_OVERRIDE) {
-        if (validatedWalkingBusDay) {
-            return `Heute findet der Walking Bus statt.\n${reason}`;
-        } else {
-            return `Heute findet kein Walking Bus statt.\n${reason}`;
-        }
-    }
-
-    console.log('[REASON] Creating reason map with:', {
-        stateReason,
-        isWalkingBusDay: validatedWalkingBusDay,
-        timePassed: scheduleData ? checkTimePassed(scheduleData.end) : false
-    });
-
-    if (stateReason === REASON_TYPES.TIME_PASSED ||
-        (validatedWalkingBusDay && scheduleData && checkTimePassed(scheduleData.end))) {
+function busNotice(day) {
+    const today = isCurrentDay(day.currentDate);
+    if (day.stateReason === REASON_TYPES.TIME_PASSED ||
+        (today && day.isWalkingBusDay && checkTimePassed(day.schedule?.end))) {
         return 'Der Walking Bus hat heute bereits stattgefunden.';
     }
 
-    const reasonMap = {
-        [REASON_TYPES.ACTIVE]: '',
-        [REASON_TYPES.HOLIDAY]: 'Es sind Ferien.',
-        [REASON_TYPES.WEEKEND]: 'Am Wochenende findet kein Walking Bus statt.',
-        [REASON_TYPES.TIME_PASSED]: 'Der Walking Bus hat heute bereits stattgefunden.',
-        [REASON_TYPES.MANUAL_OVERRIDE]: 'Manuell deaktiviert.',
-        [REASON_TYPES.INACTIVE_WEEKDAY]: 'An diesem Tag findet kein Walking Bus statt.',
-        [REASON_TYPES.NO_SCHEDULE]: 'Keine Planung angelegt.'
-    };
-
-    return reasonMap[stateReason] || 'Kein Walking Bus';
+    const when = today ? 'Heute' : 'Am ' + new Date(day.currentDate).toLocaleDateString(
+        'de-DE', {weekday: 'long', timeZone: 'UTC'});
+    const noBus = `${when} findet kein Walking Bus statt.`;
+    switch (day.stateReason) {
+        case REASON_TYPES.MANUAL_OVERRIDE: {
+            const message = day.isWalkingBusDay ? `${when} findet der Walking Bus statt.` : noBus;
+            return [message, day.reason].filter(Boolean).join('\n');
+        }
+        case REASON_TYPES.HOLIDAY:
+            return [noBus, day.holidayData?.name].filter(Boolean).join('\n');
+        case REASON_TYPES.WEEKEND:
+            return 'Am Wochenende findet kein Walking Bus statt.';
+        case REASON_TYPES.NO_SCHEDULE:
+            return 'Keine Planung angelegt.';
+        default:
+            return day.isWalkingBusDay ? '' : noBus;
+    }
 }
-
 
 let calendarRequest = 0;
 let openDays;
@@ -114,12 +98,13 @@ function storeToday(snapshot) {
     // The offline page only needs today's visible list, never tokens or notes.
     try {
         const day = snapshot.days[snapshot.today];
+        const runsToday = day.isWalkingBusDay || day.stateReason === REASON_TYPES.TIME_PASSED;
         localStorage.setItem('walkingBusToday', JSON.stringify({
             owner: snapshot.owner, date: snapshot.today, timezone: snapshot.timezone,
             stations: snapshot.stations.map(station => ({
                 name: station.name, arrival: station.arrival_time,
                 people: station.participants.map(p => ({
-                    name: p.name, active: day.isWalkingBusDay && day.participantStates[p.id],
+                    name: p.name, active: runsToday && day.participantStates[p.id],
                     present: day.participantAttendance[p.id]
                 }))
             }))
@@ -171,11 +156,7 @@ function showDay(date) {
     const {days, stations, week} = live.snapshot;
     const day = days[date];
     if (!day) return;
-    globalDailyStatus = {
-        ...day, reason_type: day.stateReason,
-        reason: createReasonMap(day.stateReason, day.holidayData, day.isWalkingBusDay,
-                                isCurrentDay(date) ? day.schedule : null, day.reason)
-    };
+    globalDailyStatus = day;
     window.appState = {stations, participants: createParticipantMap(stations),
                        currentDate: date, weekOverview: week};
     renderFullView(stations, globalDailyStatus, week);
@@ -348,20 +329,7 @@ function updateAttendanceCount() {
 
 // Function to update companions display based on dailyStatus
 function updateCompanionsDisplay(dailyStatus) {
-    if (!dailyStatus) {
-        hideCompanions();
-        return;
-    }
-
-    // Check if Walking Bus is actually taking place on this day
-    const reasonType = dailyStatus.reason_type || dailyStatus.stateReason;
-    // Walking Bus is active if:
-    // 1. Regular active day (ACTIVE)
-    // 2. Manual override that activates the bus (MANUAL_OVERRIDE + isWalkingBusDay = true)
-    const isWalkingBusActive = dailyStatus.isWalkingBusDay &&
-        (reasonType === 'ACTIVE' || reasonType === 'MANUAL_OVERRIDE');
-
-    if (!isWalkingBusActive) {
+    if (!dailyStatus?.isWalkingBusDay) {
         hideCompanions();
         return;
     }
@@ -551,7 +519,7 @@ function updateHeaderAndAlerts(dailyStatus) {
     if (summaryHeader) {
         summaryHeader.textContent = formatServerDate(new Date(dailyStatus.currentDate));
     }
-    updateAlerts(dailyStatus.isWalkingBusDay, dailyStatus);
+    updateAlerts(dailyStatus);
 }
 
 async function openCalendar(participantId) {
@@ -693,7 +661,7 @@ function render_summaryCard(dailyStatus, statsTotal) {
 function render_alertsContainer(dailyStatus) {
     const container = document.createElement('div');
     container.id = 'alerts-container';
-    const cancelled = dailyStatus.reason_type === REASON_TYPES.MANUAL_OVERRIDE && !dailyStatus.isWalkingBusDay;
+    const cancelled = dailyStatus.stateReason === REASON_TYPES.MANUAL_OVERRIDE && !dailyStatus.isWalkingBusDay;
     container.innerHTML = `
         <div id="walkingbus-alert" class="alert ${cancelled ? 'alert-danger' : 'alert-info'}" role="status">
             <i class="fas ${cancelled ? 'fa-triangle-exclamation' : 'fa-info-circle'}"></i>
@@ -882,7 +850,8 @@ function render_WeekDay(dayData, selectedDate) {
     const symbol = document.createElement('i');
     const cancelled = dayElement.classList.contains('day-red');
     symbol.className = 'day-state fas ' + (dayData.is_active ? 'fa-check' : cancelled ? 'fa-xmark' : 'fa-minus');
-    const state = dayData.is_active ? 'Findet statt' : cancelled ? 'Abgesagt' : 'Kein Bus';
+    const state = dayData.reason_type === REASON_TYPES.TIME_PASSED ? 'Fahrt beendet' :
+        dayData.is_active ? 'Findet statt' : cancelled ? 'Abgesagt' : 'Kein Bus';
     const hints = Array.from(dayElement.querySelectorAll('[title]'), badge => badge.title);
     dayElement.setAttribute('aria-label', [labelDiv.textContent, state, ...hints].join(', '));
     dayElement.appendChild(symbol);
@@ -929,10 +898,11 @@ function render_applyDayStatus(dayElement, dayData) {
 }
 
 function render_addDayIndicators(dayElement, dayData) {
-    if (dayData.has_override || dayData.reason_type === 'HOLIDAY') {
+    if ((dayData.has_override && dayData.reason_type !== REASON_TYPES.TIME_PASSED) ||
+        dayData.reason_type === REASON_TYPES.HOLIDAY) {
         const overrideIcon = document.createElement('i');
         overrideIcon.className = 'fa-solid fa-triangle-exclamation override-icon';
-        overrideIcon.title = dayData.reason || 'Abweichender Fahrplan';
+        overrideIcon.title = dayData.reason?.short_reason || dayData.reason || 'Abweichender Fahrplan';
         dayElement.appendChild(overrideIcon);
     }
 
@@ -1097,22 +1067,16 @@ function calendar_applyDayStyles(dayDiv, dayData, dateStr, currentParticipantId)
 
 
 // Helper function for alerts update
-function updateAlerts(isWalkingBusDay, dailyStatus) {
+function updateAlerts(dailyStatus) {
     const walkingbusAlert = document.getElementById('walkingbus-alert');
     const walkingbusReason = document.getElementById('walkingbus-reason');
     const noteAlert = document.getElementById('note-alert');
     const walkingbusNote = document.getElementById('walkingbus-note');
 
-    const currentDay = isCurrentDay(dailyStatus.currentDate);
-    const timePassed = checkTimePassed(dailyStatus.schedule?.end);
-    const effectiveWalkingBusDay = isWalkingBusDay && !(timePassed && currentDay);
-
     if (walkingbusAlert && walkingbusReason) {
-        walkingbusAlert.classList.toggle('d-none', effectiveWalkingBusDay);
-
-        if (!effectiveWalkingBusDay) {
-            walkingbusReason.textContent = dailyStatus.reason;
-        }
+        const notice = busNotice(dailyStatus);
+        walkingbusReason.textContent = notice;
+        walkingbusAlert.classList.toggle('d-none', !notice);
     }
 
     if (noteAlert && walkingbusNote) {

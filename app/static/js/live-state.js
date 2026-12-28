@@ -123,11 +123,11 @@ class LiveState {
     reconcile(connection) {
         if (!connection.loaded || !connection.ready) return;
         const {today, busId, revision, week, days} = this.snapshot;
+        const end = days[today].schedule?.end;
         // A commit between the GET and Redis subscription is included in ready.
         if (busId !== connection.busId || today !== connection.date ||
             revision < connection.revision ||
-            (days[today].schedule?.end && connection.time > days[today].schedule.end + ':00' &&
-             week[0].reason_type !== 'TIME_PASSED')) {
+            (week[0].is_active && end && connection.time >= end + ':00')) {
             this.connect();
             return;
         }

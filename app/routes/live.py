@@ -51,7 +51,9 @@ def build_days(bus_id, dates, now):
         end = getattr(schedule, f'{weekday}_end', None)
         holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
         override = overrides.get(date)
-        active, reason, kind = day_status(date, schedule, override, holiday)
+        active, reason, kind = day_status(
+            date, schedule, override, holiday,
+            finished=date == today and end is not None and now.time() >= end)
 
         states, attendance, versions = {}, {}, {}
         for person in participants:
@@ -68,11 +70,9 @@ def build_days(bus_id, dates, now):
             holidayData=dict(name=holiday.name, start_date=holiday.start_date.isoformat(),
                              end_date=holiday.end_date.isoformat()) if holiday else None,
             note=notes.get(date), schedule=dict(start=start and start.strftime('%H:%M'),
-                                               end=end and end.strftime('%H:%M')) if schedule else None,
+                                               end=end and end.strftime('%H:%M')) if active and schedule else None,
             participantStates=states, participantAttendance=attendance, versions=versions,
             companions=scheduled, minCompanions=minimum, companionsWarning=active and len(scheduled) < minimum)
-        if date == today and end and now.time() > end:
-            active, reason, kind = False, 'Der Walking Bus hat heute bereits stattgefunden.', 'TIME_PASSED'
         week.append(dict(
             date=key, is_active=active, is_schedule_day=schedule and getattr(schedule, weekday),
             reason=reason, reason_type=kind, is_today=date == today, has_override=bool(override),

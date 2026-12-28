@@ -812,6 +812,41 @@ class LiveTests(unittest.TestCase):
             db.session.delete(holiday)
             db.session.commit()
 
+    def test_dashboard_end_only_applies_to_running_buses(self):
+        from app.routes.live import build_days
+        today = self.now.date()
+        tomorrow = today + timedelta(days=1)
+        end = self.now.replace(hour=8, minute=0, second=0, microsecond=0)
+        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=73).one()
+        setattr(schedule, WEEKDAY_MAPPING[today.weekday()] + '_end', end.time())
+        db.session.add(DailyNote(walking_bus_id=73, date=today, note='Warnweste'))
+        self.addCleanup(db.session.rollback)
+
+        def check(now, kind, active):
+            days, week = build_days(73, [today, tomorrow], now)
+            day = days[self.date]
+            self.assertEqual((day['stateReason'], day['isWalkingBusDay']), (kind, active))
+            self.assertEqual((week[0]['reason_type'], week[0]['is_active']), (kind, active))
+            self.assertEqual(day['note'], 'Warnweste')
+            if not active:
+                self.assertFalse(day['companionsWarning'])
+                self.assertFalse(week[0]['companions_warning'])
+                self.assertIsNone(day['schedule'])
+            self.assertNotEqual(week[1]['reason_type'], 'TIME_PASSED')
+
+        before = end - timedelta(seconds=1)
+        check(before, 'ACTIVE', True)
+        check(end, 'TIME_PASSED', False)
+        db.session.add(SchoolHoliday(start_date=today, end_date=tomorrow, name='Ferien', last_update=today))
+        check(end, 'HOLIDAY', False)
+        extra = WalkingBusOverride(walking_bus_id=73, date=today, is_active=True, reason='Ferienfahrt')
+        db.session.add(extra)
+        check(before, 'MANUAL_OVERRIDE', True)
+        check(end, 'TIME_PASSED', False)
+        check(end + timedelta(hours=4), 'TIME_PASSED', False)
+        extra.is_active = False
+        check(end, 'MANUAL_OVERRIDE', False)
+
     def test_status_after_end_time(self):
         with patch('app.routes.participants.get_current_time', return_value=self.now.replace(hour=9)):
             result = self.client.patch('/api/attendance/104',

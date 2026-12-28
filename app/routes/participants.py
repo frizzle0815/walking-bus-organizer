@@ -248,7 +248,7 @@ def save_participant_status(participant_id, *, attendance=False):
         return jsonify(error="Tag nicht verfügbar"), 409
     if date == today:
         end = getattr(schedule, f"{WEEKDAY_MAPPING[date.weekday()]}_end", None)
-        if end and get_current_time().time() > end:
+        if end and get_current_time().time() >= end:
             return jsonify(error="Fahrt beendet"), 409
 
     status = entry.status if entry else getattr(participant, WEEKDAY_MAPPING[date.weekday()])
@@ -362,7 +362,7 @@ def get_calendar_data(participant_id):
     end = start + timedelta(days=27)
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
     end_time = getattr(schedule, f"{WEEKDAY_MAPPING[today.weekday()]}_end", None)
-    time_passed = end_time is not None and get_current_time().time() > end_time
+    time_passed = end_time is not None and get_current_time().time() >= end_time
 
     # Load all four weeks in batches. For duplicate legacy rows use the same
     # (lowest) entry ID as the live view and the status update endpoint.
@@ -380,9 +380,8 @@ def get_calendar_data(participant_id):
         weekday = WEEKDAY_MAPPING[date.weekday()]
         entry = entries.get(date)
         holiday = next((h for h in holidays if h.start_date <= date <= h.end_date), None)
-        active, reason, kind = day_status(date, schedule, overrides.get(date), holiday)
-        if date == today and active and time_passed:
-            active, reason, kind = False, "Der Walking Bus hat heute bereits stattgefunden.", "TIME_PASSED"
+        active, reason, kind = day_status(
+            date, schedule, overrides.get(date), holiday, finished=date == today and time_passed)
         days.append(dict(
             date=date.isoformat(), weekday=weekday, is_schedule_day=active,
             reason=reason, reason_type=kind, is_past=date < today, is_today=date == today,
@@ -427,7 +426,7 @@ def apply_weekdays(bus, participant, changes):
     if today_key in changes:
         schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
         end = getattr(schedule, f'{today_key}_end', None)
-        finished = end is not None and get_current_time().time() > end
+        finished = end is not None and get_current_time().time() >= end
 
     for day, status in changes.items():
         setattr(participant, day, status)
