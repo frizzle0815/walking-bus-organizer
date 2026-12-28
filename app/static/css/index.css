@@ -28,8 +28,8 @@
         --route-subtle: #edf2f6;
         --route-heading: var(--card-bg);
         --route-edge: var(--route-border);
-        --route-marker: #096b63;
-        --route-line: #8bcabb;
+        --route-marker: #343a40;
+        --route-line: #98a1aa;
         --ready-heading: #b8d9ff;
         --ready-edge: #84b8f5;
         --route-gap: 13px;
@@ -43,8 +43,8 @@
         --route-muted: #b0c1ce;
         --route-border: #374958;
         --route-subtle: #2b3c4d;
-        --route-marker: #87e8d5;
-        --route-line: #41887a;
+        --route-marker: #d3d9df;
+        --route-line: #828e9b;
         --ready-heading: #22528c;
         --ready-edge: #579cee;
     }
