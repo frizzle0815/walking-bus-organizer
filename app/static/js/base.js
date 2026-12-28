@@ -309,8 +309,14 @@ function setupSideMenu(menu) {
 
 // Der Link lädt sofort. Die Zielseite startet beide Animationen gemeinsam.
 function setupMenuNavigation(menu) {
-    if (!menu) return;
     let pending;
+    // Nur ein Wechsel über das Seitenmenü übernimmt den bisherigen Hintergrund.
+    window.addEventListener('pageswap', event => {
+        const target = event.activation?.entry?.url;
+        if (!pending || (target && target !== pending.href)) event.viewTransition?.skipTransition();
+    });
+    if (!menu) return;
+
     function clearPending() {
         pending?.removeAttribute('aria-busy');
         pending = null;

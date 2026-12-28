@@ -42,6 +42,14 @@ function page({motion = true, href = '/', storage = new Map(), type = 'navigate'
             nav.closest = () => link;
             return nav.dispatchEvent(Object.assign(new Event('click', {cancelable: true}), {button: 0}, options));
         },
+        keepsBackground(url) {
+            let skipped = false;
+            window.dispatchEvent(Object.assign(new Event('pageswap'), {
+                activation: {entry: {url}},
+                viewTransition: {skipTransition() { skipped = true; }}
+            }));
+            return !skipped;
+        },
         leave() { window.dispatchEvent(new Event('pagehide')); },
         expire(ms) {
             for (const [fn, delay] of [...timers]) {
@@ -107,4 +115,17 @@ test('Nur der erste passende Aufruf im selben Tab animiert', () => {
     const target = page({storage, href: '/calendar'});
     assert.equal(target.classes.has('menu-waiting'), true);
     assert.equal(page({storage, href: '/calendar'}).classes.size, 0);
+});
+
+test('Nur das gewählte Menüziel übernimmt den bisherigen Hintergrund', () => {
+    const p = page();
+    assert.equal(p.keepsBackground('/admin'), false);
+    p.click('/admin');
+    assert.equal(p.keepsBackground('/admin'), true);
+    assert.equal(p.keepsBackground('/login'), false);
+    p.menu.dispatchEvent(new Event('hide.bs.offcanvas'));
+    assert.equal(p.keepsBackground('/admin'), false);
+    p.click('/calendar');
+    p.leave();
+    assert.equal(p.keepsBackground('/calendar'), false);
 });

@@ -371,6 +371,29 @@
     #app-menu nav a[aria-busy="true"]::after,
     .menu-waiting #app-menu nav a[aria-current]::after { animation: spin .7s linear infinite; }
 
+    /* Der Browser hält die abgedunkelte alte Seite hinter dem Live-Menü.
+       Ohne View Transitions läuft der normale Menüwechsel weiter. */
+    @view-transition { navigation: auto; }
+    #app-menu.show, .menu-waiting #app-menu, .menu-arrival #app-menu {
+        view-transition-name: side-menu;
+    }
+    ::view-transition-group(side-menu) { z-index: 1; animation: none; }
+    ::view-transition-old(side-menu) { display: none; }
+    ::view-transition-new(side-menu), ::view-transition-old(root) {
+        animation: none;
+        mix-blend-mode: normal;
+    }
+    ::view-transition-new(root) {
+        mix-blend-mode: normal;
+        animation: reveal-background .14s ease-out both;
+    }
+    /* Die Ladeansicht wird spätestens nach einer Sekunde freigegeben. */
+    :root:has(> body.menu-waiting)::view-transition-new(root) {
+        animation: hold-background 1.2s both;
+    }
+    @keyframes hold-background { from, to { opacity: 0; } }
+    @keyframes reveal-background { from { opacity: 0; } to { opacity: 1; } }
+
     /* Die Abdunklung bleibt beim Dokumentwechsel bis zum Schließen erhalten. */
     .menu-waiting::before, .menu-arrival::before {
         content: "";
