@@ -1,0 +1,79 @@
+"""Versionierte Dateien und explizit freigegebene, unpersönliche Menügerüste."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from flask import Response, request, url_for
+
+from .. import TIMEZONE
+from ..auth import TOKEN_VALIDITY_MINUTES
+from . import bp
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / 'static'
+# /notifications enthält Namen. Dort nur die Dateien vorladen.
+SHELLS = ('main.index', 'main.admin', 'main.companions', 'main.calendar_view', 'main.share')
+MENU_FILES = {
+    'css/base.css', 'js/base.js', 'js/auth.js', 'js/activity.js',
+    'js/live-state.js', 'js/push-device.js',
+    *(f'{ext}/{page}.{ext}' for ext in ('css', 'js')
+      for page in ('index', 'admin', 'companions', 'calendar', 'share', 'notifications')),
+}
+
+# Einmal beim Prozessstart, unabhängig von Git und identisch auf allen Workern.
+FILE_VERSIONS = {
+    path.relative_to(STATIC).as_posix(): sha256(path.read_bytes()).hexdigest()[:16]
+    for pattern in ('css/*.css', 'js/*.js') for path in STATIC.glob(pattern)
+}
+
+
+def build_version():
+    digest = sha256(json.dumps(FILE_VERSIONS, sort_keys=True).encode())
+    digest.update(json.dumps([SHELLS, sorted(MENU_FILES)]).encode())
+    digest.update(f'{TIMEZONE}:{TOKEN_VALIDITY_MINUTES}'.encode())
+    for path in sorted((ROOT / 'templates').glob('*.html')):
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    digest.update((STATIC / 'offline.html').read_bytes())
+    digest.update((STATIC / 'offline-worker.js').read_bytes())
+    return digest.hexdigest()[:16]
+
+
+VERSION = build_version()
+
+
+@bp.app_url_defaults
+def version_static_url(endpoint, values):
+    if endpoint == 'static' and values.get('filename') in FILE_VERSIONS:
+        values['v'] = FILE_VERSIONS[values['filename']]
+
+
+@bp.after_app_request
+def cache_policy(response):
+    if request.endpoint == 'static':
+        version = FILE_VERSIONS.get(request.view_args.get('filename'))
+        if version and request.args.get('v') == version and response.status_code == 200:
+            response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    elif request.blueprint == bp.name:
+        if (request.endpoint in SHELLS
+                and request.method == 'GET' and not request.query_string
+                and not request.cookies and not request.headers.get('Authorization')
+                and request.headers.get('X-WB-Shell') == VERSION
+                and response.status_code == 200 and response.mimetype == 'text/html'):
+            response.headers['X-WB-Shell'] = VERSION
+            response.headers['Cache-Control'] = 'private, no-cache'
+        elif response.mimetype == 'text/html' or request.path.startswith('/api/') or request.path == '/manifest':
+            response.cache_control.private = True
+            response.cache_control.no_store = True
+    return response
+
+
+@bp.route('/offline-worker.js')
+def offline_worker():
+    config = dict(version=VERSION, pages=[url_for(name) for name in SHELLS],
+                  assets=[url_for('static', filename=name) for name in sorted(MENU_FILES)])
+    script = (STATIC / 'offline-worker.js').read_text(encoding='utf-8')
+    return Response(f'const menuCache = {json.dumps(config)};\n{script}',
+                    mimetype='application/javascript', headers={'Cache-Control': 'no-cache'})

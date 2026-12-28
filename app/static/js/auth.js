@@ -75,34 +75,36 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (function() {
-    // Make auth functions globally available
+    // Nur lesende Menüabfragen. Auch GET kann schreiben (z.B. Login-Link erstellen).
+    const menuReads = new Set([
+        '/api/stations', '/api/walking-bus-schedule', '/api/companions/roster',
+        '/api/temp-tokens', '/api/notifications/subscription'
+    ]);
     window.fetchWithAuth = async function(url, options = {}) {
-        try {
-            const token = await tokenManager.getToken();
-            if (!token) {
-                window.location.href = '/login';
-                return;
-            }
-
-            const response = await fetch(url, {
-                ...options,
-                headers: {
-                    ...options.headers,
-                    'Authorization': `Bearer ${token}`
-                }
-            });
-
-            // Add this check
-            if (response.status === 401) {
-                await tokenManager.clearToken();
-                window.location.href = '/login';
-                return;
-            }
-
-            return response;
-        } catch (error) {
-            throw error;
+        const path = String(url).split('?')[0];
+        if ((options.method || 'GET').toUpperCase() === 'GET' &&
+            (menuReads.has(path) || /^\/api\/calendar\/months\/\d+\/\d+\/\d+$/.test(path))) {
+            // require_auth prüft das Cookie direkt, parallel zur Aktivitätsmeldung.
+            const response = await fetch(url, {...options, cache: 'no-store'});
+            if (response.status !== 401) return response;
+            // Fehlendes Cookie wie bisher aus dem lokalen Backup wiederherstellen.
         }
+
+        const token = await tokenManager.getToken();
+        if (!token) {
+            window.location.href = '/login';
+            return;
+        }
+        const response = await fetch(url, {
+            ...options,
+            headers: {...options.headers, 'Authorization': `Bearer ${token}`}
+        });
+        if (response.status === 401) {
+            tokenManager.clearToken();
+            window.location.href = '/login';
+            return;
+        }
+        return response;
     };
 
     if (!window.axios) return;

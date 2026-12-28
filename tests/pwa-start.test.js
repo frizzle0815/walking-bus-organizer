@@ -54,6 +54,7 @@ test('PWA startup shares registration, checks once and keeps explicit push refre
 test('switching to a new service worker reloads the page once', () => {
     const {context, calls} = setup();
     context.navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    context.navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
     assert.deepEqual(calls, ['reload']);
 });
 
@@ -83,4 +84,23 @@ test('registration failure can be retried from push settings', async () => {
     await assert.rejects(context.registerServiceWorker(), /offline/);
     service.register = register;
     assert.equal(await context.registerServiceWorker(), registration);
+});
+
+
+test('Resuming an online PWA checks the menu registration separately from push', async () => {
+    const {context, calls, registration} = setup();
+    context.navigator.serviceWorker.controller = {};
+    context.navigator.serviceWorker.getRegistration = async scope => {
+        calls.push(scope);
+        return registration;
+    };
+    context.navigator.onLine = false;
+    await context.checkMenuUpdate();
+    context.navigator.onLine = true;
+    context.document.hidden = true;
+    await context.checkMenuUpdate();
+    assert.deepEqual(calls, []);
+    context.document.hidden = false;
+    await context.checkMenuUpdate();
+    assert.deepEqual(calls, ['/', 'update']);
 });

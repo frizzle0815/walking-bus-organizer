@@ -2,9 +2,9 @@
 
 from datetime import datetime, timedelta
 
-from flask import jsonify, render_template, request
+from flask import jsonify, make_response, render_template, request
 
-from .. import WEEKDAY_MAPPING, get_current_date
+from .. import TIMEZONE, WEEKDAY_MAPPING, get_current_date
 from ..auth import require_auth
 from ..models import DailyNote, SchoolHoliday, WalkingBusOverride, WalkingBusSchedule, db
 from ..services.holiday_service import HolidayService
@@ -15,7 +15,11 @@ from .common import commit_bus_change, get_current_walking_bus_id
 
 @bp.route("/calendar")
 def calendar_view():
-    return render_template("calendar.html", today=get_current_date().isoformat())
+    today = get_current_date()
+    response = make_response(render_template("calendar.html", today=today.isoformat()))
+    midnight = datetime.combine(today + timedelta(days=1), datetime.min.time(), tzinfo=TIMEZONE)
+    response.headers['X-WB-Expires'] = str(int(midnight.timestamp() * 1000))
+    return response
 
 
 def check_walking_bus_day_base(date, include_reason=False, walking_bus_id=None):

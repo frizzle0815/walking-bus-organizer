@@ -19,6 +19,7 @@ function client() {
             requests.push({url, opts});
             const data = await replies.shift();
             if (data instanceof Error) throw data;
+            if (data?.status === 401) return {status: 401, ok: false};
             return {ok: true, json: async () => data};
         }
     };
@@ -71,4 +72,29 @@ test('Late checks cannot undo renewal or restore a logged-out session', async ()
     manager.clearToken();
     assert.equal(await late, null);
     assert.equal(values.has('auth_token'), false);
+});
+
+test('Menu reads start immediately, changes and login links still wait for auth', async () => {
+    const {context, replies, requests} = client();
+    replies.push({}, {}, {authenticated: true, auth_token: 'one'}, {}, {});
+    await Promise.all([
+        context.fetchWithAuth('/api/stations?admin=1'),
+        context.fetchWithAuth('/api/calendar/months/2026/12/3'),
+        context.fetchWithAuth('/api/stations', {method: 'POST'}),
+        context.fetchWithAuth('/api/generate-temp-token')
+    ]);
+    assert.deepEqual(requests.map(r => r.url), ['/api/stations?admin=1', '/api/calendar/months/2026/12/3',
+        '/api/check-auth-cookie', '/api/stations', '/api/generate-temp-token']);
+    assert.ok(requests.slice(0, 2).every(r => r.opts.cache === 'no-store'));
+    assert.ok(requests.slice(3).every(r => r.opts.headers.Authorization === 'Bearer one'));
+});
+
+test('A rejected menu read restores the backup and retries only once', async () => {
+    const {context, replies, requests, values} = client();
+    values.set('auth_token', 'backup');
+    replies.push({status: 401}, {authenticated: false}, {success: true, auth_token: 'backup'}, {});
+    const path = '/api/companions/roster?weeks=4';
+    assert.ok((await context.fetchWithAuth(path)).ok);
+    assert.deepEqual(requests.map(r => r.url), [path, '/api/check-auth-cookie', '/api/check-auth-localstorage', path]);
+    assert.equal(requests.at(-1).opts.headers.Authorization, 'Bearer backup');
 });

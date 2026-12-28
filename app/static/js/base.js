@@ -103,11 +103,20 @@ async function startPushWorker() {
     await updateNotificationIndicator();
 }
 
- navigator.serviceWorker?.addEventListener('controllerchange', () => {
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
     console.log('[BASE.HTML][UPDATE] New service worker took control, reloading page');
     window.location.reload();
-});
+}, {once: true});
 
+async function checkMenuUpdate() {
+    if (document.hidden || !navigator.onLine || !navigator.serviceWorker?.controller) return;
+    try {
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        if (registration && !registration.installing && !registration.waiting) await registration.update();
+    } catch (error) {
+        console.warn('Menü-Update nicht verfügbar', error);
+    }
+}
 
 window.PWAManager = {
     status: { isInstalled: false },
@@ -365,7 +374,11 @@ setupMenuNavigation(document.getElementById('app-menu'));
      const darkModeToggle = document.getElementById('darkModeToggle');
      const prefersDarkScheme = window.matchMedia('(prefers-color-scheme: dark)');
      const menu = document.getElementById('app-menu');
-     if (menu) setupSideMenu(menu);
+     if (menu) {
+         setupSideMenu(menu);
+         document.addEventListener('visibilitychange', checkMenuUpdate);
+         window.addEventListener('online', checkMenuUpdate);
+     }
 
      const root = document.documentElement;
      function applyTheme(theme) {

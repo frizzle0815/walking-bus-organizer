@@ -46,5 +46,5 @@
 - Daily cleanup at 03:00 Europe/Berlin keeps notes for the current month and overrides and holidays for both the current month and the current Monday–Sunday week. Participation, attendance and weather expire daily.
 - Roster cleanup runs on Mondays at 03:00 Europe/Berlin. Keep the current week's assignments and expired custom plans for read-only display. Keep open-ended plans. Both cleanup jobs also catch up at startup.
 
-## Next release
-- Before the next release, implement and test a version check on PWA launch and resume. Reload once per new version when online, version local CSS and JavaScript URLs, and preserve login sessions and push subscriptions. A push worker version bump alone does not reload the dashboard.
+## PWA updates and menu cache
+- The root worker /offline-worker.js preloads anonymous menu HTML and versioned CSS/JS after the dashboard loads. Only add pages without personal data to SHELLS in app/routes/app_cache.py. Keep /notifications, login URLs, the manifest and API responses out of the menu cache. The calendar expires at local midnight. Test launch, resume and one reload on updates. Keep the push registration under /static/ separate.

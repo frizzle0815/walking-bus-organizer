@@ -54,11 +54,6 @@ def update_pwa_status():
     return jsonify({"success": True})
 
 
-@bp.route('/offline-worker.js')
-def offline_worker():
-    return send_from_directory(current_app.static_folder, 'offline-worker.js', max_age=0)
-
-
 @bp.route('/static/service-worker.js')
 def service_worker():
     return send_from_directory('static', 'service-worker.js')

@@ -1,9 +1,11 @@
 """Regressionstests für die ausgelagerten Skripte und Stylesheets."""
 
+import json
 import os
 import re
 import tempfile
 import unittest
+from datetime import date, datetime
 from unittest.mock import patch
 
 from flask import Flask, render_template
@@ -28,12 +30,14 @@ class PageAssets(unittest.TestCase):
                         template, today='2027-01-03', git_revision={}, tokens=[],
                         grouped_subscriptions={}, grouped_logs={}, grouped_jobs={}, token_count=0, max_tokens=5)
                     for url in re.findall(r'(?:src|href)="(/static/(?:css|js)/[^"]+)"', html):
-                        if url in checked:
+                        if url.split('?')[0] in checked:
                             continue
                         with client.get(url) as asset:
                             self.assertEqual(asset.status_code, 200, url)
                             self.assertTrue(asset.data.strip(), url)
-                        checked.add(url)
+                            self.assertRegex(url, r'\?v=[0-9a-f]{16}$')
+                            self.assertTrue(asset.cache_control.immutable)
+                        checked.add(url.split('?')[0])
         self.assertIn('/static/js/auth.js', checked)
         self.assertIn('/static/css/base.css', checked)
 
@@ -62,3 +66,37 @@ class PageAssets(unittest.TestCase):
         with self.app.test_request_context('/login'):
             html = render_template('login.html', hide_menu=True, git_revision={})
             self.assertNotIn('id="app-menu"', html)
+
+    def test_worker_preloads_only_generic_pages_and_versioned_assets(self):
+        client = self.app.test_client()
+        worker = client.get('/offline-worker.js')
+        self.assertTrue(worker.cache_control.no_cache)
+        config = json.loads(worker.text.splitlines()[0].split(' = ')[1].rstrip(';'))
+        self.assertEqual(config['pages'], ['/', '/admin', '/companions', '/calendar', '/share'])
+        for url in config['assets']:
+            self.assertRegex(url, r'^/static/(css|js)/[\w.-]+\?v=[0-9a-f]{16}$')
+            with client.get(url) as asset:
+                self.assertTrue(asset.cache_control.immutable, url)
+        with client.get('/static/js/admin.js?v=old') as asset:
+            self.assertFalse(asset.cache_control.immutable)
+
+        headers = {'X-WB-Shell': config['version']}
+        for url in config['pages']:
+            shell = client.get(url, headers=headers)
+            self.assertEqual(shell.headers.get('X-WB-Shell'), config['version'], url)
+            self.assertNotIn('Set-Cookie', shell.headers)
+            self.assertTrue(client.get(url).cache_control.no_store)
+
+        for url in ['/admin?token=example', '/api/check-auth-cookie', '/manifest?token=example']:
+            response = client.get(url, headers=headers)
+            self.assertTrue(response.cache_control.no_store, url)
+            self.assertNotIn('X-WB-Shell', response.headers)
+        client.set_cookie('auth_token', 'example')
+        self.assertNotIn('X-WB-Shell', client.get('/', headers=headers).headers)
+
+    def test_calendar_expires_at_next_local_midnight(self):
+        from app import TIMEZONE
+        with patch('app.routes.calendar.get_current_date', return_value=date(2026, 3, 29)):
+            response = self.app.test_client().get('/calendar')
+        expiry = datetime.fromtimestamp(int(response.headers['X-WB-Expires']) / 1000, TIMEZONE)
+        self.assertEqual(expiry.isoformat()[:19], '2026-03-30T00:00:00')

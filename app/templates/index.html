@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block page_styles %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css', v=7) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -85,7 +85,7 @@
     }
     const initialLoadTimer = setTimeout(showLoadError, 5000);
 </script>
-<script src="/static/js/live-state.js?v=5"></script>
-<script src="{{ url_for('static', filename='js/index.js', v=7) }}"></script>
+<script src="{{ url_for('static', filename='js/live-state.js') }}"></script>
+<script src="{{ url_for('static', filename='js/index.js') }}"></script>
 
 {% endblock %}
