@@ -330,7 +330,7 @@ function setupMenuNavigation(menu) {
         pending?.removeAttribute('aria-busy');
         pending = null;
     }
-    menu.querySelector('nav').addEventListener('click', event => {
+    menu.querySelector('.offcanvas-body').addEventListener('click', event => {
         const link = event.target.closest('a');
         if (!link || event.defaultPrevented || event.button !== 0 ||
             event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target) return;

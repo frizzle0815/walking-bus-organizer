@@ -53,6 +53,7 @@ test('Die Anleitung übt Abmeldung, Anmeldung und Ankunft ohne Live-Verbindung o
     arrival.onclick();
     assert.ok(row.classes.has('participant-status-attending'));
     assert.equal(byId('guide-next').textContent, 'Fertig');
+    assert.match(byId('guide-instruction').textContent, /dass Mia in den Bus „eingestiegen“ ist/);
     arrival.onclick();
     assert.ok(row.classes.has('participant-status-active'));
     byId('guide-back').onclick();

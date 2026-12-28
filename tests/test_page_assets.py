@@ -57,7 +57,10 @@ class PageAssets(unittest.TestCase):
             with self.subTest(path=path), self.app.test_request_context(path):
                 html = render_template('base.html')
                 menu = html.split('<nav aria-label="Hauptmenü">')[1].split('</nav>')[0]
-                self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths + ['/#anleitung'])
+                self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths)
+                settings = html.split('<div class="menu-settings">')[1].split('</div>')[0]
+                self.assertIn('id="open-guide" href="/#anleitung"', settings)
+                self.assertIn('class="menu-version"', html)
                 self.assertEqual(re.findall(r'href="([^"]+)" aria-current="page"', menu), [path])
                 self.assertEqual('id="fontSizeSlider"' in html, path == '/')
                 for element in ('connection-status', 'notification-status', 'current-time'):
@@ -68,6 +71,16 @@ class PageAssets(unittest.TestCase):
         with self.app.test_request_context('/login'):
             html = render_template('login.html', hide_menu=True, git_revision={})
             self.assertNotIn('id="app-menu"', html)
+
+    def test_menu_version_changes_with_the_build_and_invalidates_cached_pages(self):
+        from app.routes import app_cache
+        client = self.app.test_client()
+        with patch.object(app_cache, 'APP_VERSION', 'develop · Build 23'):
+            self.assertIn('develop · Build 23', client.get('/').text)
+            development = app_cache.build_version()
+        with patch.object(app_cache, 'APP_VERSION', 'v1.07b'):
+            self.assertIn('v1.07b', client.get('/calendar').text)
+            self.assertNotEqual(development, app_cache.build_version())
 
     def test_worker_preloads_only_generic_pages_and_versioned_assets(self):
         client = self.app.test_client()

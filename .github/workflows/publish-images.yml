@@ -43,6 +43,14 @@ jobs:
             type=ref,event=tag
             type=sha,prefix=sha-
 
+      - name: Record app version in the Docker build context
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            printf '%s\n' "$GITHUB_REF_NAME" > app/VERSION
+          else
+            printf '%s · Build %s\n' "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" > app/VERSION
+          fi
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:

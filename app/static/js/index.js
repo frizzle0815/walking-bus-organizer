@@ -1246,7 +1246,7 @@ function setupGuide() {
         {
             state: PARTICIPANT_STATES.ATTENDING,
             title: 'Blau heißt angekommen',
-            text: 'Der blaue Haken und der Rahmen zeigen, dass Mia da ist. Ein weiterer Tipp auf ihren Namen macht das rückgängig.'
+            text: 'Der blaue Haken und der Rahmen zeigen, dass Mia in den Bus „eingestiegen“ ist. Ein weiterer Tipp auf ihren Namen macht das rückgängig.'
         }
     ];
     let step;

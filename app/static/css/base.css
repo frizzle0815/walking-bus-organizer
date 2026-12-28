@@ -254,7 +254,7 @@
 
 #app-menu a[aria-current] :is(svg, small) { color: inherit; }
 
-#app-menu .offcanvas-body :is(button, label) {
+#app-menu .offcanvas-body :is(button, label, #open-guide) {
     gap: 10px;
     font-size: .875rem;
     font-weight: 500;
@@ -275,8 +275,10 @@
     padding-inline: 12px;
 }
 
-.menu-settings label { display: flex; align-items: center; }
-#app-menu .menu-settings label + button { border-top: 1px solid var(--bs-border-color); }
+.menu-settings :is(label, a) { display: flex; align-items: center; }
+#app-menu #open-guide { color: var(--wb-muted); text-decoration: none; }
+#app-menu #open-guide:hover { color: var(--wb-blue); }
+#app-menu .menu-settings > * + * { border-top: 1px solid var(--bs-border-color); }
 .menu-settings svg, #install-app svg { color: var(--wb-muted); }
 #fontSizeSlider {
     flex: 1;
@@ -337,11 +339,22 @@
     .menu-switch::before { transition: transform .2s; }
 }
 
+#app-menu .menu-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-right: 12px;
+    margin-top: 4px;
+}
 #app-menu .menu-logout {
     color: var(--wb-red-accent, #b23546);
-    align-self: flex-start;
     padding-inline: 12px;
-    margin-top: 4px;
+}
+#app-menu .menu-version {
+    font-size: .72rem;
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
 }
 
 .app-bar :focus-visible, #app-menu :focus-visible {
@@ -356,7 +369,7 @@
 }
 
 /* Der Seitenwechsel beginnt erst mit den ersten Daten der gewählten Ansicht. */
-#app-menu nav a[aria-busy="true"]::after,
+#app-menu a[aria-busy="true"]::after,
 .menu-waiting #app-menu nav a[aria-current]::after {
     content: "";
     margin-left: auto;
@@ -368,7 +381,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-    #app-menu nav a[aria-busy="true"]::after,
+    #app-menu a[aria-busy="true"]::after,
     .menu-waiting #app-menu nav a[aria-current]::after { animation: spin .7s linear infinite; }
 
     /* Der Browser hält die abgedunkelte alte Seite hinter dem Live-Menü.
