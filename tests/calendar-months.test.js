@@ -16,6 +16,10 @@ function element() {
         querySelector(key) { return fields[key] ??= element(); },
         append(...nodes) { children.push(...nodes); },
         set innerHTML(value) { this.firstElementChild = this.querySelector('.day-number'); },
+        setAttribute(key, value) { this[key] = value; },
+        removeAttribute(key) { delete this[key]; },
+        querySelectorAll() { return []; },
+        prepend() {}, remove() {}, focus() {}, scrollIntoView() {},
         dataset: {}
     };
 }
@@ -63,5 +67,64 @@ test('Past days keep reasons and notes. Loading more preserves earlier months an
         '/api/calendar/months/2027/11/1',
         '/api/calendar/months/2027/11/1',
         '/api/calendar/months/2028/0/1'
+    ]);
+});
+
+test('Day editor keeps a note draft separate from a cancellation and restores the schedule without a reason', async () => {
+    const nodes = {};
+    const byId = id => nodes[id] ??= element();
+    const date = '2027-02-01';
+    byId('calendar-container').dataset.today = date;
+    const day = {date, is_active: true, reason_type: 'ACTIVE', note: 'Bisherige Notiz'};
+    const posts = [];
+    const fetchWithAuth = async (url, options) => {
+        if (options.method !== 'POST') return {ok: true, json: async () => [day], headers: new Map()};
+        const data = JSON.parse(options.body);
+        posts.push([url, data]);
+        const reply = data.reason === undefined ? {note: data.note || null} :
+            {is_active: !data.reason, reason_type: data.reason ? 'MANUAL_OVERRIDE' : 'ACTIVE', reason: data.reason};
+        return {ok: true, json: async () => reply};
+    };
+    const document = {
+        createDocumentFragment: element, createElement: element, getElementById: byId,
+        addEventListener(type, callback) { if (type === 'DOMContentLoaded') callback(); }
+    };
+    let open = false;
+    class Modal {
+        show() { open = true; }
+        hide() { open = false; }
+    }
+    vm.runInNewContext(script, {document, fetchWithAuth, bootstrap: {Modal}});
+    await new Promise(setImmediate);
+    const cell = byId('calendar-container').children[0].children[0].children[1].children.at(-1);
+    cell.click();
+    assert.equal(byId('modalTitle').textContent, 'Montag, 1. Februar 2027');
+    assert.equal(byId('noteInput').value, 'Bisherige Notiz');
+    byId('noteInput').value = 'Neuer Entwurf';
+    byId('noteInput').input();
+    byId('changeStatus').click();
+    assert.equal(byId('toggleWalkingBus').disabled, true);
+    byId('reasonInput').value = 'Sturm';
+    byId('reasonInput').input();
+    await byId('toggleWalkingBus').click();
+    assert.equal(open, true);
+    assert.equal(byId('noteInput').value, 'Neuer Entwurf');
+    assert.equal(cell.querySelector('.day-note').textContent, 'Bisherige Notiz');
+    assert.equal(cell.querySelector('.day-reason').textContent, 'Sturm');
+    await byId('saveNote').click();
+    assert.equal(cell.querySelector('.day-note').textContent, 'Neuer Entwurf');
+    byId('removeNote').click();
+    assert.equal(byId('deleteNote').hidden, false);
+    byId('backToNote').click();
+    byId('changeStatus').click();
+    assert.equal(byId('reasonField').hidden, true);
+    assert.equal(byId('toggleWalkingBus').textContent, 'Absage zurücknehmen');
+    await byId('toggleWalkingBus').click();
+    assert.equal(open, false);
+    assert.ok(cell.classes.has('day-active'));
+    assert.deepEqual(posts, [
+        ['/api/walking-bus-override', {date, reason: 'Sturm'}],
+        ['/api/daily-note', {date, note: 'Neuer Entwurf'}],
+        ['/api/walking-bus-override', {date, reason: ''}]
     ]);
 });
