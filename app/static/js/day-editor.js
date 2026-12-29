@@ -10,7 +10,9 @@ function createDayEditor(updateDay) {
     const editor = new bootstrap.Modal(modal);
     const reasonInput = document.getElementById('reasonInput');
     const noteInput = document.getElementById('noteInput');
-    const changeStatus = document.getElementById('changeStatus');
+    const dutyTab = document.getElementById('dutyTab');
+    const statusTab = document.getElementById('statusTab');
+    const noteTab = document.getElementById('noteTab');
     const toggle = document.getElementById('toggleWalkingBus');
     const saveNote = document.getElementById('saveNote');
     const deleteNote = document.getElementById('deleteNote');
@@ -33,11 +35,22 @@ function createDayEditor(updateDay) {
 
     function showPanel(panel) {
         const isNote = panel === 'note';
+        const isDuty = panel === 'duty';
+        if (dutyTab) {
+            dutyTab.setAttribute('aria-pressed', String(isDuty));
+            document.getElementById('dutyBody').hidden = !isDuty;
+            document.getElementById('dutyFooter').hidden = !isDuty;
+        }
+        statusTab.setAttribute('aria-pressed', String(panel === 'status'));
+        noteTab.setAttribute('aria-pressed', String(isNote || panel === 'delete'));
+        modal.setAttribute('aria-describedby', isDuty ? 'status' : 'dayStatus');
+        document.getElementById('busBody').hidden = isDuty;
+        document.getElementById('busFooter').hidden = isDuty;
         document.getElementById('noteEditor').hidden = !isNote;
         document.getElementById('statusEditor').hidden = panel !== 'status';
         document.getElementById('deletePrompt').hidden = panel !== 'delete';
-        document.getElementById('cancelDay').hidden = !isNote;
-        back.hidden = isNote;
+        document.getElementById('cancelDay').hidden = panel === 'delete';
+        back.hidden = panel !== 'delete';
         saveNote.hidden = !isNote;
         toggle.hidden = panel !== 'status';
         deleteNote.hidden = panel !== 'delete';
@@ -46,29 +59,27 @@ function createDayEditor(updateDay) {
         document.getElementById('busBody').scrollTop = 0;
     }
 
-    function renderEditor(day) {
+    function renderEditor(day, panel) {
         const manual = day.reason_type === 'MANUAL_OVERRIDE';
-        const action = manual
-            ? (day.is_active ? 'Zusage zurücknehmen' : 'Absage zurücknehmen')
-            : (day.is_active ? 'Walking Bus absagen' : 'Walking Bus zusagen');
+        statusTab.textContent = day.is_active ? 'Absagen' : 'Aktivierung';
+        noteTab.querySelector('i').hidden = !day.note;
         document.getElementById('dayStatus').dataset.state = day.is_active ? 'active' : manual ? 'cancelled' : 'off';
         document.getElementById('statusText').textContent = busStatusText(day);
         document.getElementById('currentReason').textContent = day.reason || '';
-        changeStatus.querySelector('span').textContent = action;
-        changeStatus.querySelector('i').className = 'bi ' + (manual ? 'bi-arrow-counterclockwise' :
-            day.is_active ? 'bi-x-circle' : 'bi-check-circle');
-        changeStatus.classList.toggle('danger-text', day.is_active && !manual);
-        toggle.textContent = action;
+        document.getElementById('statusAction').textContent = day.is_active
+            ? 'Der Walking Bus soll ausfallen.'
+            : 'Der Walking Bus soll doch stattfinden.';
+        toggle.textContent = day.is_active ? 'Bus absagen' : manual ? 'Absage aufheben' : 'Bus aktivieren';
         toggle.classList.toggle('danger', day.is_active);
         document.getElementById('reasonField').hidden = manual;
-        document.getElementById('reasonLabel').textContent = day.is_active ? 'Grund für die Absage' : 'Grund für die Zusage';
+        document.getElementById('reasonLabel').textContent = day.is_active ? 'Grund für die Absage' : 'Grund für die Aktivierung';
         reasonInput.placeholder = day.is_active ? 'z. B. Sturmwarnung' : 'z. B. Schulfest';
         const hint = document.getElementById('restoreHint');
         hint.hidden = !manual;
         hint.textContent = day.original_reason
             ? `Danach gilt wieder der reguläre Fahrplan (${day.original_reason}).`
             : 'Danach gilt wieder der reguläre Fahrplan.';
-        showPanel('note');
+        showPanel(panel);
     }
 
     function openDay(cell, day) {
@@ -76,23 +87,21 @@ function createDayEditor(updateDay) {
         document.getElementById('modalTitle').textContent = dayFormat.format(new Date(day.date));
         reasonInput.value = '';
         noteInput.value = day.note || '';
-        renderEditor(day);
+        const busPanel = day.note || statusTab.hidden ? 'note' : 'status';
+        renderEditor(day, dutyTab && !dutyTab.hidden ? 'duty' : busPanel);
         editor.show();
     }
 
-    changeStatus.addEventListener('click', () => {
-        showPanel('status');
-        if (selected.day.reason_type === 'MANUAL_OVERRIDE') back.focus();
-        else reasonInput.focus();
-    });
+    dutyTab?.addEventListener('click', () => showPanel('duty'));
+    statusTab.addEventListener('click', () => showPanel('status'));
+    noteTab.addEventListener('click', () => showPanel('note'));
     removeNote.addEventListener('click', () => {
         showPanel('delete');
         back.focus();
     });
     back.addEventListener('click', () => {
-        const previous = toggle.hidden ? removeNote : changeStatus;
         showPanel('note');
-        previous.focus();
+        removeNote.focus();
     });
     for (const input of [noteInput, reasonInput]) input.addEventListener('input', updateInputs);
 
@@ -155,7 +164,7 @@ function createDayEditor(updateDay) {
         // Eine Änderung am Fahrplan speichert keinen offenen Notizentwurf.
         if (statusChange) reasonInput.value = '';
         else noteInput.value = day.note || '';
-        renderEditor(day);
+        renderEditor(day, 'note');
         saveResult.textContent = statusChange ? 'Fahrplan geändert. Deine Notiz ist noch nicht gespeichert.' :
             day.note ? 'Notiz gespeichert.' : 'Notiz gelöscht.';
         saveResult.scrollIntoView({block: 'nearest'});

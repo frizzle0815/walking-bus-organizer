@@ -410,33 +410,24 @@
 
     const dayModal = $('#reasonModal');
     // Sonderfahrten außerhalb des Fahrplans werden im großen Kalender angelegt.
-    function setBusAction(date, active, reasonType) {
-        $('#changeStatus').hidden = !active && reasonType !== 'MANUAL_OVERRIDE' &&
+    function setDayTabs(date, active, reasonType, showDuty) {
+        $('#dutyTab').hidden = !showDuty;
+        $('#statusTab').hidden = !active && reasonType !== 'MANUAL_OVERRIDE' &&
             !activeDays.includes(keys[weekday(date)]);
+        $('#dayTabs').hidden = !showDuty && $('#statusTab').hidden;
     }
     const openDay = createDayEditor((cell, day, statusChange) => {
         if (statusChange) {
-            // Nach einer Zu- oder Absage die tatsächliche Besetzung neu laden.
-            $('#dayTabs').hidden = true;
-            setBusAction(day.date, day.is_active, day.reason_type);
+            // Bis zum Neuladen keine veraltete Besetzung anbieten.
+            setDayTabs(day.date, day.is_active, day.reason_type, false);
             dayModal.addEventListener('hidden.bs.modal', () => load(), { once: true });
         } else {
             rosterDays.find((item) => item.date === day.date).note = day.note;
-            $('#busTab i').hidden = !day.note;
             draw();
             return $(`[data-date="${day.date}"]`);
         }
     });
 
-    function selectDayPanel(duty) {
-        $('#dutyTab').setAttribute('aria-pressed', String(duty));
-        $('#busTab').setAttribute('aria-pressed', String(!duty));
-        $('#dutyBody').hidden = $('#dutyFooter').hidden = !duty;
-        $('#busBody').hidden = $('#busFooter').hidden = duty;
-        dayModal.setAttribute('aria-describedby', duty ? 'status' : 'dayStatus');
-    }
-    $('#dutyTab').onclick = () => selectDayPanel(true);
-    $('#busTab').onclick = () => selectDayPanel(false);
     dayModal.addEventListener('hide.bs.modal', (event) => {
         if (busy) event.preventDefault();
     });
@@ -451,10 +442,7 @@
                 '<p class="help">' + info + '</p>' +
                 (day.note ? '<p class="help"><b>Notiz:</b> ' + esc(day.note) + '</p>' : ''));
         }
-        setBusAction(d, day.isActive, day.reasonType);
-        $('#dayTabs').hidden = Boolean(off);
-        $('#busTab i').hidden = !day.note;
-        selectDayPanel(!off);
+        setDayTabs(d, day.isActive, day.reasonType, !off);
         openDay(cell, {
             date: d, is_active: day.isActive, reason_type: day.reasonType,
             reason: day.reasonInfo?.reason || '', original_reason: day.originalReason, note: day.note,

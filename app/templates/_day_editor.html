@@ -8,13 +8,16 @@
                     <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </div>
-            {% if roster_editor %}
-            <div class="switch" id="dayTabs" role="group" aria-label="Tag bearbeiten">
+            <div id="dayTabs" role="group" aria-label="Tag bearbeiten">
+                {% if roster_editor %}
                 <button type="button" aria-controls="dutyBody" id="dutyTab">Begleiter</button>
-                <button type="button" aria-controls="busBody" id="busTab">
-                    <i class="bi bi-sticky" aria-hidden="true" hidden></i>Bus &amp; Notiz
+                {% endif %}
+                <button type="button" aria-controls="statusEditor" id="statusTab"></button>
+                <button type="button" aria-controls="noteEditor" id="noteTab">
+                    <i class="bi bi-sticky" aria-hidden="true" hidden></i>Notiz
                 </button>
             </div>
+            {% if roster_editor %}
             <div class="modal-body" id="dutyBody" hidden>
                 <div id="status"></div>
                 <p class="sm">Änderungen gelten nur für diesen Tag.</p>
@@ -37,11 +40,6 @@
                 </div>
 
                 <div id="noteEditor">
-                    <button type="button" id="changeStatus">
-                        <i class="fas" aria-hidden="true"></i>
-                        <span></span>
-                        <i class="bi bi-chevron-right ms-auto" aria-hidden="true"></i>
-                    </button>
                     <div class="field-title">
                         <label for="noteInput">Notiz für alle</label>
                         <span id="noteCount"></span>
@@ -54,6 +52,7 @@
                 </div>
 
                 <div id="statusEditor" hidden>
+                    <p id="statusAction"></p>
                     <div id="reasonField">
                         <div class="field-title">
                             <label id="reasonLabel" for="reasonInput"></label>

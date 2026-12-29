@@ -556,9 +556,6 @@ html:has(#companions dialog[open]) {
     font-weight: 600;
     max-width: 56%;
 }
-#companions #dayTabs {
-    margin: 12px 14px 0;
-}
 #companions #dutyFooter {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

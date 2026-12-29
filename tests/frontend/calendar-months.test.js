@@ -27,7 +27,7 @@ function element() {
 
 test('Past days keep reasons and notes. Loading more preserves earlier months and retries the failed month.', async () => {
     const nodes = {};
-    const byId = id => nodes[id] ??= element();
+    const byId = id => id === 'dutyTab' ? null : nodes[id] ??= element();
     byId('calendar-container').dataset.today = '2026-12-27';
     const document = {
         createDocumentFragment: element, createElement: element, getElementById: byId,
@@ -77,7 +77,7 @@ test('Past days keep reasons and notes. Loading more preserves earlier months an
 
 test('Day editor keeps a note draft separate from a cancellation and restores the schedule without a reason', async () => {
     const nodes = {};
-    const byId = id => nodes[id] ??= element();
+    const byId = id => id === 'dutyTab' ? null : nodes[id] ??= element();
     const date = '2027-02-01';
     byId('calendar-container').dataset.today = date;
     const day = {date, is_active: true, reason_type: 'ACTIVE', note: 'Bisherige Notiz'};
@@ -105,10 +105,14 @@ test('Day editor keeps a note draft separate from a cancellation and restores th
     const cell = byId('calendar-container').children[0].children[0].children[1].children.at(-1);
     cell.click();
     assert.equal(byId('modalTitle').textContent, 'Montag, 1. Februar 2027');
+    assert.equal(byId('statusTab').textContent, 'Absagen');
+    assert.equal(byId('noteTab')['aria-pressed'], 'true');
     assert.equal(byId('noteInput').value, 'Bisherige Notiz');
     byId('noteInput').value = 'Neuer Entwurf';
     byId('noteInput').input();
-    byId('changeStatus').click();
+    byId('statusTab').click();
+    assert.equal(byId('noteEditor').hidden, true);
+    assert.equal(byId('statusEditor').hidden, false);
     assert.equal(byId('toggleWalkingBus').disabled, true);
     byId('reasonInput').value = 'Sturm';
     byId('reasonInput').input();
@@ -122,9 +126,11 @@ test('Day editor keeps a note draft separate from a cancellation and restores th
     byId('removeNote').click();
     assert.equal(byId('deleteNote').hidden, false);
     byId('backToNote').click();
-    byId('changeStatus').click();
+    byId('statusTab').click();
     assert.equal(byId('reasonField').hidden, true);
-    assert.equal(byId('toggleWalkingBus').textContent, 'Absage zurücknehmen');
+    assert.equal(byId('statusTab').textContent, 'Aktivierung');
+    assert.equal(byId('statusAction').textContent, 'Der Walking Bus soll doch stattfinden.');
+    assert.equal(byId('toggleWalkingBus').textContent, 'Absage aufheben');
     await byId('toggleWalkingBus').click();
     assert.equal(open, false);
     assert.ok(cell.classes.has('day-active'));
@@ -137,4 +143,40 @@ test('Day editor keeps a note draft separate from a cancellation and restores th
             is_active: false, reason_type: 'MANUAL_OVERRIDE', reason: 'Sturm', original_reason: ''
         }}]
     ]);
+});
+
+test('Dienstplan trennt Begleiter, Bus und Notiz und behält Entwürfe beim Wechsel', () => {
+    const nodes = {};
+    const byId = id => nodes[id] ??= element();
+    const context = {document: {getElementById: byId}, bootstrap: {Modal: class { show() {} }}};
+    vm.runInNewContext(readApp('static/js/day-editor.js'), context);
+    const openDay = context.createDayEditor();
+    const date = '2027-02-01';
+    openDay(element(), {date, is_active: true});
+    assert.equal(byId('dutyTab')['aria-pressed'], 'true');
+    assert.equal(byId('busBody').hidden, true);
+    byId('statusTab').click();
+    assert.equal(byId('dutyFooter').hidden, true);
+    assert.equal(byId('statusTab').textContent, 'Absagen');
+    byId('reasonInput').value = 'Sturm';
+    byId('noteTab').click();
+    assert.equal(byId('saveNote').hidden, false);
+    assert.equal(byId('toggleWalkingBus').hidden, true);
+    byId('dutyTab').click();
+    byId('statusTab').click();
+    assert.equal(byId('reasonInput').value, 'Sturm');
+    assert.equal(byId('toggleWalkingBus').disabled, false);
+
+    byId('dutyTab').hidden = true;
+    openDay(element(), {date, is_active: false, reason_type: 'HOLIDAY'});
+    assert.equal(byId('statusTab')['aria-pressed'], 'true');
+    assert.equal(byId('statusTab').textContent, 'Aktivierung');
+    assert.equal(byId('reasonLabel').textContent, 'Grund für die Aktivierung');
+    assert.equal(byId('toggleWalkingBus').textContent, 'Bus aktivieren');
+    assert.equal(byId('toggleWalkingBus').disabled, true);
+
+    byId('statusTab').hidden = true;
+    openDay(element(), {date, is_active: false, reason_type: 'WEEKEND'});
+    assert.equal(byId('noteTab')['aria-pressed'], 'true');
+    assert.equal(byId('statusEditor').hidden, true);
 });

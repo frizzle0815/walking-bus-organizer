@@ -59,17 +59,31 @@
 [data-bs-theme="dark"] #dayStatus[data-state="cancelled"] { color: #fff1f3; }
 #currentReason { font-size: .87rem; white-space: pre-line; }
 
-#reasonModal #changeStatus {
-    width: 100%;
-    justify-content: flex-start;
-    padding: 0 10px;
-    border-radius: 0;
-    border-bottom: 1px solid var(--line);
-    min-height: 50px;
-    color: var(--wb-blue);
+#dayTabs {
+    display: flex;
+    flex-shrink: 0;
+    margin: 10px 14px 0;
+    padding: 4px;
+    gap: 3px;
+    border-radius: 10px;
+    background: var(--wb-gray);
 }
-#changeStatus .bi-chevron-right { font-size: .76rem; }
-#reasonModal #changeStatus.danger-text, #reasonModal #removeNote, #saveError { color: var(--danger); }
+#reasonModal #dayTabs button {
+    flex: 1;
+    min-height: 39px;
+    padding: 0 2px;
+    gap: 5px;
+    font-size: clamp(.78rem, 3.8vw, .9rem);
+    color: var(--wb-muted);
+}
+#reasonModal #dayTabs [aria-pressed="true"] {
+    color: var(--text-color);
+    background: var(--card-bg);
+    box-shadow: 0 1px 5px #1e304820;
+}
+#dayTabs i { color: var(--wb-blue); }
+#statusAction { font-weight: 600; }
+#reasonModal #removeNote, #saveError { color: var(--danger); }
 #reasonModal #removeNote { margin-bottom: -8px; font-size: .86rem; }
 #reasonModal .field-title {
     display: flex;
