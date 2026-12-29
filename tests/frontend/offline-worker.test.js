@@ -5,8 +5,10 @@ const {readApp} = require('./support');
 
 const source = readApp('static/offline-worker.js');
 const origin = 'https://bus.test';
+const legacyURL = origin + '/offline-worker.js';
 
-async function worker() {
+async function worker({script = legacyURL + '?v=new', active = null, legacyCache = false,
+                       windows = [{id: 'page'}, {id: 'legacy'}]} = {}) {
     const listeners = {}, calls = [], deleted = [], entries = new Map();
     const cache = {
         add: request => entries.set(request.url, new Response('offline')),
@@ -14,13 +16,15 @@ async function worker() {
         match: path => entries.get(path)?.clone()
     };
     const self = {
-        location: {origin}, navigator: {onLine: true},
+        location: {origin, href: script}, navigator: {onLine: true},
+        registration: {active: active && {scriptURL: active}},
         addEventListener: (event, fn) => { listeners[event] = fn; },
-        clients: {matchAll: async () => [{id: 'page'}, {id: 'legacy'}]},
+        clients: {matchAll: async () => windows},
         skipWaiting() { self.activated = true; }
     };
     const caches = {
         open: () => cache, match: cache.match,
+        has: async key => legacyCache && key === 'walking-bus-offline',
         keys: async () => ['walking-bus-offline', 'walking-bus-menu-old', 'walking-bus-menu-new', 'walking-bus-static-v1'],
         delete: key => deleted.push(key)
     };
@@ -88,6 +92,18 @@ test('Offline PWA startup and dashboard use the read-only view', async () => {
     self.navigator.onLine = false;
     assert.equal(await visit('/pwa-login/example'), 'offline');
     assert.equal(await visit('/'), 'offline');
+});
+
+test('Only the first unversioned v1.07b upgrade takes over a single dashboard automatically', async () => {
+    const legacy = {script: legacyURL, active: legacyURL, legacyCache: true, windows: [{url: origin + '/'}]};
+    assert.ok((await worker(legacy)).self.activated);
+    for (const change of [
+        {active: null}, {legacyCache: false}, {script: legacyURL + '?v=new'}, {active: legacyURL + '?v=old'},
+        {windows: []}, {windows: [...legacy.windows, ...legacy.windows]},
+        {windows: [{url: origin + '/pwa-login/example'}]}, {windows: [{url: origin + '/calendar'}]}
+    ]) {
+        assert.ok(!(await worker({...legacy, ...change})).self.activated);
+    }
 });
 
 test('An older open tab cannot be forced to reload during a save', async () => {

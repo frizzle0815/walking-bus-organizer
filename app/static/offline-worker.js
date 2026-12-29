@@ -3,6 +3,19 @@
 const prefix = 'walking-bus-menu-';
 const cacheName = prefix + menuCache.version;
 const fallback = '/static/offline.html';
+const legacyCache = 'walking-bus-offline';
+
+async function upgradeLegacyDashboard() {
+    // v1.07b lädt bei controllerchange neu, kennt aber ACTIVATE_MENU noch nicht.
+    // Nur beim Update der alten Registrierung ohne ?v= einmalig übernehmen.
+    const legacyURL = self.location.origin + '/offline-worker.js';
+    if (self.location.href !== legacyURL || self.registration.active?.scriptURL !== legacyURL ||
+        !await caches.has(legacyCache)) return;
+    const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    if (windows.length === 1 && new URL(windows[0].url).pathname === '/') {
+        await self.skipWaiting();
+    }
+}
 
 async function loadShell(path, cache) {
     const response = await fetch(path, {
@@ -30,8 +43,7 @@ self.addEventListener('install', event => {
                 await response.arrayBuffer();
             })
         ]);
-        // Ältere App-Seiten laden bei controllerchange sofort neu, auch beim
-        // Speichern. Erst eine aktualisierte Seite darf die Übernahme anstoßen.
+        await upgradeLegacyDashboard();
     })());
 });
 
@@ -50,7 +62,7 @@ self.addEventListener('message', event => {
 
 self.addEventListener('activate', event => {
     event.waitUntil(caches.keys().then(keys => Promise.all(keys
-        .filter(key => key === 'walking-bus-offline' || (key.startsWith(prefix) && key !== cacheName))
+        .filter(key => key === legacyCache || (key.startsWith(prefix) && key !== cacheName))
         .map(key => caches.delete(key)))));
 });
 
