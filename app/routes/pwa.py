@@ -21,7 +21,7 @@ from . import bp
 
 @bp.route('/favicon.ico')
 def favicon():
-    return send_from_directory('static/icons', 'favicon.ico')
+    return send_from_directory('static/icons', 'walkbus-192.png')
 
 
 @bp.route("/api/pwa-status", methods=["POST"])

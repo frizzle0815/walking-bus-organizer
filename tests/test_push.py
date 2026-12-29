@@ -226,6 +226,38 @@ class PushTests(unittest.TestCase):
         self.service.prepare_schedule_notifications()
         self.assertEqual(self.http.call_count, 1)
 
+    def test_compact_reminders_keep_status_and_actions(self):
+        person = Participant(id=1, name='Anna-Lena')
+        note = DailyNote(note='Bitte  die\nWarnwesten mitbringen. ' * 6)
+        weather = WeatherCalculation(precipitation=0, pop=0.25)
+        day = get_current_date()
+        message = self.service._reminder(person, day, False, None, weather, note, time(8, 5))
+        self.assertEqual(message['title'], 'Anna-Lena · abgemeldet')
+        self.assertTrue(message['body'].startswith('Start 08:05 · Niederschlag 25 %\nBitte die Warnwesten'))
+        self.assertLessEqual(len(message['body']), 84)
+        self.assertTrue(message['body'].endswith('…'))
+        self.assertEqual(message['actions'][0], {'action': 'toggle_status', 'title': 'Anmelden'})
+        self.assertFalse(message['data']['currentStatus'])
+        self.assertEqual(message['data']['date'], day.isoformat())
+
+        person.name = 'Maximilian Alexander Müller'
+        override = WalkingBusOverride(is_active=False, reason='Glatteis')
+        message = self.service._reminder(person, day, True, override, weather, None, time(8, 5))
+        self.assertEqual(message['data']['participantName'], person.name)
+        self.assertTrue(message['title'].endswith('Müller · Bus abgesagt'))
+        self.assertLessEqual(len(message['title']), 35)
+        self.assertEqual(message['body'], 'Glatteis')
+        self.assertEqual([action['action'] for action in message['actions']], ['okay'])
+
+    def test_extra_trip_reason_and_mixed_precipitation(self):
+        person = Participant(id=1, name='Mia')
+        override = WalkingBusOverride(is_active=True, reason='Schulfest')
+        weather = WeatherCalculation(precipitation=0.15, snow=0.11)
+        message = self.service._reminder(person, get_current_date(), True, override, weather, None, time(7, 45))
+        self.assertEqual(message['title'], 'Mia · angemeldet')
+        self.assertEqual(message['body'], 'Start 07:45 · Regen und Schnee 0,15 mm\nSchulfest')
+        self.assertEqual(message['actions'][0]['title'], 'Abmelden')
+
     def test_reminder_omits_stale_weather(self):
         today = get_current_date()
         row = WeatherCalculation(walking_bus_id=92, date=today, precipitation=2,
@@ -274,8 +306,8 @@ class PushTests(unittest.TestCase):
         sent = {}
         for call in transport.call_args_list:
             payload = json.loads(call.kwargs['data'])
-            self.assertIn('Test-Hinweis', payload['body'])
-            self.assertIn('Starker Regen', payload['body'])
+            self.assertEqual(payload['title'], 'Demo · angemeldet')
+            self.assertEqual(payload['body'], 'Start 07:20 · Regen 0,70 mm\nTest-Hinweis')
             sent.setdefault(call.kwargs['subscription_info']['endpoint'], []).append(payload)
         self.assertEqual(len(sent), 2)
         for messages in sent.values():

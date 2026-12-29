@@ -380,7 +380,7 @@ setupMenuNavigation(document.getElementById('app-menu'));
 
      const root = document.documentElement;
      function applyTheme(theme) {
-         root.dataset.bsTheme = theme;
+         setPageTheme(theme);
          darkModeToggle?.setAttribute('aria-checked', String(theme === 'dark'));
      }
 

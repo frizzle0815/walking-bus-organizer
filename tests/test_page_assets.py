@@ -62,9 +62,14 @@ class PageAssets(unittest.TestCase):
 
     def test_side_menu_routes_and_active_page(self):
         paths = ['/', '/admin', '/companions', '/calendar', '/notifications', '/share']
-        for path in paths:
+        labels = ['Start', 'Teilnehmer', 'Begleiter', 'Kalender', 'Erinnerungen', 'Login-Link']
+        for path, label in zip(paths, labels):
             with self.subTest(path=path), self.app.test_request_context(path):
                 html = render_template('base.html')
+                self.assertIn(f'<title>{label} · Walking Bus</title>', html)
+                self.assertIn(f'property="og:title" content="{label} · Walking Bus"', html)
+                self.assertIn('property="og:image" content="http://localhost/static/icons/walkbus-512.png"', html)
+                self.assertIn('name="theme-color" content="#ffffff"', html)
                 menu = html.split('<nav aria-label="Hauptmenü">')[1].split('</nav>')[0]
                 self.assertEqual(re.findall(r'href="([^"]+)"', menu), paths)
                 settings = html.split('<div class="menu-settings">')[1].split('</div>')[0]
@@ -119,6 +124,7 @@ class PageAssets(unittest.TestCase):
         manifest = client.get('/manifest?token=Example123').json
         self.assertEqual(manifest['start_url'], '/pwa-login/Example123')
         self.assertEqual(manifest['display'], 'standalone')
+        self.assertEqual(manifest['theme_color'], '#ffffff')
         icons = manifest['icons']
         self.assertEqual({(icon['sizes'], icon.get('purpose', 'any')) for icon in icons},
                          {('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')})

@@ -3,9 +3,12 @@ const STATIC_CACHE = 'walking-bus-static-v1';
 importScripts('/static/js/push-device.js');
 const CACHE_VERSION = 'v38'; // Increment this when you update your service worker
 
+const PUSH_ICON = '/static/icons/walkbus-192.png';
+const PUSH_BADGE = '/static/icons/bus-simple-solid.png';
 const URLS_TO_CACHE = [
-    '/static/icons/icon-192x192.png',
-    '/static/icons/icon-512x512.png',
+    PUSH_ICON,
+    PUSH_BADGE,
+    '/static/icons/walkbus-512.png',
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css',
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js',
     'https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js',
@@ -91,32 +94,23 @@ self.addEventListener('periodicsync', (event) => {
 
 // Push message handler
 self.addEventListener('push', (event) => {
-    console.log('[PUSH][START] Received push event', event);
-    
     let payload;
     try {
         payload = event.data.json();
-        console.log('[PUSH][PAYLOAD] Successfully parsed payload:', payload);
-    } catch (e) {
-        console.log('[PUSH][PARSE_ERROR] Failed to parse JSON, using text:', event.data.text());
-        payload = {
-            title: 'Walking Bus',
-            body: event.data.text()
-        };
+    } catch {
+        payload = {title: 'Walking Bus', body: event.data?.text() || 'App öffnen'};
     }
-    
+
     const options = {
         body: payload.body,
-        icon: '/static/icons/icon-192x192.png',
-        badge: '/static/icons/bus-simple-solid.png',
+        icon: PUSH_ICON,
+        badge: PUSH_BADGE,
         data: payload.data || {},
         tag: payload.tag,
-        renotify: true,
+        renotify: Boolean(payload.tag),
         requireInteraction: payload.requireInteraction,
         actions: payload.actions
     };
-    
-    console.log('[PUSH][OPTIONS] Notification options:', options);
 
     event.waitUntil(
         self.registration.showNotification(payload.title, options)
@@ -135,12 +129,10 @@ self.addEventListener('notificationclick', (event) => {
     } else if (!event.action) {
         // Only open/focus app when main notification is clicked (no action)
         event.waitUntil(
-            clients.matchAll({type: 'window'}).then(windowClients => {
-                if (windowClients.length > 0) {
-                    windowClients[0].focus();
-                } else {
-                    clients.openWindow('/');
-                }
+            clients.matchAll({type: 'window', includeUncontrolled: true}).then(windows => {
+                // Die Startseite gehört zum Offline-Worker, nicht zum Push-Worker.
+                const home = windows.find(client => new URL(client.url).pathname === '/');
+                return home ? home.focus() : clients.openWindow('/');
             })
         );
     }
@@ -154,6 +146,7 @@ async function handleStatusToggle(data) {
     const { participantId, date, participantName, currentStatus: originalStatus } = data;
     const intendedStatus = !originalStatus;
     
+    let body;
     try {
         // Get current status first
         const currentStatusResponse = await fetchWithAuth(`/api/participation/${participantId}/status?date=${date}`);
@@ -179,29 +172,18 @@ async function handleStatusToggle(data) {
             }
         }
 
-        // Always show the current/intended status
-        await self.registration.showNotification('Status geändert', {
-            body: `${participantName} ist jetzt: ${intendedStatus ? 'Angemeldet ✅' : 'Abgemeldet ❌'}`,
-            icon: '/static/icons/icon-192x192.png',
-            badge: '/static/icons/bus-simple-solid.png',
-            tag: `status-change-${participantId}-${Date.now()}`,
-            requireInteraction: false,
-            renotify: true
-        });
-        
-    } catch (error) {
-        await self.registration.showNotification('Fehler ⚠️', {
-            body: `Status für ${participantName} konnte nicht geändert werden ⚠️ Bitte Änderung in der App durchführen.`,
-            icon: '/static/icons/icon-192x192.png',
-            badge: '/static/icons/bus-simple-solid.png',
-            tag: `status-change-error-${participantId}-${Date.now()}`,
-            requireInteraction: false,
-            renotify: true
-        });
+        body = intendedStatus ? 'Jetzt angemeldet.' : 'Jetzt abgemeldet.';
+    } catch {
+        body = 'Änderung fehlgeschlagen. Bitte in der App prüfen.';
     }
+    await self.registration.showNotification(participantName, {
+        body,
+        icon: PUSH_ICON,
+        badge: PUSH_BADGE,
+        tag: `status-change-${participantId}-${date}`,
+        renotify: true
+    });
 }
-
-
 
 async function fetchWithAuth(url, options = {}) {
     console.log('[SW][FETCH] Starting authenticated request');

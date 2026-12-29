@@ -1,10 +1,16 @@
 <!DOCTYPE html>
 <html lang="de">
     <head>
+        <meta charset="UTF-8">
+        <meta name="theme-color" content="#ffffff">
         <!-- Apply the saved or system theme before the first paint. -->
         <script>
-            document.documentElement.dataset.bsTheme = localStorage.getItem('theme') ||
-                (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            function setPageTheme(theme) {
+                document.documentElement.dataset.bsTheme = theme;
+                document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#1c2632' : '#ffffff';
+            }
+            setPageTheme(localStorage.getItem('theme') ||
+                (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
         </script>
         <!-- PWA and Meta Tags -->
         <script>
@@ -23,13 +29,13 @@
             document.write(`<link rel="manifest" href="{{ url_for('main.manifest') }}?token=${browserToken}">`);
         </script>
         <script async src="https://cdn.jsdelivr.net/npm/pwacompat" crossorigin="anonymous"></script>
-        <meta name="theme-color" content="#414141">
         <meta name="mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="black">
         <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/walkbus-192.png') }}">
-        <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        {% set page_name = page_names.get(request.endpoint) %}
+        {% set title = (page_name ~ ' · Walking Bus') if page_name else (title or 'Walking Bus') %}
         <title>{{ title }}</title>
     
         <!-- Open Graph Meta Tags -->
@@ -38,12 +44,16 @@
         <meta property="og:site_name" content="Walking Bus Organizer">
         {% block link_preview %}
         <meta property="og:title" content="{{ title }}">
-        <meta property="og:image" content="{{ url_for('static', filename='icons/icon-og.png', _external=True) }}">
         <meta property="og:description" content="Plane deinen Walking Bus">
         {% endblock %}
-    
+        <meta property="og:image" content="{{ url_for('static', filename='icons/walkbus-512.png', _external=True) }}">
+        <meta property="og:image:type" content="image/png">
+        <meta property="og:image:width" content="512">
+        <meta property="og:image:height" content="512">
+        <meta property="og:image:alt" content="Gelber Walking Bus zwischen Bäumen im Sonnenschein">
+
         <!-- Favicon -->
-        <link rel="shortcut icon" href="{{ url_for('static', filename='icons/favicon.ico') }}">
+        <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/walkbus-192.png') }}">
     
         <!-- Stylesheets -->
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">

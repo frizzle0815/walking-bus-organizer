@@ -402,7 +402,7 @@ def broadcast_notification():
     results = []
 
     notification_data = {
-        'title': 'Walking Bus Nachricht',
+        'title': 'Walking Bus',
         'body': message,
         'data': {
             'type': 'broadcast',

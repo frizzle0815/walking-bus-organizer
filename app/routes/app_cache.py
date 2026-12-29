@@ -16,6 +16,14 @@ STATIC = ROOT / 'static'
 # Der Image-Build hinterlegt Release-Tag bzw. Branch und Build-Nummer.
 VERSION_FILE = ROOT / 'VERSION'
 APP_VERSION = VERSION_FILE.read_text(encoding='utf-8').strip() if VERSION_FILE.is_file() else ''
+PAGE_NAMES = {
+    'main.index': 'Start',
+    'main.admin': 'Teilnehmer',
+    'main.companions': 'Begleiter',
+    'main.calendar_view': 'Kalender',
+    'main.notifications_view': 'Erinnerungen',
+    'main.share': 'Login-Link'
+}
 # /notifications enthält Namen. Dort nur die Dateien vorladen.
 SHELLS = ('main.index', 'main.admin', 'main.companions', 'main.calendar_view', 'main.share')
 MENU_FILES = {
@@ -34,7 +42,7 @@ FILE_VERSIONS = {
 
 def build_version():
     digest = sha256(json.dumps(FILE_VERSIONS, sort_keys=True).encode())
-    digest.update(json.dumps([SHELLS, sorted(MENU_FILES)]).encode())
+    digest.update(json.dumps([PAGE_NAMES, SHELLS, sorted(MENU_FILES)]).encode())
     digest.update(f'{TIMEZONE}:{TOKEN_VALIDITY_MINUTES}:{APP_VERSION}'.encode())
     for path in sorted((ROOT / 'templates').glob('*.html')):
         digest.update(path.name.encode())
@@ -48,7 +56,7 @@ VERSION = build_version()
 
 @bp.app_context_processor
 def menu_version():
-    return {'app_version': APP_VERSION or f'Build {VERSION[:7]}'}
+    return {'app_version': APP_VERSION or f'Build {VERSION[:7]}', 'page_names': PAGE_NAMES}
 
 
 @bp.app_url_defaults

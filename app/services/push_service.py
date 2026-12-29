@@ -41,6 +41,41 @@ def get_vapid_config():
 
 
 VAPID_CONFIG = get_vapid_config()
+REMINDER_BODY_LIMIT = 84
+
+
+def _preview(text, limit):
+    text = ' '.join(text.split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    boundary = head.rfind(' ')
+    if boundary >= limit - 12:
+        head = head[:boundary]
+    return head.rstrip() + '…'
+
+
+def notification_title(name, status):
+    name = ' '.join(name.split())
+    # Auch bei ähnlichen langen Namen das Ende und den Status sichtbar lassen.
+    if len(name) > 20:
+        name = name[:12].rstrip() + '…' + name[-7:].lstrip()
+    return f'{name} · {status}'
+
+
+def _weather_summary(weather):
+    if not weather or weather.precipitation is None:
+        return ''
+    total = weather.precipitation
+    if not total:
+        return f'Niederschlag {weather.pop * 100:.0f} %' if weather.pop else 'Trocken'
+    kind = precipitation_kind(total, weather.snow, weather.icon)
+    amount = '<0,01' if total < 0.01 else f'{total:.2f}'.replace('.', ',')
+    if kind == 'snow':
+        return f'Schnee {amount} mm Wasser'
+    if kind == 'mixed':
+        return f'Regen und Schnee {amount} mm'
+    return f'Regen {amount} mm'
 
 
 class PushService:
@@ -151,44 +186,29 @@ class PushService:
         return deleted_count
 
     @staticmethod
-    def _reminder(participant, target_date, is_attending, bus_override, weather_info, daily_note):
-        if bus_override and not bus_override.is_active:
-            status_message = f"❌ Heute kein Walking Bus ❌\nGrund: {bus_override.reason}"
+    def _reminder(participant, target_date, is_attending, bus_override, weather_info, daily_note, start):
+        cancelled = bus_override and not bus_override.is_active
+        status = 'angemeldet' if is_attending else 'abgemeldet'
+        if cancelled:
+            status = 'Bus abgesagt'
+            summary = _preview(bus_override.reason or 'Kein Walking Bus', REMINDER_BODY_LIMIT)
         else:
-            base_message = (
-                f"{participant.name} ist für heute angemeldet ✅"
-                if is_attending
-                else f"{participant.name} ist für heute abgemeldet ❌"
-            )
+            summary = f'Start {start:%H:%M}'
+            weather = _weather_summary(weather_info)
+            if weather:
+                summary += f' · {weather}'
 
-            message_parts = [base_message]
-
-            if weather_info and weather_info.precipitation is not None:
-                total = weather_info.precipitation
-                kind = precipitation_kind(total, weather_info.snow, weather_info.icon)
-                amount = '<0,01' if 0 < total < 0.01 else f'{total:.2f}'.replace('.', ',')
-                if total > 0:
-                    if kind == 'snow':
-                        weather_message = f"Schnee erwartet ❄️ ({amount} mm Wasseräquivalent)"
-                    elif kind == 'mixed':
-                        weather_message = f"Regen und Schnee erwartet 🌨️ ({amount} mm insgesamt)"
-                    else:
-                        label = "Starker Regen" if total > 0.5 else "Leichter Regen"
-                        weather_message = f"{label} erwartet 🌧️ ({amount} mm)"
-                elif weather_info.pop:
-                    weather_message = f"Niederschlag möglich ({weather_info.pop:.0%})"
-                else:
-                    weather_message = "Kein Niederschlag vorhergesagt"
-                message_parts.append(weather_message)
-
-            if daily_note:
-                message_parts.append(f"Hinweis: {daily_note.note}")
-
-            status_message = "\n".join(message_parts)
+        # Zwei kurze Zeilen. Die vollständige Notiz bleibt auf der Startseite.
+        detail = daily_note.note if daily_note else None
+        if not detail and bus_override and not cancelled:
+            detail = bus_override.reason
+        remaining = REMINDER_BODY_LIMIT - len(summary) - 1
+        if detail and remaining >= 20:
+            summary += '\n' + _preview(detail, remaining)
 
         return {
-            'title': 'Walking Bus Erinnerung',
-            'body': status_message,
+            'title': notification_title(participant.name, status),
+            'body': summary,
             'data': {
                 'type': 'schedule_reminder',
                 'participantId': participant.id,
@@ -202,7 +222,7 @@ class PushService:
                     'action': 'okay',
                     'title': 'OK'
                 }
-            ] if bus_override and not bus_override.is_active else [
+            ] if cancelled else [
                 {
                     'action': 'toggle_status',
                     'title': 'Abmelden' if is_attending else 'Anmelden'
@@ -251,6 +271,7 @@ class PushService:
                 weather = None
             note = today(DailyNote).first()
 
+        start = getattr(schedule, f'{weekday}_start')
         reminders = {}
         pending = deque()
         for sub in subscriptions:
@@ -268,7 +289,9 @@ class PushService:
                               'holiday_name': holiday.name}
                 else:
                     if pid not in reminders:
-                        reminders[pid] = self._reminder(person, target_date, attending, override, weather, note)
+                        reminders[pid] = self._reminder(
+                            person, target_date, attending, override, weather, note, start
+                        )
                     messages.append(reminders[pid])
                     continue
 
