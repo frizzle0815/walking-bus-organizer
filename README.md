@@ -15,7 +15,7 @@ Für eine **Neuinstallation ab Version 2.00** brauchst du Docker, Portainer und 
 ### 1. Ordner und Adresse vorbereiten
 
 - Lege in der **File Station** unter `/volume1/docker/walking-bus-organizer` die leeren Ordner `postgres`, `redis`, `instance` und `vapid` an. Docker braucht Schreibzugriff. Wenn du einen anderen Speicherort wählst, passe die Pfade im Stack an.
-- Leite deine Adresse, etwa `https://bus.mein-proxy.synology.me`, im Reverse Proxy an `http://IP-DER-DISKSTATION:8111` weiter. Deaktiviere die Antwortpufferung für `/stream`, damit Änderungen sofort ankommen.
+- Leite deine Adresse, etwa `https://bus.mein-proxy.synology.me`, im Reverse Proxy an `http://IP-DER-DISKSTATION:8111` weiter.
 
 ### 2. Stack und Zugangsdaten einrichten
 
@@ -127,7 +127,8 @@ Für Ferien und Feiertage ist **Nordrhein-Westfalen** voreingestellt. Ändere da
 | `HOLIDAY_COUNTRY` | Land, voreingestellt ist `DE` für Deutschland. |
 | `HOLIDAY_SUBDIVISION` | Bundesland, z. B. `NW` für NRW oder `BY` für Bayern. |
 | `OPENWEATHER_API_KEY` | Für die Wetteranzeige benötigst du einen Schlüssel für die OpenWeather One Call API 3.0 und beide Koordinaten. |
-| `WEATHER_LAT`, `WEATHER_LON` | Breitengrad und Längengrad der Schule, z. B. `50.65` und `6.78`. |
+| `WEATHER_LAT` | Breitengrad der Schule, z. B. `50.65`. |
+| `WEATHER_LON` | Längengrad der Schule, z. B. `6.78`. |
 | `WEATHER_UPDATE_INTERVAL_MINUTES` | Abstand zwischen Wetterabrufen in Minuten. Vorgabe und Minimum sind `10`. |
 | `LOGIN_LINK_VALIDITY_MINUTES` | Ein Login-Link gilt `60` Minuten. |
 | `AUTH_TOKEN_INACTIVITY_DAYS` | Nach `45` Tagen ohne Nutzung ist eine neue Anmeldung nötig. |
