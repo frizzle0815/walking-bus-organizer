@@ -12,6 +12,7 @@ from ..models import (
 )
 
 from ..services.bus_days import day_status
+from ..services.holiday_service import HolidayService
 from . import bp
 from .common import (
     commit_bus_change, get_current_walking_bus_id, lock_roster, publish_change, valid_ids,
@@ -372,8 +373,7 @@ def get_calendar_data(participant_id):
     ).filter(CalendarStatus.date.between(start, end)).order_by(CalendarStatus.id.desc())}
     overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
                  .filter(WalkingBusOverride.date.between(start, end))}
-    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date <= end,
-                                          SchoolHoliday.end_date >= start).all()
+    holidays, cached = HolidayService.read_period(start, end)
 
     days = []
     for offset in range(28):
@@ -389,6 +389,7 @@ def get_calendar_data(participant_id):
             status=entry.status if entry else getattr(person, weekday),
             version=entry.revision if entry else 0
         ))
+    days[0]['holidayWarning'] = HolidayService.warning(cached, end, today)
     return jsonify(days)
 
 

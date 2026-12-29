@@ -145,6 +145,11 @@ class WeatherService:
             minutes = 10
         self.interval = max(self.MIN_INTERVAL, minutes * 60)
 
+    def expires_at(self, calculation):
+        # Zwei ausgebliebene Aktualisierungen. last_updated ist UTC ohne tzinfo.
+        updated = calculation.last_updated
+        return updated.replace(tzinfo=timezone.utc).timestamp() + 2 * self.interval if updated else 0
+
     def reserve_request(self):
         # Shared by the scheduler and the manual button. Failed calls count too.
         return redis_client.set(self.RATE_LIMIT_KEY, '1', nx=True, ex=self.interval)
@@ -280,5 +285,5 @@ class WeatherService:
                                  icon=result['icon'], precipitation=result['precipitation'],
                                  snow=result['snow'], pop=result['pop'],
                                  calculation_type=calculation['calculation_details']['coverage_type'],
-                                 last_updated=calculation['updated'] or now.astimezone(timezone.utc).replace(tzinfo=None)))
+                                 last_updated=calculation['updated']))
         self._upsert(WeatherCalculation, rows, ['walking_bus_id', 'date'])

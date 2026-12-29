@@ -8,6 +8,7 @@ from requests.exceptions import RequestException
 from ..auth import INACTIVITY
 from .bus_days import day_status
 from .weather_forecast import precipitation_kind
+from .weather_service import WeatherService
 from sqlalchemy import or_, and_
 from ..models import (
     db,
@@ -245,6 +246,8 @@ class PushService:
         ).order_by(CalendarStatus.id.desc())}
         if kind != 'HOLIDAY':
             weather = today(WeatherCalculation).first()
+            if weather and get_current_time().timestamp() >= WeatherService().expires_at(weather):
+                weather = None
             note = today(DailyNote).first()
 
         reminders = {}

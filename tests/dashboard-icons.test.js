@@ -97,3 +97,24 @@ test('Bei geöffneter App schaltet die Prognose mit der Serverzeit zum Fahrtbegi
     vm.runInContext("live.view.clock('07:20:00')", context);
     assert.match(info.innerHTML, /100%/);
 });
+
+test('Bei ausbleibenden Wetterupdates verschwindet die Prozentangabe auch ohne Neuladen', () => {
+    const toggle = {}, info = {}, detail = {}, image = {};
+    const header = {querySelector: s => ({'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
+    const context = vm.createContext({
+        document: {addEventListener() {}, querySelector: () => header, querySelectorAll: () => [], getElementById: () => ({})},
+        showLoadError() {}, LiveState: class { constructor(view) { this.view = view; } }
+    });
+    vm.runInContext(source + `
+        serverTime = '07:19:59';
+        const data = {start: '07:20', pop: .7, icon: 'rain', precipitation: .1, expires_at: 300,
+            last_updated: '2026-09-07T07:00:00+02:00'};
+        globalDailyStatus = {currentDate:'2026-09-07', weather: {data}};
+        live.snapshot = {today: globalDailyStatus.currentDate, days: {'2026-09-07': globalDailyStatus}};
+        live.view.clock('07:20:00', 300);
+    `, context);
+    assert.equal(info.textContent, 'Wetter veraltet');
+    assert.equal(image.hidden, true);
+    assert.equal(toggle.disabled, false);
+    assert.match(detail.textContent, /Letzter Wetterstand/);
+});

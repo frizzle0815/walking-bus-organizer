@@ -197,6 +197,21 @@ class PushTests(unittest.TestCase):
         self.service.prepare_schedule_notifications()
         self.assertEqual(self.http.call_count, 1)
 
+    def test_reminder_omits_stale_weather(self):
+        today = get_current_date()
+        row = WeatherCalculation(walking_bus_id=92, date=today, precipitation=2,
+                                 last_updated=datetime(2000, 1, 1))
+        db.session.add(row)
+        db.session.commit()
+        try:
+            with patch('app.services.push_service.webpush', return_value=Mock(status_code=201)) as send:
+                self.service.prepare_schedule_notifications()
+            send.assert_called_once()
+            self.assertNotIn('Regen', json.loads(send.call_args.kwargs['data'])['body'])
+        finally:
+            db.session.delete(row)
+            db.session.commit()
+
     def test_parallel_devices_individual_messages_and_shared_queries(self):
         self.save([1, 2])
         self.login()

@@ -294,7 +294,9 @@
                     .join('') +
                 '</div>';
         }
+        const warning = rosterDays.find(day => day.holidayWarning)?.holidayWarning;
         return (
+            (warning ? `<p class="holiday-warning">${esc(warning)}</p>` : '') +
             banner +
             '<div class="rosterCard">' +
             body +

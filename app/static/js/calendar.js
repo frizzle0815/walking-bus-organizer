@@ -49,16 +49,16 @@ document.addEventListener('DOMContentLoaded', () => {
         return {month, grid};
     }
 
-    function appendMonths(days, unknownHolidays) {
+    function appendMonths(days) {
         const fragment = document.createDocumentFragment();
         let grid;
         for (const day of days) {
             if (day.date.endsWith('-01')) {
                 const section = createMonth(new Date(day.date));
-                if (unknownHolidays) {
+                if (day.holidayWarning) {
                     const hint = document.createElement('div');
-                    hint.className = 'small text-center p-2';
-                    hint.textContent = 'Ferien und Feiertage sind für diesen Monat noch nicht verfügbar.';
+                    hint.className = 'holiday-warning';
+                    hint.textContent = day.holidayWarning;
                     section.month.insertBefore(hint, section.grid);
                 }
                 grid = section.grid;
@@ -96,7 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const days = await response.json();
             if (!days.length) throw new Error('Keine Kalendertage erhalten');
-            appendMonths(days, response.headers.get('X-Holiday-Coverage') === 'unknown');
+            appendMonths(days);
             loadedMonths += count;
             more.hidden = false;
         } catch (err) {

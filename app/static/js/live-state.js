@@ -159,7 +159,7 @@ class LiveState {
         connection.revision = Math.max(connection.revision, event.revision);
         if (event.type === 'ready' || event.type === 'heartbeat') {
             Object.assign(connection, {ready: true, busId: event.busId, date: event.date, time: event.time});
-            this.view.clock(event.time);
+            this.view.clock(event.time, event.timestamp);
         } else if (event.type === 'change' && connection.loaded) {
             const snapshot = this.snapshot;
             if (event.revision <= snapshot.revision) return;

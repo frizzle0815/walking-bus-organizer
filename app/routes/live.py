@@ -10,11 +10,12 @@ from redis.exceptions import RedisError
 from .. import TIMEZONE, WEEKDAY_MAPPING, get_current_time, redis_client
 from ..auth import require_auth
 from ..models import (
-    CalendarStatus, DailyNote, Participant, SchoolHoliday, WalkingBus, WalkingBusOverride,
+    CalendarStatus, DailyNote, Participant, WalkingBus, WalkingBusOverride,
     WalkingBusSchedule, db,
 )
 
 from ..services.bus_days import day_status
+from ..services.holiday_service import HolidayService
 from . import bp
 from .common import get_current_walking_bus_id
 from .companions import companion_plans, scheduled_companions
@@ -38,8 +39,7 @@ def build_days(bus_id, dates, now):
     def for_dates(model):
         return model.query.filter_by(walking_bus_id=bus_id).filter(model.date.in_(dates))
 
-    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date <= max(dates),
-                                          SchoolHoliday.end_date >= min(dates)).all()
+    holidays, cached = HolidayService.read_period(min(dates), max(dates))
     overrides = {o.date: o for o in for_dates(WalkingBusOverride)}
     notes = {n.date: n.note for n in for_dates(DailyNote)}
     entries = {(e.date, e.participant_id): e for e in for_dates(CalendarStatus).order_by(CalendarStatus.id.desc())}
@@ -67,6 +67,7 @@ def build_days(bus_id, dates, now):
         minimum = bus.min_companions or 0
         days[key] = dict(
             currentDate=key, isWalkingBusDay=active, stateReason=kind, reason=reason,
+            holidayWarning=HolidayService.warning(cached, date, today),
             holidayData=dict(name=holiday.name, start_date=holiday.start_date.isoformat(),
                              end_date=holiday.end_date.isoformat()) if holiday else None,
             note=notes.get(date), schedule=dict(start=start and start.strftime('%H:%M'),
@@ -113,7 +114,7 @@ def stream():
         with app.app_context():
             revision = db.session.query(WalkingBus.revision).filter_by(id=bus_id).scalar()
         now = get_current_time()
-        data = dict(type=kind, revision=revision, date=now.date().isoformat(),
+        data = dict(type=kind, revision=revision, timestamp=now.timestamp(), date=now.date().isoformat(),
                     time=now.strftime('%H:%M:%S'), busId=bus_id)
         return f"data: {json.dumps(data)}\n\n"
 

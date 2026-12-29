@@ -236,12 +236,17 @@ const live = new LiveState({
             }
         }
     },
-    clock(time) {
+    clock(time, timestamp) {
         const previous = serverTime;
         serverTime = time;
         const weather = globalDailyStatus?.weather?.data;
-        if (weather?.start && isCurrentDay(globalDailyStatus.currentDate) &&
-            previous < weather.start && time >= weather.start) {
+        const justExpired = weather && !weather.stale && timestamp >= weather.expires_at;
+        for (const day of Object.values(live.snapshot?.days || {})) {
+            const data = day.weather?.data;
+            if (data && timestamp >= data.expires_at) data.stale = true;
+        }
+        if (justExpired || (weather?.start && isCurrentDay(globalDailyStatus.currentDate) &&
+            previous < weather.start && time >= weather.start)) {
             renderWeather(document.querySelector('.summary-header'), weather, globalDailyStatus.currentDate);
         }
         document.getElementById('current-time').textContent = time.slice(0, 5);
@@ -648,6 +653,14 @@ function updateTotalStats() {
 }
 
 
+function showHolidayWarning(container, text) {
+    if (!text) return;
+    const hint = document.createElement('p');
+    hint.className = 'holiday-warning';
+    hint.textContent = text;
+    container.append(hint);
+}
+
 function render_summaryCard(dailyStatus, statsTotal) {
     const card = document.createElement('div');
     card.classList.add('station-card');
@@ -685,6 +698,7 @@ function render_summaryCard(dailyStatus, statsTotal) {
 
     card.appendChild(header);
     card.appendChild(weekContainer);
+    showHolidayWarning(card, dailyStatus.holidayWarning);
 
     // Add companions container after week container
     const companionsContainer = document.createElement('div');
@@ -1014,6 +1028,7 @@ function renderCalendar(calendarData) {
     calendar.innerHTML = '';
 
     // Build calendar structure
+    showHolidayWarning(calendar, calendarData[0].holidayWarning);
     calendar_renderHeader(calendar);
 
     const calendarBounds = new Date(calendarData[0].date);
@@ -1178,6 +1193,17 @@ function renderWeather(header, data, date) {
         return;
     }
     const {precipitation, snow, start, end, calculation_type: source} = data;
+    const updated = data.last_updated && new Date(data.last_updated).toLocaleString('de-DE', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: live.snapshot?.timezone
+    });
+    if (data.stale) {
+        image.hidden = true;
+        toggle.disabled = false;
+        info.textContent = 'Wetter veraltet';
+        toggle.ariaLabel = 'Wetter veraltet. Wetterdetails';
+        detail.textContent = updated ? 'Letzter Wetterstand vom ' + updated + ' Uhr.' : 'Zeitpunkt der Wetterdaten unbekannt.';
+        return;
+    }
     const started = isCurrentDay(date) && start && serverTime.slice(0, 5) >= start;
     const pop = started ? Number(precipitation > 0) : data.pop;
     const percent = pop == null ? '–' : Math.round(pop * 100) + '%';
@@ -1220,11 +1246,7 @@ function renderWeather(header, data, date) {
     } else {
         lines.push('Höchstes Niederschlagsrisiko im Zeitfenster.');
     }
-    if (data.last_updated) {
-        lines.push('Stand ' + new Date(data.last_updated).toLocaleString('de-DE', {
-            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: live.snapshot?.timezone
-        }));
-    }
+    if (updated) lines.push('Stand ' + updated);
     detail.textContent = lines.join('\n');
 }
 

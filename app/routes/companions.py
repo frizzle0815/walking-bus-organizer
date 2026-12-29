@@ -10,6 +10,7 @@ from ..models import (
     Companion, CompanionCustomSchedule, CompanionSchedule, WalkingBus, WalkingBusSchedule, db,
 )
 from ..services.cleanup_service import week_start
+from ..services.holiday_service import HolidayService
 
 from . import bp
 from .calendar import calendar_days, check_walking_bus_day
@@ -260,7 +261,7 @@ def get_companion_schedule(year, month):
 def companion_schedule_days(bus_id, start, weeks):
     """Read the entire interval in batches, including exceptional bus days."""
     end = start + timedelta(weeks=weeks)
-    calendar, schedule = calendar_days(bus_id, start, end)
+    calendar, schedule, cached = calendar_days(bus_id, start, end)
     companions, custom, assignments = companion_plans(bus_id, start, end - timedelta(days=1))
     days = []
     for day in calendar:
@@ -273,7 +274,7 @@ def companion_schedule_days(bus_id, start, weeks):
             plannedIds=sorted(planned),
             companions=scheduled_companions(date, companions, custom, assignments, planned) if active else []
         ))
-    return days, schedule, companions, custom
+    return days, schedule, companions, custom, cached
 
 
 @bp.route("/api/companions/roster")
@@ -292,7 +293,8 @@ def get_companion_roster():
     except (ValueError, OverflowError):
         return jsonify(error="Bitte einen Montag und 1 bis 12 Wochen pro Abruf angeben."), 400
 
-    days, schedule, companions, custom = companion_schedule_days(bus_id, start, weeks)
+    days, schedule, companions, custom, cached = companion_schedule_days(bus_id, start, weeks)
+    days[0]['holidayWarning'] = HolidayService.warning(cached, next_start - timedelta(days=1), today)
     result = dict(days=days, nextStart=next_start.isoformat(), today=today.isoformat())
     if 'start' not in request.args:
         # Only the initial page needs the settings and management cards.

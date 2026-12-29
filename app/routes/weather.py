@@ -33,14 +33,18 @@ def weather_for_dates(bus_id, dates):
     ).filter(WeatherCalculation.walking_bus_id == bus_id, WeatherCalculation.date.in_(dates))
     now = get_current_time()
     forecasts = {}
+    service = WeatherService()
     for calc, plan in rows:
         weekday = WEEKDAY_MAPPING[calc.date.weekday()]
         start = getattr(plan, f'{weekday}_start')
         end = getattr(plan, f'{weekday}_end')
-        pop = calc.pop
-        if calc.date == now.date() and start and now.time() >= start and calc.precipitation is not None:
+        expires = service.expires_at(calc)
+        stale = now.timestamp() >= expires
+        pop = None if stale else calc.pop
+        if not stale and calc.date == now.date() and start and now.time() >= start and calc.precipitation is not None:
             pop = float(calc.precipitation > 0)
         forecasts[calc.date.isoformat()] = dict(status='success', data=dict(
+            stale=stale, expires_at=expires,
             icon=calc.icon, precipitation=calc.precipitation, pop=pop, snow=calc.snow,
             precipitation_type=precipitation_kind(calc.precipitation, calc.snow, calc.icon),
             start=start and start.strftime('%H:%M'), end=end and end.strftime('%H:%M'),

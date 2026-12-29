@@ -84,8 +84,7 @@ def calendar_status(base, override):
 def calendar_days(bus_id, start, end):
     """Kalender und Dienstplan lesen denselben Zeitraum bis exklusiv end."""
     schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id).first()
-    holidays = SchoolHoliday.query.filter(SchoolHoliday.start_date < end,
-                                          SchoolHoliday.end_date >= start).all()
+    holidays, cached = HolidayService.read_period(start, end - timedelta(days=1))
     overrides = {o.date: o for o in WalkingBusOverride.query.filter_by(walking_bus_id=bus_id)
                  .filter(WalkingBusOverride.date >= start, WalkingBusOverride.date < end)}
     notes = {n.date: n.note for n in DailyNote.query.filter_by(walking_bus_id=bus_id)
@@ -98,7 +97,7 @@ def calendar_days(bus_id, start, end):
         base = base_day_status(date, schedule, holiday, True)
         days.append(dict(date=date, note=notes.get(date),
                          **calendar_status(base, overrides.get(date))))
-    return days, schedule
+    return days, schedule, cached
 
 
 @bp.route('/api/calendar/months/<int:year>/<int:month>/<int:count>')
@@ -115,15 +114,15 @@ def get_calendar_months(year, month, count):
         return jsonify(error="Ungültiger Kalenderzeitraum"), 400
 
     bus_id = get_current_walking_bus_id()
-    days, _ = calendar_days(bus_id, start, end)
+    days, _, cached = calendar_days(bus_id, start, end)
+    today = get_current_date()
     for day in days:
+        if day['date'].day == 1:
+            day['holidayWarning'] = HolidayService.warning(cached, day['date'], today)
         day['date'] = day['date'].isoformat()
     response = jsonify(days)
-    if count == 1:
-        # Einzelne Folgemonate können außerhalb des letzten Ferienabrufs liegen.
-        cached = db.session.query(db.func.max(SchoolHoliday.last_update)).scalar()
-        if not cached or end - timedelta(days=1) > HolidayService.coverage_end(cached):
-            response.headers['X-Holiday-Coverage'] = 'unknown'
+    if not cached or end - timedelta(days=1) > HolidayService.coverage_end(cached):
+        response.headers['X-Holiday-Coverage'] = 'unknown'
     return response
 
 

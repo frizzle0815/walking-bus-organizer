@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from threading import Barrier
 from unittest.mock import MagicMock, Mock, patch
 
@@ -578,6 +578,55 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(days[-1]['version'], 19)
         self.assertEqual(self.client.get('/api/calendar-data/99999').status_code, 404)
 
+    def test_holiday_warnings_in_all_plans(self):
+        self.addCleanup(db.session.rollback)
+        today = self.now.date()
+        month = today.replace(day=1)
+        SchoolHoliday.query.delete()
+        calendar = f'/api/calendar/months/{month.year}/{month.month - 1}/12'
+        def warnings():
+            return [
+                self.client.get('/api/live-state').json['days'][self.date]['holidayWarning'],
+                self.client.get('/api/calendar-data/117').json[0]['holidayWarning'],
+                self.client.get('/api/companions/roster').json['days'][0]['holidayWarning'],
+                self.client.get(calendar).json[0]['holidayWarning'],
+            ]
+        for message in warnings():
+            self.assertIn('nicht vollständig', message)
+        # Ein erfolgreicher Abruf gilt auch für Wochen ganz ohne Feiertage.
+        later = today + timedelta(days=100)
+        holiday = SchoolHoliday(start_date=later, end_date=later, name='Test',
+                                last_update=(month - timedelta(days=1)).replace(day=1))
+        db.session.add(holiday)
+        for message in warnings():
+            self.assertIn('noch nicht aktualisiert', message)
+        holiday.last_update = month
+        self.assertEqual(warnings(), [None] * 4)
+        boundary = self.client.get(f'/api/calendar/months/{month.year + 1}/{month.month - 1}/12')
+        self.assertNotIn('X-Holiday-Coverage', boundary.headers)
+        partial = self.client.get(f'/api/calendar/months/{month.year + 1}/{month.month % 12}/12'
+                                  if month.month < 12 else f'/api/calendar/months/{month.year + 2}/0/12')
+        self.assertEqual(partial.headers['X-Holiday-Coverage'], 'unknown')
+        self.assertEqual(sum(bool(day.get('holidayWarning')) for day in partial.json), 1)
+
+    def test_stale_weather_after_two_intervals(self):
+        self.addCleanup(db.session.rollback)
+        now = self.now.astimezone(timezone.utc).replace(tzinfo=None)
+        WeatherCalculation.query.filter_by(walking_bus_id=73, date=self.now.date()).delete()
+        row = WeatherCalculation(walking_bus_id=73, date=self.now.date(), precipitation=.2,
+                                 icon='rain', pop=.3, last_updated=now - timedelta(minutes=20))
+        db.session.add(row)
+        data = self.client.get('/api/live-state').json['days'][self.date]['weather']['data']
+        self.assertTrue(data['stale'])
+        self.assertIsNone(data['pop'])
+        with patch.dict(os.environ, WEATHER_UPDATE_INTERVAL_MINUTES='15'):
+            data = self.client.get('/api/weather/get-calculations?date=' + self.date).json['data']
+            self.assertFalse(data['stale'])
+            self.assertEqual(data['expires_at'], self.now.timestamp() + 600)
+            self.assertEqual(data['pop'], 1)
+        row.last_updated = None
+        self.assertTrue(self.client.get('/api/weather/get-calculations').json[self.date]['data']['stale'])
+
     @patch('app.services.holiday_service.get_current_date')
     @patch('app.services.holiday_service.requests.get')
     def test_holiday_job(self, get, clock):
@@ -1085,8 +1134,9 @@ class LiveTests(unittest.TestCase):
         stamp = datetime.combine(tomorrow, time(7), tzinfo=TIMEZONE).timestamp()
         api = f'/api/weather/get-calculations?date={tomorrow}'
         service = WeatherService()
-        service.save_records(dict(hourly=[dict(
-            dt=stamp, weather=[dict(id=601, icon='13d')], snow={'1h': 1.2}, pop=.45)]))
+        with patch('app.services.weather_service.get_current_time', return_value=self.now):
+            service.save_records(dict(hourly=[dict(
+                dt=stamp, weather=[dict(id=601, icon='13d')], snow={'1h': 1.2}, pop=.45)]))
         settings = self.client.get('/api/walking-bus-schedule').json
         with patch.object(db.session, 'commit', side_effect=db.session.flush):
             for start, amount in [('07:20', .8), ('07:45', .3)]:

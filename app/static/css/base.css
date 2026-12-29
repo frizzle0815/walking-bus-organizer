@@ -516,3 +516,14 @@ link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; 
         from { transform: translateY(28px); opacity: 0; }
     }
 }
+
+.holiday-warning {
+    margin: .35rem 0;
+    padding: .38rem .55rem;
+    color: var(--bs-warning-text-emphasis);
+    background: var(--bs-warning-bg-subtle);
+    border-radius: .55rem;
+    font-size: .8rem;
+    line-height: 1.35;
+    text-align: center;
+}

@@ -35,6 +35,23 @@ class HolidayService:
         # Zwölf Monate beim Öffnen, zwölf weitere zum Nachladen.
         return month.replace(year=month.year + 2, day=1) - timedelta(days=1)
 
+    @staticmethod
+    def read_period(start, end):
+        """Zeitraum einschließlich beider Grenzen. Auch ferienfreie Monate haben einen Datenstand."""
+        latest = db.session.query(db.func.max(SchoolHoliday.last_update).label('month')).subquery()
+        rows = db.session.query(latest.c.month, SchoolHoliday).select_from(latest).outerjoin(
+            SchoolHoliday, db.and_(SchoolHoliday.start_date <= end, SchoolHoliday.end_date >= start)
+        ).all()
+        return [holiday for _, holiday in rows if holiday], rows[0][0]
+
+    @classmethod
+    def warning(cls, cached, end, today):
+        if not cached or end > cls.coverage_end(cached):
+            return 'Ferien und Feiertage sind für diesen Zeitraum nicht vollständig verfügbar.'
+        if cached < today.replace(day=1):
+            return 'Ferien und Feiertage wurden diesen Monat noch nicht aktualisiert.'
+        return None
+
     def update_holiday_cache(self):
         """Refresh both feeds together in the scheduler, at most once per successful month."""
         today = get_current_date()
