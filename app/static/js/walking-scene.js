@@ -339,7 +339,7 @@ globalThis.walkingScene = (() => {
             // Beim Kichern nur die Augen wechseln. Die Brille bleibt darüber sichtbar.
             if (waving) {
                 b += grp('eyes-open', eyes) + grp('eyes-closed', l('M-10 4Q-4 -5 3 3 M14 3Q20 -6 28 2', ink, 4));
-            } else b += grp('blink', eyes, `animation-delay:-${i * 1.07}s`);
+            } else b += grp('blink', eyes);
             if (i === 4)
                 b +=
                     dot(-3, 1, 12, 'none', ink, 2.5) +
@@ -753,14 +753,36 @@ globalThis.walkingScene = (() => {
     // Die Illustration erst nach der Teilnehmerliste aufbauen. Bei gleicher Szene
     // weder den SVG-Baum ersetzen noch laufende Animationen zurücksetzen.
     const host = document.getElementById('walking-scene');
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const blinkTimers = new Map();
+    function planBlink(eyes, first = false) {
+        // Jedes Kind startet unabhängig und würfelt nach jedem Blinzeln neu.
+        const delay = first ? 500 + Math.random() * 5500 : 4000 + Math.random() * 4000;
+        const timer = setTimeout(() => eyes.classList.add('blinking'), delay);
+        blinkTimers.set(eyes, timer);
+    }
+    function stopBlinks() {
+        blinkTimers.forEach((timer, eyes) => {
+            clearTimeout(timer);
+            eyes.classList.remove('blinking');
+        });
+        blinkTimers.clear();
+    }
+    function startBlinks() {
+        if (blinkTimers.size || document.hidden || reducedMotion.matches || host.classList.contains('out-of-view')) return;
+        host.querySelectorAll('.blink').forEach((eyes) => planBlink(eyes, true));
+    }
     let current, lastKey;
     function paint() {
         if (!current || document.hidden) return;
         const night = document.documentElement.dataset.bsTheme === 'dark';
         const key = JSON.stringify([current, night]);
-        if (key === lastKey) return;
-        host.innerHTML = scene(current, night);
-        lastKey = key;
+        if (key !== lastKey) {
+            stopBlinks();
+            host.innerHTML = scene(current, night);
+            lastKey = key;
+        }
+        startBlinks();
     }
     function render(date, forecast) {
         if (!date) return;
@@ -787,12 +809,12 @@ globalThis.walkingScene = (() => {
     function planPeek() {
         if (peekTimer !== undefined || document.hidden) return;
         peekTimer = null;
-        if (matchMedia('(prefers-reduced-motion: reduce)').matches || onBreak() || Math.random() >= 0.25) return;
+        if (reducedMotion.matches || onBreak() || Math.random() >= 0.25) return;
         peekTimer = setTimeout(peekOut, 1200 + Math.random() * 2300);
     }
 
     function peekOut() {
-        if (document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches || onBreak()) return;
+        if (document.hidden || reducedMotion.matches || onBreak()) return;
         if (document.querySelector('.station-climber, dialog[open], .offcanvas.show, .offcanvas.showing')) return;
         const headers = [...document.querySelectorAll('#stations [data-station-id] > .station-header')].filter(
             (header) => {
@@ -840,6 +862,7 @@ globalThis.walkingScene = (() => {
     }
 
     function stopAnimations() {
+        stopBlinks();
         clearTimeout(peekTimer);
         peekTimer = undefined;
         visitor?.remove();
@@ -857,7 +880,7 @@ globalThis.walkingScene = (() => {
     }
 
     function climb(card) {
-        if (!current || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (!current || document.hidden || reducedMotion.matches) return;
         visitor?.remove();
         const node = document.createElement('span');
         node.className = 'station-climber';
@@ -874,6 +897,16 @@ globalThis.walkingScene = (() => {
     }
 
     if (host) {
+        host.addEventListener('animationend', ({ animationName, target }) => {
+            if (animationName === 'wb-blink' && blinkTimers.has(target)) {
+                target.classList.remove('blinking');
+                planBlink(target);
+            }
+        });
+        reducedMotion.addEventListener?.('change', () => {
+            if (reducedMotion.matches) stopBlinks();
+            else startBlinks();
+        });
         new MutationObserver(paint).observe(document.documentElement, {
             attributes: true,
             attributeFilter: ['data-bs-theme'],
@@ -881,6 +914,8 @@ globalThis.walkingScene = (() => {
         if ('IntersectionObserver' in window) {
             const observer = new IntersectionObserver(([entry]) => {
                 host.classList.toggle('out-of-view', !entry.isIntersecting);
+                if (entry.isIntersecting) startBlinks();
+                else stopBlinks();
             });
             observer.observe(host);
         }

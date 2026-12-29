@@ -6,10 +6,15 @@ const {readApp} = require('./support');
 function setup(random = Math.random) {
     const timers = new Map();
     const events = {};
-    const host = {};
+    const host = {
+        addEventListener(name, fn) { events[name] = fn; },
+        classList: {contains: () => false},
+        querySelectorAll: () => []
+    };
     const document = {
         documentElement: {dataset: {}},
         getElementById: () => host,
+        querySelectorAll: () => [],
         addEventListener(name, fn) { events[name] = fn; },
         createElement() {
             const node = {
@@ -62,6 +67,39 @@ test('Wind, Regen, Schnee und veraltete Daten wechseln das Motiv', () => {
     assert.match(draw({icon: 'clear-day'}), /class="twinkle"/);
 });
 
+test('Jedes Kind blinzelt unabhängig mit neu ausgeloster Pause', () => {
+    const rolls = [.8, .1, .4, .9, .2, .7, .3, .8, .1];
+    const {host, scene, document, timers, events} = setup(() => rolls.shift());
+    const kids = Array.from({length: 6}, () => {
+        const classes = new Set();
+        return {classList: {
+            add: name => classes.add(name), remove: name => classes.delete(name),
+            contains: name => classes.has(name)
+        }};
+    });
+    host.querySelectorAll = selector => selector === '.blink' ? kids :
+        kids.filter(kid => kid.classList.contains('blinking'));
+    scene.render('2026-04-13');
+    assert.equal(host.innerHTML.match(/class="blink"/g).length, 6);
+    assert.deepEqual([...timers.values()], [4900, 1050, 2700, 5450, 1600, 4350]);
+    const first = [...timers.keys()][1];
+    timers.delete(first);
+    first();
+    assert.deepEqual(host.querySelectorAll('.blinking'), [kids[1]]);
+    scene.render('2026-04-13');
+    assert.equal(timers.size, 5);
+    events.animationend({animationName: 'wb-blink', target: kids[1]});
+    assert.equal([...timers.values()].at(-1), 7200);
+    const again = [...timers.keys()].at(-1);
+    timers.delete(again);
+    again();
+    events.animationend({animationName: 'wb-blink', target: kids[1]});
+    assert.equal([...timers.values()].at(-1), 4400);
+    document.hidden = true;
+    events.visibilitychange();
+    assert.equal(timers.size, 0);
+});
+
 test('Im Hintergrund und bei reduzierter Bewegung startet kein Kletterkind', () => {
     const {scene, document, motion} = setup();
     const children = [];
@@ -108,7 +146,6 @@ test('Kletterarten, Abrutschen und Schirmflug sind auch bei trockenem Wetter mö
 test('Nur ein Zufallsversuch je Besuch, auch bei Tageswechsel und neuen Wetterdaten', () => {
     let count = 0;
     const {scene, document, timers, events} = setup(() => count++ ? 0 : .25);
-    document.querySelectorAll = () => [];
     scene.render('2026-04-13');
     scene.render('2026-04-13', {precipitation: 1});
     scene.render('2026-04-14');
