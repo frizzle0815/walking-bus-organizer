@@ -171,6 +171,22 @@ function showDay(date) {
 
 const live = new LiveState({
     unavailable: showLoadError,
+    saveFailed(id, action, date, reason) {
+        const name = window.appState?.participants.get(id)?.name;
+        const day = formatServerDate(new Date(date));
+        const field = action === 'attendance' ? 'Ankunft' : 'Teilnahme';
+        const message = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = [name, day].filter(Boolean).join(' · ');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn-close float-end p-2';
+        close.setAttribute('aria-label', 'Hinweis schließen');
+        close.onclick = () => message.remove();
+        message.append(close, title, (reason || 'Speichern nicht bestätigt') + '. Bitte ' + field + ' prüfen.');
+        document.getElementById('save-errors').append(message);
+        setTimeout(() => message.remove(), 6500);
+    },
     indicate(state, participantId) {
         const icon = document.querySelector('.connection-indicator');
         const spinner = state === 'saving' || state === 'reconnecting';

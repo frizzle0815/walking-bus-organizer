@@ -799,3 +799,26 @@ html:has(#guide[open]) { overflow: hidden; }
     #guide-example { max-width: 330px; margin: 16px auto 10px; }
     #guide footer { margin-top: 10px; }
 }
+
+#save-errors {
+    position: fixed;
+    bottom: calc(1rem + env(safe-area-inset-bottom));
+    inset-inline: 12px;
+    margin-inline: auto;
+    max-width: 26rem;
+    pointer-events: none;
+    z-index: 10000;
+}
+#save-errors div {
+    margin-top: .5rem;
+    padding: .65rem .9rem;
+    border-radius: 12px;
+    background: var(--wb-red);
+    color: var(--text-color);
+    pointer-events: auto;
+    border: 1px solid currentColor;
+    box-shadow: 0 4px 14px #0002;
+    font-size: .92rem;
+    overflow-wrap: anywhere;
+}
+#save-errors strong { display: block; }

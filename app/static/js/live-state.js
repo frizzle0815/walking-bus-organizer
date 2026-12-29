@@ -47,7 +47,11 @@ class LiveState {
         const timer = setTimeout(() => controller.abort(), 12000);
         try {
             const response = await fetch(url, {...options, cache: 'no-store', signal: controller.signal});
-            if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), {status: response.status});
+            if (!response.ok) {
+                const conflict = response.status === 409 ? await response.json().catch(() => null) : null;
+                throw Object.assign(new Error('HTTP ' + response.status),
+                    {status: response.status, reason: conflict?.error});
+            }
             return await response.json();
         } finally {
             clearTimeout(timer);
@@ -178,6 +182,7 @@ class LiveState {
         id = Number(id);
         if (!this.writable(id)) return;
         const connection = this.connection;
+        const busId = this.snapshot.busId;
         this.pending.set(id, {action, date: data.date});
         this.display('connected', id);
         try {
@@ -190,7 +195,10 @@ class LiveState {
             });
             if (this.connection === connection) this.receive(connection, result);
         } catch (error) {
-            // Never replay an ambiguous write. Reload the authoritative state.
+            // Auch nach einem Netzabbruch kann der Schreibvorgang bereits angekommen sein.
+            if (this.snapshot?.busId === busId) {
+                this.view.saveFailed(id, action, data.date, error.reason);
+            }
             if (this.connection === connection) this.connect();
         } finally {
             if (this.connection === connection) {

@@ -19,7 +19,9 @@ function setup() {
         setTimeout() {}, clearTimeout() {}};
     const LiveState = vm.runInNewContext(
         readFileSync(join(__dirname, '../app/static/js/live-state.js'), 'utf8') + '\nLiveState', context);
+    const failures = [];
     const live = new LiveState({
+        saveFailed(...args) { failures.push(args); },
         indicate(state) { states.push(state); },
         unavailable() { states.push('unavailable'); },
         clock() {}, render() {}, refreshCalendar() {}, change() {}
@@ -28,7 +30,7 @@ function setup() {
     const snapshot = {today: '2026-03-19', busId: 7, revision: 1, week: [{date: '2026-03-19'}],
         days: {'2026-03-19': {participantStates: {1:true}, participantAttendance: {}, versions:{1:0}}}};
     const ready = {type:'ready', revision:1, date:snapshot.today, busId:7, time:'07:30:00'};
-    return {live, streams, requests, states, snapshot, ready, listeners, document, navigator};
+    return {live, streams, requests, states, snapshot, ready, listeners, document, navigator, failures};
 }
 
 test('Both snapshot and Redis confirmation are required, including after resume', async () => {
@@ -209,5 +211,25 @@ test('Die Endzeit löst nur für eine laufende Fahrt einmalig einen neuen Abruf 
         streams.at(-1).emit({...tick, time: '08:00:10'});
         assert.equal(requests.length, active ? 2 : 1);
         assert.equal(live.state, 'connected');
+    }
+});
+
+test('Konflikte und Verbindungsabbrüche nennen Kind, Aktion und Tag ohne erneutes Schreiben', async () => {
+    for (const action of ['attendance', 'participation', 'calendar']) {
+        const {live, streams, requests, snapshot, ready, failures, listeners} = setup();
+        live.start();
+        requests[0].resolve(snapshot);
+        streams[0].emit(ready);
+        await new Promise(setImmediate);
+        const date = action === 'calendar' ? '2026-03-28' : snapshot.today;
+        const result = live.save(1, action, {date, version:0});
+        const error = new Error('timeout');
+        if (action === 'attendance') listeners.offline();
+        else error.reason = 'Status wurde bereits geändert';
+        requests[1].reject(error);
+        await result;
+        assert.deepEqual(failures, [[1, action, date, error.reason]]);
+        assert.equal(requests.filter(r => r.options).length, 1);
+        assert.equal(live.writable(1), false);
     }
 });
