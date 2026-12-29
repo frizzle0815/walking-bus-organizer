@@ -813,13 +813,13 @@ function createParticipantRow(name) {
     icon.classList.add('traffic-light');
     nameSpan.appendChild(icon);
     const label = document.createElement('span');
-    label.className = 'text-truncate';
+    label.className = 'participant-label';
     label.textContent = name;
     nameSpan.appendChild(label);
 
     // Buttons container
     const buttonContainer = document.createElement('div');
-    buttonContainer.classList.add('d-flex', 'align-items-center');
+    buttonContainer.classList.add('d-flex', 'align-items-center', 'flex-shrink-0');
 
     // Status button
     const statusButton = document.createElement('button');

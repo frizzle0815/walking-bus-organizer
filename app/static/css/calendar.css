@@ -161,7 +161,7 @@
     }
 
     .day-reason, .day-note {
-        font-size: 0.55rem;
+        font-size: 0.6rem;
         line-height: 1.15;
         padding: 1px;
         flex-shrink: 0;
@@ -219,8 +219,10 @@
         font-size: 0.7rem;
     }
 
-    .day-reason {
-        font-size: 0.5rem;
+    .calendar-day.manual-override::before {
+        top: 0;
+        right: 1px;
+        font-size: .65rem;
     }
 }
 

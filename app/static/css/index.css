@@ -254,6 +254,12 @@
         text-align: left;
         align-self: stretch;
     }
+    .participant-label {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        line-height: 1.14;
+        padding-block: 2px;
+    }
     .participant-name:disabled { opacity: 1; cursor: default; -webkit-text-fill-color: currentColor; }
     #stations:not(.compact-view) .participant-name { margin-right: .5rem; }
     .participant-status-active, .participant-status-attending, .day-green {

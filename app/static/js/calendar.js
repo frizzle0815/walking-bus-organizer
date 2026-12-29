@@ -20,7 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cell.classList.toggle('day-active', day.is_active);
         cell.classList.toggle('day-inactive', !day.is_active);
         cell.classList.toggle('manual-override', day.reason_type === 'MANUAL_OVERRIDE');
-        cell.querySelector('.day-reason').textContent = day.reason;
+        cell.querySelector('.day-reason').textContent = day.reason_type === 'WEEKEND' ? 'WE' : day.reason;
         cell.title = reasonText(day);
         const note = cell.querySelector('.day-note');
         note.hidden = !day.note;

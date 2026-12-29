@@ -36,6 +36,7 @@ test('Past days keep reasons and notes. Loading more preserves earlier months an
     const calls = [];
     const days = [
         {date: '2026-12-01', is_active: false, reason_type: 'MANUAL_OVERRIDE', reason: 'Sturm', note: 'Info'},
+        {date: '2026-12-26', is_active: false, reason_type: 'WEEKEND', reason: 'Wochenende'},
         {date: '2026-12-27', is_active: true}
     ];
     const replies = [days, null, [{date: '2027-12-01'}], [{date: '2028-01-01'}]];
@@ -48,7 +49,10 @@ test('Past days keep reasons and notes. Loading more preserves earlier months an
     await new Promise(setImmediate);
     const fragments = byId('calendar-container').children;
     const first = fragments[0];
-    const [past, today] = first.children[0].children[1].children.slice(-2);
+    const [past, weekend, today] = first.children[0].children[1].children.slice(-3);
+    assert.equal(weekend.querySelector('.day-reason').textContent, 'WE');
+    assert.match(weekend['aria-label'], /Wochenende/);
+    assert.equal(weekend.title, 'Wochenende');
     assert.ok(past.disabled && !past.click);
     assert.ok(past.classes.has('day-inactive') && past.classes.has('manual-override'));
     assert.equal(past.querySelector('.day-reason').textContent, 'Sturm');
