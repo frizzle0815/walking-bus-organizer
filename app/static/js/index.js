@@ -223,11 +223,12 @@ const live = new LiveState({
             const state = calculateParticipantStatusState(id, globalDailyStatus);
             updateParticipantStatusUI(row, state);
             // Nur eine bestätigte Ankunft animieren, nie den Seitenaufbau.
-            if (!arrived && state === PARTICIPANT_STATES.ATTENDING) {
+            const newArrival = !arrived && state === PARTICIPANT_STATES.ATTENDING;
+            if (newArrival) {
                 row.classList.add('arrival-confirmed');
             }
             updateAttendanceCount();
-            updateStationProgress(true);
+            updateStationProgress(true, newArrival ? event.completed_station_id : null);
             updateRowLock(row);
             if (wasRegistered !== event.status_today) {
                 updateStationStats(window.appState.participants.get(id).stationId);
@@ -598,7 +599,7 @@ async function openCalendar(participantId) {
 
 
 
-function updateStationProgress(animate = false) {
+function updateStationProgress(animate = false, completedStationId = null) {
     const day = globalDailyStatus;
     const active = live.state === 'connected' && day?.isWalkingBusDay &&
         isCurrentDay(day.currentDate) && !checkTimePassed(day.schedule?.end);
@@ -614,6 +615,12 @@ function updateStationProgress(animate = false) {
 
         card.dataset.progress = progress;
         card.classList.toggle('station-completed', animate && progress === 'ready');
+        // Nur das Live-Ereignis der letzten Ankunft trägt die Stations-ID.
+        // Ein Snapshot oder eine Abmeldung darf keinen Kletterer starten.
+        if (!ready) card.querySelector('.station-climber')?.remove();
+        else if (animate && completedStationId != null && card.dataset.stationId === String(completedStationId)) {
+            globalThis.walkingScene?.climb(card);
+        }
         const icon = header.querySelector('.station-marker');
         icon.className = 'station-marker fas ' + (ready ? 'fa-check' : 'fa-bus-simple');
         icon.setAttribute('aria-label', ready ? 'Alle Angemeldeten sind da' : 'Station');
@@ -1181,6 +1188,7 @@ function weatherAmount(value) {
 
 // Erstansicht und Live-Aktualisierung verwenden dieselbe Darstellung.
 function renderWeather(header, data, date) {
+    globalThis.walkingScene?.render(date, data);
     const toggle = header.querySelector('#weather-toggle');
     const info = header.querySelector('#weather-info');
     const image = header.querySelector('.weather-icon');

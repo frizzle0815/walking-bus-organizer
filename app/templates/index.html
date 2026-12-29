@@ -2,6 +2,7 @@
 
 {% block page_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/walking-scene.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -24,6 +25,8 @@
     </div>
     <div id="stations"></div>
 </div>
+
+<div id="walking-scene" aria-hidden="true"></div>
 
 <dialog id="guide" aria-labelledby="guide-title" aria-describedby="guide-instruction">
     <header>
@@ -82,5 +85,6 @@
 </script>
 <script src="{{ url_for('static', filename='js/live-state.js') }}"></script>
 <script src="{{ url_for('static', filename='js/index.js') }}"></script>
+<script async fetchpriority="low" src="{{ url_for('static', filename='js/walking-scene.js') }}"></script>
 
 {% endblock %}

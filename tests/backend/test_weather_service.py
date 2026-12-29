@@ -12,6 +12,24 @@ from .bus_case import BusCase
 
 
 class WeatherServiceTests(BusCase):
+    def test_scene_weather_from_existing_forecast(self):
+        tomorrow = self.now + timedelta(days=1)
+        service = WeatherService()
+        with patch('app.services.weather_service.get_current_time', return_value=self.now):
+            service.save_records(dict(
+                hourly=[dict(dt=self.now.replace(minute=0).timestamp(), weather=[dict(id=500, icon='10d')],
+                             rain={'1h': 1}, temp=8, wind_speed=10)],
+                daily=[dict(dt=tomorrow.replace(hour=12).timestamp(), weather=[dict(id=800, icon='01d')],
+                            temp={'morn': -2, 'day': 9}, wind_speed=0)]))
+            service.update_weather_calculations()
+            db.session.commit()
+        days = self.client.get('/api/live-state').json['days']
+        weather = self.client.get('/api/weather/get-calculations').json
+        for day, expected in [(self.date, (8, 36)), (tomorrow.date().isoformat(), (-2, 0))]:
+            data = days[day]['weather']['data']
+            self.assertEqual((data['temperature_c'], data['wind_kmh']), expected)
+            self.assertEqual(data, weather[day]['data'])
+
     def test_stale_weather_after_two_intervals(self):
         now = self.now.astimezone(timezone.utc).replace(tzinfo=None)
         row = WeatherCalculation(walking_bus_id=73, date=self.now.date(), precipitation=.2,

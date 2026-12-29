@@ -4,14 +4,14 @@ const vm = require('node:vm');
 const {loadDashboard} = require('./support');
 
 function dashboard(...stations) {
-    const cards = stations.map(people => {
+    const cards = stations.map((people, index) => {
         const marker = {setAttribute() {}};
         const header = {
             marker,
             querySelector() { return marker; }
         };
         const card = {
-            dataset: {}, header, people,
+            dataset: {stationId: String(index + 1)}, header, people,
             classList: {toggle(name, on) { card[name] = on; }},
             querySelector(selector) {
                 if (selector === '.station-header') return header;
@@ -29,7 +29,9 @@ function dashboard(...stations) {
         vm.runInContext(code + ';updateStationProgress(false)', context);
         return cards.map(card => card.dataset.progress);
     }
-    return {cards, refresh, animate: () => context.updateStationProgress(true)};
+    const climbs = [];
+    context.walkingScene = {climb: card => climbs.push(card.dataset.stationId)};
+    return {cards, refresh, climbs, animate: id => context.updateStationProgress(true, id)};
 }
 
 test('Offene Stationen behalten den Bus, nur vollständig anwesende Gruppen erhalten einen Haken', () => {
@@ -80,4 +82,16 @@ test('Die letzte Station schaltet ihren Linienabschnitt unabhängig von den vorh
     view.animate();
     assert.deepEqual(view.cards.map(card => card.dataset.progress), ['ready', 'default', 'default']);
     assert.match(last.header.marker.className, /fa-bus-simple/);
+});
+
+test('Nur die neue, vom Server gemeldete vollständige Station startet die Animation', () => {
+    const view = dashboard(['attending'], ['active'], ['active']);
+    view.refresh();
+    assert.deepEqual(view.climbs, []);
+    view.cards[1].people[0] = 'attending';
+    view.cards[2].people[0] = 'attending';
+    view.animate(2);
+    view.animate(2);
+    view.refresh();
+    assert.deepEqual(view.climbs, ['2']);
 });

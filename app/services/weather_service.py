@@ -235,7 +235,7 @@ class WeatherService:
                     continue
                 row = dict(timestamp=timestamp, forecast_type=kind, created_at=updated,
                            precipitation=None, total_precipitation=None, snow=None,
-                           weather_icon=None, pop=None)
+                           weather_icon=None, pop=None, temperature_c=None, wind_kmh=None)
                 if kind == 'minutely':
                     rate = item.get('precipitation')
                     if rate is None:
@@ -252,6 +252,12 @@ class WeatherService:
                     else:
                         rain = item.get('rain', 0)
                         snow = item.get('snow', 0)
+                    # One Call liefert im Tageswert die Temperatur je Tagesabschnitt.
+                    temperature = item.get('temp')
+                    if isinstance(temperature, dict):
+                        temperature = temperature.get('morn', temperature.get('day'))
+                    wind = item.get('wind_speed')
+                    row.update(temperature_c=temperature, wind_kmh=wind * 3.6 if wind is not None else None)
                     # Auch bei gerundeten 0 mm kann die API ein Risiko melden.
                     row.update(total_precipitation=rain + snow, snow=snow,
                                pop=item.get('pop'), weather_icon=icon)
@@ -296,6 +302,7 @@ class WeatherService:
                 result = calculation['result']
                 rows.append(dict(walking_bus_id=plan.walking_bus_id, date=date,
                                  icon=result['icon'], precipitation=result['precipitation'],
+                                 temperature_c=result['temperature_c'], wind_kmh=result['wind_kmh'],
                                  snow=result['snow'], pop=result['pop'],
                                  calculation_type=calculation['calculation_details']['coverage_type'],
                                  last_updated=calculation['updated']))

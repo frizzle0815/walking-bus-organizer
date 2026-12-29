@@ -1,0 +1,297 @@
+/* Eigene Zeile unter der letzten Station. Auf kurzen Seiten füllt der freie
+   Platz darüber das Display. Die Bilder nehmen keine Eingaben entgegen. */
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+}
+body > .container {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+}
+#walking-scene {
+    width: min(600px, 100vw);
+    align-self: center;
+    margin-top: auto;
+    opacity: 0.9;
+    pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    line-height: 0;
+}
+#walking-scene:not(:empty) {
+    aspect-ratio: 800/380;
+}
+#walking-scene > svg,
+.station-climber > svg {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+#walking-scene.out-of-view * {
+    animation-play-state: paused !important;
+}
+
+/* Links der Karte bleiben die Schaltflächen auch bei 320 px Breite frei. */
+.station-climber {
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+    left: calc(var(--line-x) - 21px);
+    width: 25px;
+    top: calc(var(--head-height) / 2 + var(--marker-size) / 2 + 3px);
+    bottom: 0;
+    overflow: hidden;
+    z-index: 1;
+    --midpoint: 53%;
+}
+.station-climber.slip {
+    --midpoint: 29%;
+}
+.station-climber > svg {
+    position: absolute;
+    animation: wb-climb 3s ease-in-out 0.5s both;
+    transform-origin: 75% 50%;
+}
+@keyframes wb-climb {
+    0% {
+        top: 100%;
+        transform: translateY(-100%);
+        opacity: 0;
+    }
+    10% {
+        opacity: 1;
+    }
+    30% {
+        top: 56%;
+        transform: translateY(-56%) rotate(-5deg);
+    }
+    39% {
+        top: calc(100% - var(--midpoint));
+        transform: translateY(calc(var(--midpoint) - 100%)) rotate(4deg);
+    }
+    68%,
+    93% {
+        top: 0;
+        transform: translateY(0);
+        opacity: 1;
+    }
+    100% {
+        top: 0;
+        transform: translateY(0);
+        opacity: 0;
+    }
+}
+.station-climber .grip,
+.station-climber .step {
+    animation: wb-grip 0.34s ease-in-out 0.5s 6 alternate;
+}
+.station-climber .other {
+    animation-direction: alternate-reverse;
+}
+.station-climber .wave {
+    transform-origin: -14px -62px;
+    animation: wb-wave 0.17s ease-in-out 2.55s 4 alternate;
+}
+@keyframes wb-wave {
+    from {
+        transform: rotate(-26deg);
+    }
+    to {
+        transform: rotate(14deg);
+    }
+}
+@keyframes wb-grip {
+    to {
+        transform: translateY(-13px);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .station-climber {
+        display: none;
+    }
+    #walking-scene * {
+        animation: none !important;
+    }
+}
+#walking-scene .blink {
+    transform-origin: 10px 1px;
+    animation: wb-blink 6s infinite;
+}
+@keyframes wb-blink {
+    0%,
+    43%,
+    46%,
+    100% {
+        transform: scaleY(1);
+    }
+    44.5% {
+        transform: scaleY(0.08);
+    }
+}
+#walking-scene .walk {
+    animation: wb-walk 4.5s ease-in-out infinite;
+}
+@keyframes wb-walk {
+    0%,
+    42%,
+    62%,
+    100% {
+        transform: translateY(0);
+    }
+    52% {
+        transform: translateY(-3px);
+    }
+}
+#walking-scene .nod {
+    animation: wb-nod 5.5s ease-in-out infinite;
+}
+@keyframes wb-nod {
+    0%,
+    40%,
+    80%,
+    100% {
+        transform: rotate(0);
+    }
+    56% {
+        transform: rotate(-5deg);
+    }
+}
+#walking-scene .hop {
+    animation: wb-hop 4.2s ease-in-out infinite;
+}
+@keyframes wb-hop {
+    0%,
+    35%,
+    60%,
+    100% {
+        transform: translateY(5px);
+    }
+    48% {
+        transform: translateY(-8px);
+    }
+}
+#walking-scene .rain {
+    animation: wb-rain 1.65s linear infinite;
+}
+@keyframes wb-rain {
+    0% {
+        transform: translate(6px, -28px);
+        opacity: 0;
+    }
+    30%,
+    72% {
+        opacity: 0.55;
+    }
+    100% {
+        transform: translate(-5px, 35px);
+        opacity: 0;
+    }
+}
+#walking-scene .flake {
+    animation: wb-snow 6s ease-in-out infinite;
+}
+@keyframes wb-snow {
+    0% {
+        transform: translate(-5px, -45px);
+        opacity: 0;
+    }
+    24%,
+    63% {
+        opacity: 0.98;
+    }
+    100% {
+        transform: translate(8px, 55px);
+        opacity: 0;
+    }
+}
+#walking-scene .fall {
+    animation: wb-fall 7s linear infinite;
+}
+@keyframes wb-fall {
+    0% {
+        transform: translate(-46px, -58px) rotate(60deg);
+        opacity: 0;
+    }
+    20%,
+    75% {
+        opacity: 0.85;
+    }
+    100% {
+        transform: translate(42px, 71px) rotate(320deg);
+        opacity: 0;
+    }
+}
+#walking-scene .drift {
+    animation: wb-drift 18s ease-in-out infinite alternate;
+}
+@keyframes wb-drift {
+    to {
+        transform: translateX(42px);
+    }
+}
+#walking-scene .fly {
+    animation: wb-fly 6s ease-in-out infinite;
+}
+@keyframes wb-fly {
+    0%,
+    100% {
+        transform: translate(-11px, 13px) rotate(-8deg);
+    }
+    53% {
+        transform: translate(14px, -17px) rotate(11deg);
+    }
+}
+#walking-scene .spin {
+    animation: wb-spinAround 5s linear infinite;
+}
+@keyframes wb-spinAround {
+    to {
+        transform: rotate(360deg);
+    }
+}
+#walking-scene .flutter {
+    animation: wb-flutter 4s ease-in-out infinite;
+}
+@keyframes wb-flutter {
+    50% {
+        transform: translate(-15px, -24px) rotate(-30deg);
+    }
+}
+#walking-scene .splash {
+    animation: wb-splash 4.2s ease-in-out infinite;
+}
+@keyframes wb-splash {
+    0%,
+    60%,
+    100% {
+        transform: scale(1);
+    }
+    45% {
+        transform: scale(0.6);
+    }
+    68% {
+        transform: scale(1.13);
+    }
+}
+#walking-scene .sway {
+    animation: wb-sway 4.5s ease-in-out infinite alternate;
+}
+@keyframes wb-sway {
+    from {
+        transform: rotate(-7deg);
+    }
+    to {
+        transform: rotate(12deg);
+    }
+}
+#walking-scene .twinkle {
+    animation: wb-gleam 3s ease-in-out infinite alternate;
+}
+@keyframes wb-gleam {
+    to {
+        opacity: 0.08;
+    }
+}

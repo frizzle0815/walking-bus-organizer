@@ -81,6 +81,7 @@ class Forecast:
         used = Counter()
         amounts, snow_amounts, probabilities = [], [], []
         icons = Counter()
+        temperatures, winds = [], []
         # Halb offenes Intervall [Start, Ende). Jede Minute wird genau einmal
         # abgedeckt, auch bei Lücken, Stundenwechsel und Zeitumstellung.
         cursor = first
@@ -104,7 +105,15 @@ class Forecast:
             amounts.append(amount)
             # OpenWeather trennt Regen und Schnee erst in der Stundenprognose.
             snow_amounts.append(amount * _snow_fraction(context))
+            # Auch bei Minutenprognosen stammen Wind und Temperatur aus der
+            # passenden Stunde. Bei Lücken den Tageswert verwenden.
             if context:
+                for values, field in ((temperatures, 'temperature_c'), (winds, 'wind_kmh')):
+                    value = getattr(context, field)
+                    if value is None and daily is not None:
+                        value = getattr(daily, field)
+                    if value is not None:
+                        values.append(value)
                 icons[context.weather_icon or 'overcast-day'] += 1
                 if context.pop is not None and (not minute or amount > 0 or date != now.date()):
                     probabilities.append(context.pop)
@@ -122,6 +131,8 @@ class Forecast:
             pop = float(total > 0)
         icon = icons.most_common(1)[0][0] if icons else 'overcast-day'
         result = dict(icon=_icon(icon, total, snow, pop), precipitation=total, snow=snow,
+                      temperature_c=round(fsum(temperatures) / len(temperatures), 1) if temperatures else None,
+                      wind_kmh=round(max(winds), 1) if winds else None,
                       pop=pop, created_at=now.isoformat())
         # Der Datenstand ändert sich bei einer reinen Fahrplanänderung nicht.
         updated = max((row.created_at for row in used if row.created_at), default=None)

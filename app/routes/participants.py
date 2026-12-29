@@ -211,6 +211,31 @@ def delete_participant(participant_id):
         return jsonify({"error": str(e)}), 500
 
 
+def mark_station_complete(bus_id, station_id, date):
+    """Nur die erste vollständige Ankunft unter der bestehenden Bussperre melden."""
+    # Dieselben Tagesregeln wie im Live-Stand. Der neue Haken muss für die
+    # Unterabfrage bereits sichtbar sein, auch bei der ersten Zuordnung.
+    db.session.flush()
+    regular = getattr(Participant, WEEKDAY_MAPPING[date.weekday()])
+    waiting = (
+        db.select(Participant.id)
+        .outerjoin(CalendarStatus, db.and_(
+            CalendarStatus.walking_bus_id == bus_id, CalendarStatus.date == date,
+            CalendarStatus.participant_id == Participant.id))
+        .where(Participant.walking_bus_id == bus_id, Participant.station_id == station_id,
+               db.func.coalesce(CalendarStatus.status, regular).is_(True),
+               CalendarStatus.attendance.is_not(True))
+        .exists()
+    )
+    result = db.session.execute(
+        db.update(Station).where(
+            Station.id == station_id, Station.walking_bus_id == bus_id,
+            Station.last_completed_on.is_distinct_from(date), ~waiting)
+        .values(last_completed_on=date).execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
 def save_participant_status(participant_id, *, attendance=False):
     data = request.get_json(silent=True) or {}
     field = 'attendance' if attendance else 'status'
@@ -279,6 +304,9 @@ def save_participant_status(participant_id, *, attendance=False):
                   status_today=entry.status if entry else status,
                   attendance=bool(entry and entry.attendance),
                   version=entry.revision if entry else 0, revision=bus.revision)
+    if (changed and attendance and entry.attendance and participant.station_id is not None
+            and mark_station_complete(bus_id, participant.station_id, date)):
+        result['completed_station_id'] = participant.station_id
     db.session.commit()
     if changed:
         publish_change(bus_id, result)

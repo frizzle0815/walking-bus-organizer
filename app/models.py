@@ -23,7 +23,8 @@ class Station(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
     position = db.Column(db.Integer, nullable=False, default=0)  # Reihenfolge
-    arrival_time = db.Column(db.Time, nullable=True) 
+    arrival_time = db.Column(db.Time, nullable=True)
+    last_completed_on = db.Column(db.Date)
     participants = db.relationship('Participant', backref='station', lazy=True,
                                    order_by=lambda: (Participant.position, Participant.id))
 
@@ -177,6 +178,8 @@ class Weather(db.Model):
     forecast_type = db.Column(db.String(10), primary_key=True)
     precipitation = db.Column(db.Float, default=0.0)
     total_precipitation = db.Column(db.Float, nullable=True)
+    temperature_c = db.Column(db.Float)
+    wind_kmh = db.Column(db.Float)
     snow = db.Column(db.Float)  # Anteil an der Gesamtmenge, mm/h bzw. mm pro Tag
     pop = db.Column(db.Float, nullable=True)
     weather_icon = db.Column(db.String(50), nullable=True)
@@ -197,6 +200,8 @@ class WeatherCalculation(db.Model):
     icon = db.Column(db.String(50))
     precipitation = db.Column(db.Float)
     pop = db.Column(db.Float)
+    temperature_c = db.Column(db.Float)
+    wind_kmh = db.Column(db.Float)
     snow = db.Column(db.Float)  # Wasseräquivalent der Fahrt in mm
     calculation_type = db.Column(db.String(20))
     last_updated = db.Column(db.DateTime, default=datetime.utcnow)

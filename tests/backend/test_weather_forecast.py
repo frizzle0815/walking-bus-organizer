@@ -27,6 +27,14 @@ class WeatherForecastTests(TestCase):
         now = self.now - timedelta(days=1) if before else self.now
         return Forecast(rows).calculate(self.now.date(), self.plan, now)
 
+    def test_temperature_and_peak_wind_only_during_ride(self):
+        self.plan.monday_start, self.plan.monday_end = time(7, 50), time(8, 20)
+        hours = [self.hourly(i, 0, 0) for i in range(3)]
+        for hour, temperature, wind in zip(hours, (3, 12, 21), (30, 12, 90)):
+            hour.temperature_c, hour.wind_kmh = temperature, wind
+        data = self.calculate(*hours, self.minute(30, 0))['result']
+        self.assertEqual((data['temperature_c'], data['wind_kmh']), (9, 30))
+
     def test_exact_minutes_exclude_end_and_override_wet_hour(self):
         minutes = [self.minute(i, 0) for i in range(40)]
         hour = self.hourly(0, 5, .85)

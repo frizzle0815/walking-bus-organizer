@@ -1,10 +1,11 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
 from app import db, WEEKDAY_MAPPING
-from app.models import CalendarStatus, DailyNote, SchoolHoliday, WalkingBusOverride, WalkingBusSchedule
+from app.models import CalendarStatus, DailyNote, Participant, SchoolHoliday, Station, WalkingBusOverride, WalkingBusSchedule
 
 from .bus_case import BusCase
 from .support import capture_sql
@@ -36,6 +37,30 @@ class LiveTests(BusCase):
             date=self.date, participant_id=101, status=False, version=current['versions']['101']))
         self.assertFalse(result.json['attendance'])
         self.assertEqual(self.client.patch(url, json=payload).status_code, 409)
+
+    def test_only_last_arrival_signals_station_once_per_day(self):
+        Participant.query.filter(Participant.id > 102).update({Participant.station_id: None})
+        station = db.session.get(Station, 73)
+        station.last_completed_on = self.now.date() - timedelta(days=1)
+        db.session.commit()
+
+        def arrive(number, value=True):
+            result = self.client.patch(f'/api/attendance/{number}', json=dict(date=self.date, attendance=value))
+            self.assertEqual(result.status_code, 200)
+            return result.json
+
+        self.assertNotIn('completed_station_id', arrive(100))
+        cancel = self.client.patch('/api/participation/102', json=dict(date=self.date, status=False))
+        self.assertNotIn('completed_station_id', cancel.json)
+        self.assertEqual(arrive(101)['completed_station_id'], 73)
+        self.assertEqual(json.loads(self.redis.publish.call_args.args[1])['completed_station_id'], 73)
+        db.session.refresh(station)
+        self.assertEqual(station.last_completed_on, self.now.date())
+        self.assertNotIn('completed_station_id', arrive(101))
+        self.assertNotIn('completed_station_id', arrive(100, False))
+        self.assertNotIn('completed_station_id', arrive(100))
+        self.assertNotIn('completed_station_id', arrive(103))
+        self.assertNotIn('completed_station_id', self.client.get('/api/live-state').json)
 
     def test_status_uses_current_schedule_and_override(self):
         day = self.now.date() + timedelta(days=3)
@@ -105,6 +130,8 @@ class LiveTests(BusCase):
     def test_concurrent_first_write(self):
         if db.engine.dialect.name != 'postgresql':
             self.skipTest('Requires PostgreSQL row locks')
+        Participant.query.filter(Participant.id != 102).update({Participant.station_id: None})
+        db.session.commit()
         barrier = Barrier(2)
         def check_in(_):
             client = self.make_client()
@@ -113,6 +140,7 @@ class LiveTests(BusCase):
         with ThreadPoolExecutor(2) as pool:
             results = list(pool.map(check_in, range(2)))
         self.assertTrue(all(result['attendance'] for result in results))
+        self.assertEqual(sum(r.get('completed_station_id') == 73 for r in results), 1)
         self.assertEqual(CalendarStatus.query.filter_by(participant_id=102).count(), 1)
         self.redis.publish.assert_called_once()
 

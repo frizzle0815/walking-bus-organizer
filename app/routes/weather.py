@@ -50,6 +50,7 @@ def weather_for_dates(bus_id, dates):
             pop = float(calc.precipitation > 0)
         forecasts[calc.date.isoformat()] = dict(status='success', data=dict(
             stale=stale, expires_at=expires,
+            temperature_c=calc.temperature_c, wind_kmh=calc.wind_kmh,
             icon=calc.icon, precipitation=calc.precipitation, pop=pop, snow=calc.snow,
             precipitation_type=precipitation_kind(calc.precipitation, calc.snow, calc.icon),
             start=start and start.strftime('%H:%M'), end=end and end.strftime('%H:%M'),
