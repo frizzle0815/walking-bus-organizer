@@ -1,10 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const base = fs.readFileSync('app/static/js/base.js', 'utf8');
-const script = base.slice(base.indexOf('window.PWAManager ='), base.indexOf('// Bootstrap übernimmt'));
+const {loadBase} = require('./support');
 
 function page(userAgent, {storage = new Map(), standalone = false, dashboard = true} = {}) {
     const ids = ['install-hint', 'install-steps', 'install-now', 'install-dismiss', 'install-later', 'install-app'];
@@ -18,7 +14,7 @@ function page(userAgent, {storage = new Map(), standalone = false, dashboard = t
     const requests = [];
     let now = 1800000000000;
     let prompts = 0;
-    vm.runInNewContext(script, {
+    loadBase({
         window, navigator, document, Event, Date: {now: () => now},
         fetchWithAuth: async url => { requests.push(url); return {ok: true}; },
         localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value))}

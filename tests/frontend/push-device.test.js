@@ -1,11 +1,9 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {readFileSync} = require('node:fs');
-const {join} = require('node:path');
 const vm = require('node:vm');
+const {readApp} = require('./support');
 
 function setup() {
-    const read = path => readFileSync(join(__dirname, '../app', path), 'utf8');
     const key = 'AQI';
     const calls = [];
     let device;
@@ -26,6 +24,7 @@ function setup() {
     const handlers = {};
     const context = vm.createContext({
         console, btoa, URL, importScripts() {},
+        document: new EventTarget(),
         self: {registration, addEventListener(type, fn) { handlers[type] = fn; }},
         Notification: {permission: 'granted'},
         fetch: async (url, options) => {
@@ -33,11 +32,10 @@ function setup() {
             return {ok: true, text: async () => key, json: async () => context.server};
         }
     });
-    vm.runInContext(read('static/js/push-device.js'), context);
-    vm.runInContext(read('static/service-worker.js'), context);
-    const script = read('static/js/notifications.js');
-    vm.runInContext(script.slice(script.indexOf('class NotificationManager'),
-        script.indexOf('// Create instance')) + 'this.page = new NotificationManager()', context);
+    vm.runInContext(readApp('static/js/push-device.js'), context);
+    vm.runInContext(readApp('static/service-worker.js'), context);
+    vm.runInContext(readApp('static/js/notifications.js'), context, {filename: 'notifications.js'});
+    context.page = vm.runInContext('new NotificationManager()', context);
     Object.assign(context.page, {registration, publicKey: key});
     return {context, calls, manager, handlers};
 }

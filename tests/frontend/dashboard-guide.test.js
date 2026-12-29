@@ -1,9 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const source = fs.readFileSync('app/static/js/index.js', 'utf8');
+const {loadDashboard} = require('./support');
 
 function element() {
     const classes = new Set();
@@ -34,10 +31,8 @@ test('Die Anleitung übt Abmeldung, Anmeldung und Ankunft ohne Live-Verbindung o
     const nodes = {};
     const byId = id => nodes[id] ??= element();
     const document = {getElementById: byId, createElement: element, addEventListener() {}};
-    vm.runInNewContext(source + '\nsetupGuide();', {
-        document, location: {hash: '#anleitung'}, history: {replaceState() {}},
-        showLoadError() {}, LiveState: class {}
-    });
+    const context = loadDashboard({document, location: {hash: '#anleitung'}, history: {replaceState() {}}});
+    context.setupGuide();
     const row = byId('guide-example').children[0];
     const status = row.querySelector('.status-button');
     const arrival = row.querySelector('.participant-name');

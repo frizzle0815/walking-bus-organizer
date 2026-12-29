@@ -1,12 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const base = fs.readFileSync('app/static/js/base.js', 'utf8');
-const script = base.slice(base.indexOf('function setupMenuNavigation'), base.indexOf(' // Main initialization'));
-const template = fs.readFileSync('app/templates/base.html', 'utf8');
-const arrival = template.match(/\(function prepareMenuArrival\(\)[\s\S]*?\}\)\(\);/)[0];
+const {loadBase} = require('./support');
 
 function page({motion = true, href = '/', storage = new Map(), type = 'navigate'} = {}) {
     const window = Object.assign(new EventTarget(), {matchMedia: () => ({matches: motion})});
@@ -16,17 +10,22 @@ function page({motion = true, href = '/', storage = new Map(), type = 'navigate'
     const classes = new Set();
     const timers = new Map();
     let closed = false;
-    vm.runInNewContext(arrival + '\n' + script, {
-        window, location: {href}, performance: {getEntriesByType: () => [{type}]},
-        document: {getElementById: () => menu, body: {classList: {
-            add: name => classes.add(name),
-            remove: (...names) => names.forEach(name => classes.delete(name)),
-            replace(old, name) {
-                if (!classes.delete(old)) return false;
-                classes.add(name);
-                return true;
-            }
-        }}},
+    const classList = {
+        add: name => classes.add(name),
+        remove: (...names) => names.forEach(name => classes.delete(name)),
+        replace(old, name) {
+            if (!classes.delete(old)) return false;
+            classes.add(name);
+            return true;
+        }
+    };
+    loadBase({
+        window, navigator: {}, location: {href}, performance: {getEntriesByType: () => [{type}]},
+        document: {
+            addEventListener() {},
+            getElementById: id => id === 'app-menu' ? menu : null,
+            body: {classList}
+        },
         setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
         clearTimeout(fn) { timers.delete(fn); },
         bootstrap: {Offcanvas: {getInstance: () => ({hide() { closed = true; }})}},
@@ -34,7 +33,7 @@ function page({motion = true, href = '/', storage = new Map(), type = 'navigate'
             getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
             removeItem: key => storage.delete(key)
         }
-    });
+    }, {menuArrival: true});
     return {
         click(target, options = {}) {
             const link = {href: target, hasAttribute: () => target === href,

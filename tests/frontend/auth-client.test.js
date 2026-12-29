@@ -1,8 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {readFileSync} = require('node:fs');
-const {join} = require('node:path');
 const vm = require('node:vm');
+const {readApp} = require('./support');
 
 function client() {
     const values = new Map(), requests = [], replies = [], listeners = {};
@@ -24,7 +23,7 @@ function client() {
         }
     };
     context.window = context;
-    const script = readFileSync(join(__dirname, '../app/static/js/auth.js'), 'utf8');
+    const script = readApp('static/js/auth.js');
     vm.runInNewContext(script, context);
     return {context, manager: context.tokenManager, requests, replies, values, listeners};
 }

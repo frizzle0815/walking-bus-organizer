@@ -5,7 +5,13 @@
 - **Docker**: `docker-compose up`  
 - **Migrations**: `flask db migrate -m "(what changed)"`  
 - **Database**: `flask db upgrade` (migrations)
-- Run `python -m unittest discover -s tests` and `node --test tests/*.test.js`. For PostgreSQL tests, set `TEST_TOKEN_DB` to an empty, disposable test database.
+
+## Tests
+- Run `python -m unittest discover -s tests` and `node --test tests/frontend/*.test.js` from the repository root.
+- For a full run, set `TEST_TOKEN_DB` to a disposable PostgreSQL database with permission to create schemas. Each test class creates and removes its own schema. Without this setting, the suite uses in-memory SQLite and skips the two PostgreSQL row-lock tests.
+- Run a single area with `python -m unittest tests.backend.test_stations` or `node --test tests/frontend/station-progress.test.js`.
+- Backend fixtures in `tests/backend/support.py` provide Flask clients, database isolation and SQL capture. Reuse `BusCase` or `PushCase` for their respective scenarios. Each test must work with fresh data.
+- Frontend tests use Node's built-in test runner. Load complete scripts with `tests/frontend/support.js`. Simulated browser APIs do not cover actual mobile OS behavior.
 
 ## Architecture
 - **Flask web app** with PostgreSQL database, Redis cache, and scheduler service

@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const {readApp} = require('./support');
 
-const source = fs.readFileSync('app/static/offline-worker.js', 'utf8');
+const source = readApp('static/offline-worker.js');
 const origin = 'https://bus.test';
 
 async function worker() {

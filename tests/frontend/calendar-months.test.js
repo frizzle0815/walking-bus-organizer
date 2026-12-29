@@ -1,10 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const {readApp} = require('./support');
 
-const script = fs.readFileSync('app/static/js/day-editor.js', 'utf8') +
-    fs.readFileSync('app/static/js/calendar.js', 'utf8');
+const script = readApp('static/js/day-editor.js') +
+    readApp('static/js/calendar.js');
 
 function element() {
     const children = [];

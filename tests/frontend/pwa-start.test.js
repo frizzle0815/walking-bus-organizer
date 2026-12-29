@@ -1,17 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const base = fs.readFileSync('app/static/js/base.js', 'utf8');
-function section(start, end) {
-    const from = base.indexOf(start);
-    const to = base.indexOf(end, from);
-    assert.ok(from >= 0 && to > from, `Missing PWA section: ${start} … ${end}`);
-    return base.slice(from, to);
-}
-const script = section('let pushRegistration;', 'window.PWAManager =') +
-    section('let indicatorRequest', 'async function reloadCorePagesforiOS');
+const {loadBase} = require('./support');
 
 function setup() {
     const calls = [];
@@ -34,12 +23,15 @@ function setup() {
             }),
             permissions: {query: async () => ({state: 'granted'})}
         },
-        window: {location: {reload: () => calls.push('reload')}},
+        window: Object.assign(new EventTarget(), {location: {reload: () => calls.push('reload')}}),
         localStorage: {getItem: () => 'v1', setItem: (_, value) => calls.push(value)},
-        reloadCorePagesforiOS: () => calls.push('refresh'),
-        document: {querySelector: () => ({classList: {toggle: (_, disabled) => calls.push(disabled)}})}
+        fetch: async url => calls.push(url.startsWith('/?v=') ? 'refresh' : url),
+        document: {
+            addEventListener() {}, getElementById: () => null,
+            querySelector: () => ({classList: {toggle: (_, disabled) => calls.push(disabled)}})
+        }
     };
-    vm.runInNewContext(script, context);
+    loadBase(context);
     return {context, calls, registration, worker};
 }
 

@@ -1,28 +1,18 @@
 """Regressionstests für die ausgelagerten Skripte und Stylesheets."""
 
 import json
-import os
 import re
 import struct
-import tempfile
-import unittest
 from datetime import date, datetime
 from unittest.mock import patch
 
-from flask import Flask, render_template
+from flask import render_template
+
+from .support import AppCase
 
 
-class PageAssets(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, VAPID_KEY_STORAGE=tmp + "/keys.json"):
-            from app.routes import bp
-        cls.app = Flask('app')
-        cls.app.register_blueprint(bp)
-        cls.app.testing = True
-
+class PageAssets(AppCase):
     def test_local_styles_and_scripts_are_served(self):
-        client = self.app.test_client()
         checked = set()
         with self.app.test_request_context('/'):
             for template in self.app.jinja_env.list_templates():
@@ -33,7 +23,7 @@ class PageAssets(unittest.TestCase):
                     for url in re.findall(r'(?:src|href)="(/static/(?:css|js)/[^"]+)"', html):
                         if url.split('?')[0] in checked:
                             continue
-                        with client.get(url) as asset:
+                        with self.client.get(url) as asset:
                             self.assertEqual(asset.status_code, 200, url)
                             self.assertTrue(asset.data.strip(), url)
                             self.assertRegex(url, r'\?v=[0-9a-f]{16}$')
@@ -43,12 +33,11 @@ class PageAssets(unittest.TestCase):
         self.assertIn('/static/css/base.css', checked)
 
     def test_offline_fallback_is_self_contained(self):
-        client = self.app.test_client()
-        offline = client.get('/static/offline.html')
+        offline = self.client.get('/static/offline.html')
         self.assertEqual(offline.status_code, 200)
         self.assertNotIn('<script src=', offline.text)
         self.assertIn('function showSavedToday()', offline.text)
-        self.assertIn('function showSavedToday()', client.get('/').text)
+        self.assertIn('function showSavedToday()', self.client.get('/').text)
 
     def test_dashboard_startup_order(self):
         with self.app.test_request_context('/'):
@@ -57,7 +46,7 @@ class PageAssets(unittest.TestCase):
                     'js/live-state.js', 'js/index.js', 'js/base.js']
         positions = [html.index(marker) for marker in sequence]
         self.assertEqual(positions, sorted(positions))
-        calendar = self.app.test_client().get('/calendar')
+        calendar = self.client.get('/calendar')
         self.assertRegex(calendar.text, r'id="calendar-container" data-today="\d{4}-\d{2}-\d{2}"')
 
     def test_side_menu_routes_and_active_page(self):
@@ -91,12 +80,11 @@ class PageAssets(unittest.TestCase):
 
     def test_menu_version_changes_with_the_build_and_invalidates_cached_pages(self):
         from app.routes import app_cache
-        client = self.app.test_client()
         with patch.object(app_cache, 'APP_VERSION', 'develop · Build 23'):
-            self.assertIn('develop · Build 23', client.get('/').text)
+            self.assertIn('develop · Build 23', self.client.get('/').text)
             development = app_cache.build_version()
         with patch.object(app_cache, 'APP_VERSION', 'v1.07b'):
-            self.assertIn('v1.07b', client.get('/calendar').text)
+            self.assertIn('v1.07b', self.client.get('/calendar').text)
             self.assertNotEqual(development, app_cache.build_version())
 
     def test_temp_login_link_preview_without_session(self):
@@ -117,11 +105,10 @@ class PageAssets(unittest.TestCase):
             self.assertEqual(image.mimetype, preview['image:type'])
             self.assertEqual(struct.unpack('>II', image.data[16:24]),
                              (int(preview['image:width']), int(preview['image:height'])))
-        self.assertIn('content="Plane deinen Walking Bus"', client.get('/').text)
+        self.assertIn('content="Plane deinen Walking Bus"', self.client.get('/').text)
 
     def test_pwa_launch_icons_and_token_url(self):
-        client = self.app.test_client()
-        manifest = client.get('/manifest?token=Example123').json
+        manifest = self.client.get('/manifest?token=Example123').json
         self.assertEqual(manifest['start_url'], '/pwa-login/Example123')
         self.assertEqual(manifest['display'], 'standalone')
         self.assertEqual(manifest['theme_color'], '#ffffff')
@@ -129,42 +116,43 @@ class PageAssets(unittest.TestCase):
         self.assertEqual({(icon['sizes'], icon.get('purpose', 'any')) for icon in icons},
                          {('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')})
         for icon in icons:
-            with self.subTest(path=icon['src']), client.get(icon['src']) as response:
+            with self.subTest(path=icon['src']), self.client.get(icon['src']) as response:
                 self.assertEqual(response.mimetype, 'image/png')
                 width, height = struct.unpack('>II', response.data[16:24])
                 self.assertEqual(icon['sizes'], f'{width}x{height}')
-        self.assertIn('rel="apple-touch-icon" href="/static/icons/walkbus-192.png"', client.get('/').text)
+        self.assertIn('rel="apple-touch-icon" href="/static/icons/walkbus-192.png"', self.client.get('/').text)
 
     def test_worker_preloads_only_generic_pages_and_versioned_assets(self):
-        client = self.app.test_client()
-        worker = client.get('/offline-worker.js')
+        worker = self.client.get('/offline-worker.js')
         self.assertTrue(worker.cache_control.no_cache)
-        config = json.loads(worker.text.splitlines()[0].split(' = ')[1].rstrip(';'))
+        assignment = re.search(r'\bconst\s+menuCache\s*=\s*', worker.text)
+        self.assertIsNotNone(assignment)
+        config, _ = json.JSONDecoder().raw_decode(worker.text, assignment.end())
         self.assertEqual(config['pages'], ['/', '/admin', '/companions', '/calendar', '/share'])
         for url in config['assets']:
             self.assertRegex(url, r'^/static/(css|js)/[\w.-]+\?v=[0-9a-f]{16}$')
-            with client.get(url) as asset:
+            with self.client.get(url) as asset:
                 self.assertTrue(asset.cache_control.immutable, url)
-        with client.get('/static/js/admin.js?v=old') as asset:
+        with self.client.get('/static/js/admin.js?v=old') as asset:
             self.assertFalse(asset.cache_control.immutable)
 
         headers = {'X-WB-Shell': config['version']}
         for url in config['pages']:
-            shell = client.get(url, headers=headers)
+            shell = self.client.get(url, headers=headers)
             self.assertEqual(shell.headers.get('X-WB-Shell'), config['version'], url)
             self.assertNotIn('Set-Cookie', shell.headers)
-            self.assertTrue(client.get(url).cache_control.no_store)
+            self.assertTrue(self.client.get(url).cache_control.no_store)
 
         for url in ['/admin?token=example', '/api/check-auth-cookie', '/manifest?token=example']:
-            response = client.get(url, headers=headers)
+            response = self.client.get(url, headers=headers)
             self.assertTrue(response.cache_control.no_store, url)
             self.assertNotIn('X-WB-Shell', response.headers)
-        client.set_cookie('auth_token', 'example')
-        self.assertNotIn('X-WB-Shell', client.get('/', headers=headers).headers)
+        self.client.set_cookie('auth_token', 'example')
+        self.assertNotIn('X-WB-Shell', self.client.get('/', headers=headers).headers)
 
     def test_calendar_expires_at_next_local_midnight(self):
         from app import TIMEZONE
         with patch('app.routes.calendar.get_current_date', return_value=date(2026, 3, 29)):
-            response = self.app.test_client().get('/calendar')
+            response = self.client.get('/calendar')
         expiry = datetime.fromtimestamp(int(response.headers['X-WB-Expires']) / 1000, TIMEZONE)
         self.assertEqual(expiry.isoformat()[:19], '2026-03-30T00:00:00')

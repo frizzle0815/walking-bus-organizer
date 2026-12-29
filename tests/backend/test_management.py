@@ -1,39 +1,25 @@
 """Verwaltung und Busanmeldung müssen voneinander unabhängig bleiben."""
 
 import os
-import tempfile
 import time
-import unittest
 from unittest.mock import patch
-
-from flask import Flask
 
 from app import auth, db
 from app.models import AuthToken, WalkingBus
 
+from .support import DatabaseCase
 
-class ManagementTests(unittest.TestCase):
+
+class ManagementTests(DatabaseCase):
     pages = ['/auth-tokens', '/subscriptions', '/scheduler', '/weather', '/weather/database']
     password = 'Test für Verwaltung'
 
-    @classmethod
-    def setUpClass(cls):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, VAPID_KEY_STORAGE=tmp+'/keys.json'):
-            from app.routes import bp
-        cls.app = Flask('app')
-        cls.app.config.update(TESTING=True, SECRET_KEY='test-secret', SQLALCHEMY_DATABASE_URI='sqlite://')
-        db.init_app(cls.app)
-        cls.app.register_blueprint(bp)
-        with cls.app.app_context():
-            db.create_all()
-            db.session.add(WalkingBus(id=17, name='Test', password='pw'))
-            db.session.commit()
+    environment = {'ADMIN_PASSWORD': password, 'WALKING_BUSES': '17:Test:pw'}
 
     def setUp(self):
-        env = patch.dict(os.environ, ADMIN_PASSWORD=self.password, WALKING_BUSES='17:Test:pw')
-        env.start()
-        self.addCleanup(env.stop)
-        self.client = self.app.test_client()
+        super().setUp()
+        db.session.add(WalkingBus(id=17, name='Test', password='pw'))
+        db.session.commit()
 
     def login(self):
         result = self.client.post('/verwaltung', data={'password': self.password})

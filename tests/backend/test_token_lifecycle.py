@@ -1,43 +1,18 @@
 import os
-import tempfile
-import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
-from flask import Flask
-from sqlalchemy import text
-
-from app import db
-from app import auth
+from app import auth, db
 from app.models import AuthToken, TempToken, WalkingBus
 
+from .support import DatabaseCase
 
-class TokenLifecycle(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        env = patch.dict(os.environ, WALKING_BUSES='', VAPID_KEY_STORAGE=tmp.name + '/keys.json')
-        env.start()
-        cls.addClassCleanup(env.stop)
-        from app.routes import bp
-        cls.app = Flask('test')
-        cls.app.config.update(TESTING=True, SECRET_KEY=auth.SECRET_KEY,
-                              SQLALCHEMY_DATABASE_URI=os.getenv('TEST_TOKEN_DB', 'sqlite://'))
-        db.init_app(cls.app)
-        cls.app.register_blueprint(bp)
-        with cls.app.app_context():
-            if db.engine.dialect.name == 'sqlite':
-                db.session.execute(text('PRAGMA foreign_keys=ON'))
-            db.create_all()
-            db.session.add(WalkingBus(id=1, name='Default Bus', password='pw'))
-            db.session.commit()
 
+class TokenLifecycle(DatabaseCase):
     def setUp(self):
-        ctx = self.app.app_context()
-        ctx.push()
-        self.addCleanup(ctx.pop)
-        self.client = self.app.test_client()
+        super().setUp()
+        db.session.add(WalkingBus(id=1, name='Default Bus', password='pw'))
+        db.session.commit()
         self.token = auth.create_auth_token(1, 'hash')['token']
         self.client.set_cookie('auth_token', self.token)
         self.record = db.session.get(AuthToken, self.token)

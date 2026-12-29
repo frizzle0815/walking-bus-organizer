@@ -1,18 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const {inlineScript, loadDashboard} = require('./support');
 
-const source = fs.readFileSync('app/static/js/index.js', 'utf8');
 const today = '2026-09-07';
 const regular = {currentDate: today, isWalkingBusDay: true, stateReason: 'ACTIVE', schedule: {end: '08:00'}};
 const extra = {...regular, stateReason: 'MANUAL_OVERRIDE', holidayData: {name: 'Ferien'}, reason: 'Ferienfahrt'};
 const ended = 'Der Walking Bus hat heute bereits stattgefunden.';
 
 function dashboard(time) {
-    const context = vm.createContext({document: {addEventListener() {}}, showLoadError() {}, LiveState: class {}});
-    vm.runInContext(source + `\nlive.snapshot = {today: '${today}'}; serverTime = '${time}';`, context);
-    return context;
+    return loadDashboard({today, time});
 }
 
 test('Sonderfahrt zeigt vor Fahrtende den Grund, ab Fahrtende nur noch den Abschluss', () => {
@@ -52,8 +49,7 @@ test('Offline bleiben Absagen, alte Daten und persönliche Teilnahme unterscheid
     const element = () => ({children: [], append(e) { this.children.push(e); }, replaceChildren() { this.children = []; }});
     const list = element();
     context.document = {getElementById: () => list, createElement: element};
-    const script = fs.readFileSync('app/templates/_saved_today.html', 'utf8').split('<script>')[1].split('</script>')[0];
-    vm.runInContext(script, context);
+    vm.runInContext(inlineScript('_saved_today.html', 'showSavedToday'), context);
     const date = new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Berlin'});
     const day = {...extra, reason:'Sturm', isWalkingBusDay:false,
         participantStates:{1:true, 2:false}, participantAttendance:{1:true}};

@@ -1,20 +1,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const {loadDashboard} = require('./support');
 
-const source = fs.readFileSync('app/static/js/index.js', 'utf8');
-
-function dashboard(elements = []) {
-    const context = vm.createContext({
-        document: {addEventListener() {}, querySelectorAll: () => elements},
-        showLoadError() {}, LiveState: class {}
+function weatherDisplay(time) {
+    const toggle = {}, info = {}, detail = {}, image = {};
+    const fields = {'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image};
+    const header = {querySelector: selector => fields[selector]};
+    const context = loadDashboard({
+        time,
+        document: {
+            addEventListener() {}, querySelector: () => header,
+            querySelectorAll: () => [], getElementById: () => ({})
+        },
+        LiveState: class { constructor(view) { this.view = view; } }
     });
-    vm.runInContext(source + `
-        live.snapshot = {today: '2026-09-07'};
-        serverTime = '07:21:00';
-    `, context);
-    return context;
+    return {context, header, toggle, info, detail, image};
 }
 
 test('Die Uhr wechselt nur am aktuellen Tag zwischen Stationszeit und Fahrtende zur gehenden Person', () => {
@@ -25,7 +26,7 @@ test('Die Uhr wechselt nur am aktuellen Tag zwischen Stationszeit und Fahrtende 
         };
         return badge;
     });
-    const ctx = dashboard(badges);
+    const ctx = loadDashboard({elements: badges});
     const day = {currentDate: '2026-09-07', schedule: {end: '08:00'}};
     ctx.updateTimeIcons(day);
     assert.deepEqual(badges.map(b => b.walking), [true, false]);
@@ -37,9 +38,7 @@ test('Die Uhr wechselt nur am aktuellen Tag zwischen Stationszeit und Fahrtende 
 });
 
 test('Das Wettersymbol folgt der Prognose und der Tropfen bleibt auch bei 0 % sichtbar', () => {
-    const ctx = dashboard();
-    const image = {}, info = {};
-    const header = {querySelector: selector => selector === '.weather-icon' ? image : info};
+    const {context: ctx, header, image, info} = weatherDisplay();
     ctx.renderWeather(header, {icon: 'clear-day', pop: 0, precipitation: 0});
     assert.equal(image.src, '/static/icons/weather/clear-day.svg');
     assert.match(info.innerHTML, /route-drop/);
@@ -56,9 +55,7 @@ test('Das Wettersymbol folgt der Prognose und der Tropfen bleibt auch bei 0 % si
 });
 
 test('Flocke, Schneeregen und kleine Mengen bleiben in der kompakten Wetteranzeige unterscheidbar', () => {
-    const ctx = dashboard();
-    const toggle = {}, info = {}, detail = {}, image = {};
-    const header = {querySelector: s => ({'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
+    const {context: ctx, header, toggle, info, detail} = weatherDisplay();
     const weather = {start: '07:20', end: '08:00', pop: .3, icon: 'snow', precipitation_type: 'snow',
         snow: .001, precipitation: .001, calculation_type: 'hourly'};
     ctx.renderWeather(header, weather, '2026-09-07');
@@ -80,15 +77,8 @@ test('Flocke, Schneeregen und kleine Mengen bleiben in der kompakten Wetteranzei
 });
 
 test('Bei geöffneter App schaltet die Prognose mit der Serverzeit zum Fahrtbeginn um', () => {
-    const toggle = {}, info = {}, detail = {}, image = {};
-    const header = {querySelector: s => ({'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
-    const context = vm.createContext({
-        document: {addEventListener() {}, querySelector: () => header, querySelectorAll: () => [], getElementById: () => ({})},
-        showLoadError() {}, LiveState: class { constructor(view) { this.view = view; } }
-    });
-    vm.runInContext(source + `
-        live.snapshot = {today: '2026-09-07'};
-        serverTime = '07:19:59';
+    const {context, info} = weatherDisplay('07:19:59');
+    vm.runInContext(`
         const data = {start: '07:20', end: '08:00', pop: .35, icon: 'rain', precipitation: .1};
         globalDailyStatus = {currentDate: live.snapshot.today, weather: {data}};
         renderWeather(document.querySelector('.summary-header'), data, globalDailyStatus.currentDate);
@@ -99,14 +89,8 @@ test('Bei geöffneter App schaltet die Prognose mit der Serverzeit zum Fahrtbegi
 });
 
 test('Bei ausbleibenden Wetterupdates verschwindet die Prozentangabe auch ohne Neuladen', () => {
-    const toggle = {}, info = {}, detail = {}, image = {};
-    const header = {querySelector: s => ({'#weather-toggle': toggle, '#weather-info': info, '#weather-detail': detail, '.weather-icon': image})[s]};
-    const context = vm.createContext({
-        document: {addEventListener() {}, querySelector: () => header, querySelectorAll: () => [], getElementById: () => ({})},
-        showLoadError() {}, LiveState: class { constructor(view) { this.view = view; } }
-    });
-    vm.runInContext(source + `
-        serverTime = '07:19:59';
+    const {context, toggle, info, detail, image} = weatherDisplay('07:19:59');
+    vm.runInContext(`
         const data = {start: '07:20', pop: .7, icon: 'rain', precipitation: .1, expires_at: 300,
             last_updated: '2026-09-07T07:00:00+02:00'};
         globalDailyStatus = {currentDate:'2026-09-07', weather: {data}};

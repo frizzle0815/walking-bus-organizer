@@ -1,9 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
-
-const source = fs.readFileSync('app/static/js/index.js', 'utf8');
+const {loadDashboard} = require('./support');
 
 function dashboard(...stations) {
     const cards = stations.map(people => {
@@ -22,14 +20,9 @@ function dashboard(...stations) {
         };
         return card;
     });
-    const context = vm.createContext({
-        document: {addEventListener() {}, querySelectorAll: () => cards},
-        showLoadError() {}, LiveState: class {}
-    });
-    vm.runInContext(source + `
-        live.snapshot = {today: '2026-12-28'};
+    const context = loadDashboard({today: '2026-12-28', time: '07:30:00', elements: cards});
+    vm.runInContext(`
         live.state = 'connected';
-        serverTime = '07:30:00';
         globalDailyStatus = {currentDate: live.snapshot.today, isWalkingBusDay: true, schedule: {end: '08:00'}};
     `, context);
     function refresh(code = '') {

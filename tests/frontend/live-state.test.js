@@ -1,8 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {readFileSync} = require('node:fs');
-const {join} = require('node:path');
 const vm = require('node:vm');
+const {readApp} = require('./support');
 
 function setup({streamAvailable = true} = {}) {
     const streams = [], requests = [], states = [], listeners = {};
@@ -18,7 +17,7 @@ function setup({streamAvailable = true} = {}) {
     const context = {EventSource: streamAvailable ? EventSource : undefined, document, window: document, navigator, console,
         setTimeout() {}, clearTimeout() {}};
     const LiveState = vm.runInNewContext(
-        readFileSync(join(__dirname, '../app/static/js/live-state.js'), 'utf8') + '\nLiveState', context);
+        readApp('static/js/live-state.js') + '\nLiveState', context);
     const failures = [];
     const live = new LiveState({
         saveFailed(...args) { failures.push(args); },
