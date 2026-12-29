@@ -1,194 +1,180 @@
 # Walking Bus Organizer
 
-![Walking Bus Organizer – Mobile Startseite mit Fahrtagen, Begleitung, Stationen und Teilnahme](docs/images/walking-bus-uebersicht.png)
+Mit dem **Walking Bus Organizer** organisieren Eltern gemeinsam den Schulweg zu Fuß. Familien sagen für einzelne Tage zu oder ab. Begleiter sehen an jeder Station, welche Kinder erwartet werden, und haken ab, wer schon da ist.
 
-Der **Walking Bus Organizer** ist eine Webanwendung von Eltern für Eltern zur Organisation eines oder mehrerer Walking-Bus-Linien. Er koordiniert Begleitpersonen, Abfahrtszeiten, Zusagen und Absagen sowie die Zuordnung der Kinder zu den einzelnen Haltestellen.
+Von Eltern für Eltern entwickelt, mit Unterstützung von KI.
 
-Die Anwendung ist für den Betrieb mit Docker und eine Nutzung hinter einem Reverse Proxy vorgesehen. Sie ist **vibe-coded** entwickelt: die Umsetzung entstand in enger Zusammenarbeit mit KI-Unterstützung.
+![Mobile Startseite mit Fahrtagen, Begleitung, Stationen und Teilnahme](docs/images/walking-bus-uebersicht.png)
 
-## Beispielinstallation mit Portainer auf einer Synology DiskStation
+## Installation mit Portainer
 
-Das folgende Beispiel verwendet einen Portainer-Stack mit einem bereits veröffentlichten Container-Image. Passe Image, Einstellungen und Zugangsdaten an deine Installation an.
+Für eine **Neuinstallation ab Version 2.00** brauchst du Docker, Portainer und eine HTTPS-Adresse mit gültigem Zertifikat. Das Beispiel verwendet eine Synology DiskStation mit Reverse Proxy.
 
-### 1. Datenverzeichnisse auf der DiskStation anlegen
+### 1. Ordner und Adresse vorbereiten
 
-Lege in DSM unter **File Station** folgende Verzeichnisse an (bei einem anderen Volume den Pfad entsprechend anpassen):
+- Lege in der **File Station** unter `/volume1/docker/walking-bus-organizer` die leeren Ordner `postgres`, `redis`, `instance` und `vapid` an. Docker braucht Schreibzugriff. Wenn du einen anderen Speicherort wählst, passe die Pfade im Stack an.
+- Leite deine Adresse, etwa `https://bus.beispiel.de`, im Reverse Proxy an `http://IP-DER-DISKSTATION:8111` weiter. Deaktiviere die Antwortpufferung für `/stream`, damit Änderungen sofort ankommen.
 
-```text
-/volume1/docker/walking-bus-organizer/instance
-/volume1/docker/walking-bus-organizer/postgres
-/volume1/docker/walking-bus-organizer/redis
-/volume1/docker/walking-bus-organizer/vapid
-```
+### 2. Stack und Zugangsdaten einrichten
 
-Der Docker-/Portainer-Dienst muss auf diese Verzeichnisse zugreifen können. Die Datenbank erhält absichtlich ein eigenes Verzeichnis; verwende nicht denselben Ordner für PostgreSQL und App-Daten.
-
-### 2. Stack in Portainer erstellen
-
-Öffne in Portainer **Stacks → Add stack**, gib dem Stack einen Namen und füge diesen Compose-Inhalt ein:
+Öffne **Stacks → Add stack**, vergib einen Namen und kopiere den Stack in den **Web editor**. Lass die Platzhalter `${…}` stehen.
 
 ```yaml
+# Gemeinsame Einstellungen für Haupt-App und Hintergrundaufgaben
+x-app-environment: &app-environment
+  # Zugang
+  SECRET_KEY: ${SECRET_KEY:?Geheimer Schlüssel fehlt}
+  AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+  AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
+
+  # Erinnerungen und Wetter
+  VAPID_EMAIL: ${VAPID_EMAIL:?Kontaktadresse fehlt}
+  OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+  WEATHER_LAT: ${WEATHER_LAT:-}
+  WEATHER_LON: ${WEATHER_LON:-}
+  WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
+
+  # Interne Verbindungen
+  DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD:?Datenbankpasswort fehlt}@db:5432/walkingbus
+  REDIS_URL: redis://redis:6379
+
 services:
   web:
-    image: ${IMAGE_CONTEXT}
+    image: &app-image ${IMAGE_CONTEXT:-ghcr.io/frizzle0815/walking-bus-organizer:latest}
     ports:
       - "8111:8000"
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
-      AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
-      FLASK_ENV: production
-      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
-      REDIS_URL: redis://redis:6379
-      SECRET_KEY: ${SECRET_KEY}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      WALKING_BUSES: ${WALKING_BUSES}
-      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
-      WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
-      WEATHER_LAT: ${WEATHER_LAT}
-      WEATHER_LON: ${WEATHER_LON}
-      VAPID_EMAIL: ${VAPID_EMAIL}
-      LOGIN_LINK_VALIDITY_MINUTES: ${LOGIN_LINK_VALIDITY_MINUTES}
-      PYTHONUNBUFFERED: "1"
-      GUNICORN_CMD_ARGS: "--log-level info"
+      <<: *app-environment
+      WALKING_BUSES: ${WALKING_BUSES:?Buslinie fehlt}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Verwaltungspasswort fehlt}
+      LOGIN_LINK_VALIDITY_MINUTES: ${LOGIN_LINK_VALIDITY_MINUTES:-60}
     volumes:
-      - walking_bus_instance:/app/instance
-      - vapid_keys:/app/data
-    restart: on-failure:5
-
-  scheduler:
-    image: ${IMAGE_CONTEXT}
-    command: ["python", "-m", "app.scheduler_worker"]
+      - /volume1/docker/walking-bus-organizer/instance:/app/instance
+      - /volume1/docker/walking-bus-organizer/vapid:/app/data
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-      web:
-        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/favicon.ico', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    restart: unless-stopped
+
+  scheduler:
+    image: *app-image
+    command: ["python", "-m", "app.scheduler_worker"]
     environment:
-      AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
-      AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
-      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
-      REDIS_URL: redis://redis:6379
-      FLASK_ENV: production
-      SECRET_KEY: ${SECRET_KEY}
-      VAPID_EMAIL: ${VAPID_EMAIL}
+      <<: *app-environment
       HOLIDAY_COUNTRY: ${HOLIDAY_COUNTRY:-DE}
       HOLIDAY_SUBDIVISION: ${HOLIDAY_SUBDIVISION:-NW}
-      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
-      WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
-      WEATHER_LAT: ${WEATHER_LAT}
-      WEATHER_LON: ${WEATHER_LON}
     volumes:
-      - vapid_keys:/app/data
-    restart: on-failure:5
-
-  registration:
-    image: ${IMAGE_CONTEXT}
-    command: ["python", "registration_app/run.py"]
-    ports:
-      - "8112:5001"
+      - /volume1/docker/walking-bus-organizer/vapid:/app/data
     depends_on:
-      db:
+      web:
         condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
-      SECRET_KEY: ${SECRET_KEY}
-      FLASK_ENV: production
-      PORT: "5001"
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES}
-      SCHOOL_RADIUS: ${SCHOOL_RADIUS}
-      CONTACT_NAME: ${CONTACT_NAME}
-      CONTACT_ADDRESS: ${CONTACT_ADDRESS}
-      CONTACT_PHONE: ${CONTACT_PHONE}
-      CONTACT_EMAIL: ${CONTACT_EMAIL}
-      SCHOOL_NAME: ${SCHOOL_NAME}
-      SCHOOL_ADDRESS: ${SCHOOL_ADDRESS}
-      SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL}
-    restart: on-failure:5
+    restart: unless-stopped
 
   db:
     image: postgres:15
     environment:
-      POSTGRES_USER: walkingbus
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: walkingbus
+      POSTGRES_USER: walkingbus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Datenbankpasswort fehlt}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - /volume1/docker/walking-bus-organizer/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U walkingbus -d walkingbus"]
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: on-failure:5
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     volumes:
-      - redis_data:/data
+      - /volume1/docker/walking-bus-organizer/redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: on-failure:5
-
-volumes:
-  walking_bus_instance:
-    driver: local
-    driver_opts:
-      type: none
-      device: /volume1/docker/walking-bus-organizer/instance
-      o: bind
-  postgres_data:
-    driver: local
-    driver_opts:
-      type: none
-      device: /volume1/docker/walking-bus-organizer/postgres
-      o: bind
-  redis_data:
-    driver: local
-    driver_opts:
-      type: none
-      device: /volume1/docker/walking-bus-organizer/redis
-      o: bind
-  vapid_keys:
-    driver: local
-    driver_opts:
-      type: none
-      device: /volume1/docker/walking-bus-organizer/vapid
-      o: bind
+    restart: unless-stopped
 ```
 
-Unter **Environment variables** im Stack-Editor legst du die Variablen an. Die Werte unten sind Beispiele und müssen durch deine eigenen Angaben ersetzt werden:
+Trage unter **Environment variables** diese fünf Werte ein. Verwende für jedes Passwort und den Schlüssel einen eigenen Zufallswert.
 
-| Variable | Beispielwert / Hinweis |
+| Variable | Was du einträgst |
 | --- | --- |
-| `IMAGE_CONTEXT` | `ghcr.io/frizzle0815/walking-bus-organizer:main` |
-| `POSTGRES_PASSWORD` | Ein starkes, zufälliges Passwort, am besten nur aus Buchstaben und Ziffern (wird auch in der Datenbank-URL verwendet). |
-| `SECRET_KEY` | Ein langer Zufallswert, z. B. erzeugt mit `openssl rand -hex 32`. |
-| `WALKING_BUSES` | `1:Linie-A:GEHEIM_A,2:Linie-B:GEHEIM_B` – eigene Liniennamen und individuelle Zugangscodes eintragen. |
-| `HOLIDAY_COUNTRY` | Ländercode, zum Beispiel `DE`. |
-| `HOLIDAY_SUBDIVISION` | Regionscode, zum Beispiel `NW` für Nordrhein-Westfalen. |
-| `OPENWEATHER_API_KEY` | Eigener API-Schlüssel; leer lassen, wenn kein Wetterdienst genutzt wird. |
-| `WEATHER_LAT`, `WEATHER_LON` | Breitengrad und Längengrad des eigenen Standorts. |
-| `WEATHER_UPDATE_INTERVAL_MINUTES` | Standard und Minimum 10 Minuten. In web und scheduler gleich setzen. |
-| `VAPID_EMAIL` | Kontaktadresse für Web-Push, z. B. `admin@example.org`. |
-| `AUTH_TOKEN_INACTIVITY_DAYS` | Tage ohne sichtbare Nutzung bis zur erneuten Anmeldung (Standard 45). |
-| `AUTH_TOKEN_RETENTION_DAYS` | Aufbewahrung ab Deaktivierung (Standard 90 Tage). Der Scheduler bereinigt beim Start und täglich um 03:00 Uhr deutscher Zeit. Beide Werte in web und scheduler gleich setzen. |
-| `LOGIN_LINK_VALIDITY_MINUTES` | Zum Beispiel `60`. |
-| `ADMIN_PASSWORD` | Passwort für `/verwaltung` im Webdienst und für die Registrierungs-App. Ohne Passwort bleibt die Verwaltung gesperrt. |
-| `SCHOOL_COORDINATES` | Koordinaten der Schule, z. B. `52.5200,13.4050`. |
-| `SCHOOL_RADIUS` | Zum Beispiel `30` (Meter). |
-| `CONTACT_NAME`, `CONTACT_ADDRESS`, `CONTACT_PHONE`, `CONTACT_EMAIL` | Eigene Kontaktdaten für die Registrierungsanwendung. |
-| `SCHOOL_NAME`, `SCHOOL_ADDRESS`, `SCHOOL_PRINCIPAL` | Eigene Schulangaben. |
+| `WALKING_BUSES` | Zum Beispiel `1:Schulweg:DeinBuspasswort`. Ersetze den Namen und das Passwort. |
+| `SECRET_KEY` | Einen dauerhaften geheimen Schlüssel, z. B. erzeugt mit `openssl rand -hex 32`. |
+| `ADMIN_PASSWORD` | Eigenes Passwort für die Verwaltung unter `/verwaltung`. |
+| `VAPID_EMAIL` | Deine Kontaktadresse für den Push-Dienst, z. B. `bus@beispiel.de`. |
+| `POSTGRES_PASSWORD` | Langes Datenbankpasswort aus Buchstaben und Ziffern, da es Teil einer URL ist. |
 
-Klicke anschließend auf **Deploy the stack**. PostgreSQL und Redis sind hier nur im internen Docker-Netzwerk erreichbar und werden nicht zusätzlich auf NAS-Ports veröffentlicht.
+**Mehrere Linien** trennst du mit Kommas, etwa `1:Nord:PasswortA,2:Süd:PasswortB`. Behalte die Nummer jeder Linie bei. Vermeide Kommas und Doppelpunkte in Namen und Passwörtern.
 
-### 3. Anwendung öffnen
+### 3. Region und weitere Einstellungen prüfen
 
-Wenn alle Container laufen, erreichst du die Hauptanwendung unter `http://<IP-DER-DISKSTATION>:8111` und die Registrierungsanwendung unter `http://<IP-DER-DISKSTATION>:8112`. Für den öffentlichen Zugriff empfiehlt sich ein Reverse Proxy mit HTTPS.
+Für Ferien und Feiertage ist **Nordrhein-Westfalen** voreingestellt. Ändere das Bundesland bei Bedarf vor dem ersten Start. Auch diese Werte trägst du unter **Environment variables** ein.
+
+| Variable | Bedeutung und Vorgabe |
+| --- | --- |
+| `HOLIDAY_COUNTRY` | Land, voreingestellt ist `DE` für Deutschland. |
+| `HOLIDAY_SUBDIVISION` | Bundesland, z. B. `NW` für NRW oder `BY` für Bayern. |
+| `OPENWEATHER_API_KEY` | Für die Wetteranzeige benötigst du einen Schlüssel für die OpenWeather One Call API 3.0 und beide Koordinaten. |
+| `WEATHER_LAT`, `WEATHER_LON` | Breitengrad und Längengrad der Schule, z. B. `50.65` und `6.78`. |
+| `WEATHER_UPDATE_INTERVAL_MINUTES` | Abstand zwischen Wetterabrufen in Minuten. Vorgabe und Minimum sind `10`. |
+| `LOGIN_LINK_VALIDITY_MINUTES` | Ein Login-Link gilt `60` Minuten. |
+| `AUTH_TOKEN_INACTIVITY_DAYS` | Nach `45` Tagen ohne Nutzung ist eine neue Anmeldung nötig. |
+| `AUTH_TOKEN_RETENTION_DAYS` | Deaktivierte Zugänge werden nach `90` Tagen gelöscht. |
+| `IMAGE_CONTEXT` | Standard ist `latest`. Für eine Testumgebung verwende `ghcr.io/frizzle0815/walking-bus-organizer:develop`. |
+
+<details>
+<summary>Optional – Registrierung für interessierte Familien ergänzen</summary>
+
+Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `image: postgres:15`) ein. Behalte die Einrückung bei. Richte eine zweite HTTPS-Adresse für Port `8112` ein. Anmeldungen und Routen liegen in der gemeinsamen Datenbank.
+
+```yaml
+  registration:
+    image: *app-image
+    command: ["python", "registration_app/run.py"]
+    ports:
+      - "8112:5001"
+    environment:
+      # Schule und Einzugsgebiet
+      SCHOOL_NAME: ${SCHOOL_NAME}
+      SCHOOL_ADDRESS: ${SCHOOL_ADDRESS}
+      SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL}
+      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES:?Schulkoordinaten fehlen}
+      SCHOOL_RADIUS: ${SCHOOL_RADIUS:-30}
+
+      # Kontakt für Impressum und Datenschutz
+      CONTACT_NAME: ${CONTACT_NAME}
+      CONTACT_ADDRESS: ${CONTACT_ADDRESS}
+      CONTACT_PHONE: ${CONTACT_PHONE}
+      CONTACT_EMAIL: ${CONTACT_EMAIL}
+
+      # Zugang und Verbindung
+      SECRET_KEY: ${SECRET_KEY}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
+      PORT: "5001"
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+```
+
+Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES` die Schulkoordinaten ein, z. B. `50.65333,6.78200`. `SCHOOL_RADIUS` ist der Umkreis in **Kilometern** (Vorgabe 30).
+
+</details>
+
+### 4. Starten und Eltern einladen
+
+1. Klicke auf **Deploy the stack**. Warte, bis alle Container laufen.
+2. Öffne deine HTTPS-Adresse und melde dich mit dem **Buspasswort** aus `WALKING_BUSES` an.
+3. Richte unter **Teilnehmer** zuerst Fahrplan und Stationen ein. Füge dann die Kinder hinzu und trage unter **Begleiter** die Eltern ein.
+4. Erstelle unter **Login-Link** einen Einladungslink und teile ihn nur mit eurer Gruppe. Die Eltern können die App direkt im Browser nutzen oder zum Home-Bildschirm hinzufügen.
