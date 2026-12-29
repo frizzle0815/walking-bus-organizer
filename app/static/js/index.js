@@ -95,6 +95,7 @@ let calendarRequest = 0;
 let openDays;
 let pwaInitialized = false;
 let serverTime;
+let manualDay;
 
 function storeToday(snapshot) {
     // The offline page only needs today's visible list, never tokens or notes.
@@ -196,10 +197,9 @@ const live = new LiveState({
         if (state === 'disconnected') calendarRequest++;
     },
     render(snapshot) {
-        const previous = window.appState?.currentDate;
-        const selected = snapshot.days[previous] ? previous : snapshot.today;
+        if (!snapshot.days[manualDay]) manualDay = null;
         serverTime = snapshot.time;
-        showDay(selected);
+        showDay(manualDay || snapshot.today);
         storeToday(snapshot);
         clearTimeout(initialLoadTimer);
         document.getElementById('load-error').hidden = true;
@@ -282,6 +282,11 @@ const live = new LiveState({
 document.addEventListener('DOMContentLoaded', () => {
     // Den Datenabruf unabhängig von optionalen Bedienelementen starten.
     live.start();
+    document.addEventListener('visibilitychange', returnToToday);
+    window.addEventListener('focus', returnToToday);
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) returnToToday();
+    });
     retryLoad.onclick = () => {
         retryLoad.disabled = true;
         live.connect();
@@ -292,7 +297,19 @@ document.addEventListener('DOMContentLoaded', () => {
     initializeSizeControls();
 });
 
+function returnToToday() {
+    if (document.hidden || !live.snapshot) return;
+    manualDay = null;
+    // Auch vor der Serverantwort schon den passenden Tag der gespeicherten
+    // Woche zeigen. Der nächste Live-Stand bestimmt das Datum verbindlich.
+    const {days, timezone, today} = live.snapshot;
+    const date = new Date().toLocaleDateString('sv-SE', {timeZone: timezone});
+    const current = days[date] ? date : today;
+    if (current !== globalDailyStatus?.currentDate) showDay(current);
+}
+
 function selectDay(date) {
+    manualDay = isCurrentDay(date) ? null : date;
     if (date !== globalDailyStatus?.currentDate) showDay(date);
 }
 
