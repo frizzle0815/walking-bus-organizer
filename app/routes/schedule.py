@@ -61,94 +61,33 @@ def scheduler_view():
     return render_template('scheduler.html', grouped_jobs=grouped_jobs)
 
 
+def schedule_days(schedule):
+    return {
+        day: dict(active=getattr(schedule, day),
+                  start=getattr(schedule, f'{day}_start').strftime('%H:%M'),
+                  end=getattr(schedule, f'{day}_end').strftime('%H:%M'))
+        for day in WEEKDAY_MAPPING.values()
+    }
+
+
 @bp.route("/api/walking-bus-schedule", methods=["GET"])
 @require_auth
 def get_schedule():
-    current_app.logger.info("Starting get_schedule request")
+    bus_id = get_current_walking_bus_id()
+    if not bus_id:
+        return jsonify(error="No walking bus selected", redirect=True), 401
 
-    walking_bus_id = get_current_walking_bus_id()
-    current_app.logger.debug(f"Current walking_bus_id: {walking_bus_id}")
-
-    if not walking_bus_id:
-        current_app.logger.error("No walking bus ID found in session")
-        return jsonify({
-            "error": "No walking bus selected",
-            "redirect": True
-        }), 401
-
-    try:
-        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
-        current_app.logger.debug(f"Found schedule: {schedule is not None}")
-
+    query = WalkingBusSchedule.query.filter_by(walking_bus_id=bus_id)
+    schedule = query.first()
+    if not schedule:
+        # Zwei gleichzeitig geöffnete Ansichten dürfen nur einen Fahrplan anlegen.
+        lock_roster(bus_id)
+        schedule = query.first()
         if not schedule:
-            current_app.logger.info(f"Creating new schedule for walking_bus_id: {walking_bus_id}")
-            schedule = WalkingBusSchedule(
-                walking_bus_id=walking_bus_id,
-                monday_start=WalkingBusSchedule.DEFAULT_START,
-                monday_end=WalkingBusSchedule.DEFAULT_END,
-                tuesday_start=WalkingBusSchedule.DEFAULT_START,
-                tuesday_end=WalkingBusSchedule.DEFAULT_END,
-                wednesday_start=WalkingBusSchedule.DEFAULT_START,
-                wednesday_end=WalkingBusSchedule.DEFAULT_END,
-                thursday_start=WalkingBusSchedule.DEFAULT_START,
-                thursday_end=WalkingBusSchedule.DEFAULT_END,
-                friday_start=WalkingBusSchedule.DEFAULT_START,
-                friday_end=WalkingBusSchedule.DEFAULT_END,
-                saturday_start=WalkingBusSchedule.DEFAULT_START,
-                saturday_end=WalkingBusSchedule.DEFAULT_END,
-                sunday_start=WalkingBusSchedule.DEFAULT_START,
-                sunday_end=WalkingBusSchedule.DEFAULT_END
-            )
+            schedule = WalkingBusSchedule(walking_bus_id=bus_id)
             db.session.add(schedule)
             db.session.commit()
-            current_app.logger.info("New schedule created successfully")
-
-        response_data = {
-            "monday": {
-                "active": schedule.monday,
-                "start": schedule.monday_start.strftime("%H:%M") if schedule.monday_start else None,
-                "end": schedule.monday_end.strftime("%H:%M") if schedule.monday_end else None
-            },
-            "tuesday": {
-                "active": schedule.tuesday,
-                "start": schedule.tuesday_start.strftime("%H:%M") if schedule.tuesday_start else None,
-                "end": schedule.tuesday_end.strftime("%H:%M") if schedule.tuesday_end else None
-            },
-            "wednesday": {
-                "active": schedule.wednesday,
-                "start": schedule.wednesday_start.strftime("%H:%M") if schedule.wednesday_start else None,
-                "end": schedule.wednesday_end.strftime("%H:%M") if schedule.wednesday_end else None
-            },
-            "thursday": {
-                "active": schedule.thursday,
-                "start": schedule.thursday_start.strftime("%H:%M") if schedule.thursday_start else None,
-                "end": schedule.thursday_end.strftime("%H:%M") if schedule.thursday_end else None
-            },
-            "friday": {
-                "active": schedule.friday,
-                "start": schedule.friday_start.strftime("%H:%M") if schedule.friday_start else None,
-                "end": schedule.friday_end.strftime("%H:%M") if schedule.friday_end else None
-            },
-            "saturday": {
-                "active": schedule.saturday,
-                "start": schedule.saturday_start.strftime("%H:%M") if schedule.saturday_start else None,
-                "end": schedule.saturday_end.strftime("%H:%M") if schedule.saturday_end else None
-            },
-            "sunday": {
-                "active": schedule.sunday,
-                "start": schedule.sunday_start.strftime("%H:%M") if schedule.sunday_start else None,
-                "end": schedule.sunday_end.strftime("%H:%M") if schedule.sunday_end else None
-            }
-        }
-        current_app.logger.debug(f"Returning response data: {response_data}")
-        return jsonify(response_data)
-
-    except Exception as e:
-        current_app.logger.error(f"Error in get_schedule: {str(e)}", exc_info=True)
-        return jsonify({
-            "error": "Internal server error",
-            "details": str(e)
-        }), 500
+    return jsonify(schedule_days(schedule))
 
 
 @bp.route("/api/walking-bus-schedule", methods=["PUT"])
@@ -161,28 +100,39 @@ def update_schedule():
 
     if not isinstance(data, dict):
         return jsonify(error="Ungültiger Fahrplan"), 400
-    values = {}
+    previous = data.get('previous')
+    updates = {}
     for day in WEEKDAY_MAPPING.values():
         settings = data.get(day)
         if not isinstance(settings, dict) or type(settings.get('active')) is not bool:
             return jsonify(error="Der Fahrplan muss alle sieben Tage enthalten."), 400
-        values[day] = settings['active']
         start = parse_clock(settings.get('start'))
         end = parse_clock(settings.get('end'))
-        if not values[day] and not (settings.get('start') or settings.get('end')):
-            continue
         if not start or not end or start >= end:
             return jsonify(error="Die Startzeit muss vor der Endzeit liegen."), 400
-        values[f'{day}_start'] = start
-        values[f'{day}_end'] = end
+        if isinstance(previous, dict) and settings != previous.get(day):
+            updates[day] = (settings['active'], start, end)
+
+    if not isinstance(previous, dict) or not all(isinstance(previous.get(day), dict)
+                                                 for day in WEEKDAY_MAPPING.values()):
+        return jsonify(error="Bitte den Fahrplan neu laden und erneut bearbeiten."), 409
 
     lock_roster(walking_bus_id)
-    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).first()
+    schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=walking_bus_id).populate_existing().first()
     if not schedule:
-        schedule = WalkingBusSchedule(walking_bus_id=walking_bus_id)
-        db.session.add(schedule)
-    for field, value in values.items():
-        setattr(schedule, field, value)
+        return jsonify(error="Der Fahrplan fehlt. Bitte neu laden."), 409
+
+    # Nur bearbeitete Wochentage vergleichen. Bei Konflikten bleibt der gesamte Plan unverändert.
+    current = schedule_days(schedule)
+    names = ('Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag')
+    for index, day in WEEKDAY_MAPPING.items():
+        if day in updates and current[day] not in (previous[day], data[day]):
+            return jsonify(error=f"Der {names[index]} wurde inzwischen geändert. "
+                                 "Nichts gespeichert. Bitte den aktuellen Fahrplan prüfen."), 409
+    for day, (active, start, end) in updates.items():
+        setattr(schedule, day, active)
+        setattr(schedule, f'{day}_start', start)
+        setattr(schedule, f'{day}_end', end)
     db.session.flush()
     WeatherService().update_weather_calculations(schedule)
     commit_bus_change(walking_bus_id)

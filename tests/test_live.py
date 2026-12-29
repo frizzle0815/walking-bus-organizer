@@ -341,6 +341,31 @@ class LiveTests(unittest.TestCase):
         finally:
             self.client.delete(f"{url}/{created.json['id']}")
 
+    def test_concurrent_schedule_edits_merge_or_reject_atomically(self):
+        url = '/api/walking-bus-schedule'
+        second = self.make_client()
+        first_view = self.client.get(url).json
+        other_view = second.get(url).json
+        monday = dict(active=True, start='06:51', end='08:00')
+        tuesday = dict(active=True, start='06:52', end='08:00')
+        try:
+            self.assertEqual(self.client.put(url, json=dict(first_view, previous=first_view,
+                                                            monday=monday)).status_code, 200)
+            self.assertEqual(second.put(url, json=dict(other_view, previous=other_view,
+                                                       tuesday=tuesday)).status_code, 200)
+            merged = dict(first_view, monday=monday, tuesday=tuesday)
+            self.assertEqual(second.get(url).json, merged)
+            self.redis.publish.reset_mock()
+            conflict = second.put(url, json=dict(other_view, previous=other_view,
+                                                  monday=tuesday, friday=tuesday))
+            self.assertEqual(conflict.status_code, 409)
+            self.assertIn('Montag', conflict.json['error'])
+            self.assertEqual(second.put(url, json=other_view).status_code, 409)
+            self.assertEqual(self.client.get(url).json, merged)
+            self.redis.publish.assert_not_called()
+        finally:
+            self.client.put(url, json=dict(first_view, previous=self.client.get(url).json))
+
     def test_schedule_rejects_missing_reversed_or_equal_times(self):
         url = '/api/walking-bus-schedule'
         previous = self.client.get(url).json
@@ -990,7 +1015,7 @@ class LiveTests(unittest.TestCase):
         from app.models import SchedulerJob
         url = '/api/walking-bus-schedule'
         previous = self.client.get(url).json
-        changed = {**previous, 'monday': dict(active=True, start='07:22', end='08:30')}
+        changed = {**previous, 'previous': previous, 'monday': dict(active=True, start='07:22', end='08:30')}
         self.redis.publish.side_effect = RedisConnectionError('offline')
         try:
             with self.assertLogs(self.app.logger, level='WARNING'):
@@ -1013,7 +1038,7 @@ class LiveTests(unittest.TestCase):
         finally:
             self.redis.publish.side_effect = None
             self.redis.publish.return_value = 1
-            self.client.put(url, json=previous)
+            self.client.put(url, json=dict(previous, previous=self.client.get(url).json))
             SchedulerJob.query.filter_by(walking_bus_id=73).delete()
             db.session.commit()
 
@@ -1065,8 +1090,10 @@ class LiveTests(unittest.TestCase):
         settings = self.client.get('/api/walking-bus-schedule').json
         with patch.object(db.session, 'commit', side_effect=db.session.flush):
             for start, amount in [('07:20', .8), ('07:45', .3)]:
+                before = settings.copy()
                 settings[weekday] = dict(start=start, end='08:00', active=True)
-                self.assertEqual(self.client.put('/api/walking-bus-schedule', json=settings).status_code, 200)
+                self.assertEqual(self.client.put('/api/walking-bus-schedule',
+                                                 json=dict(settings, previous=before)).status_code, 200)
                 response = self.client.get(api).json['data']
                 self.assertAlmostEqual(response['snow'], amount)
                 self.assertAlmostEqual(response['precipitation'], amount)

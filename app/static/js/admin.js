@@ -39,11 +39,11 @@
     const snapshot = () => ({ before: stops.map((s) => s.id), beforeTimes: stops.map((s) => s.time) });
     const timesValid = (times) => times.every((t, i) => t && (!i || t > times[i - 1]));
 
-    function notice(text) {
+    function notice(text, duration = 2400) {
         clearTimeout(timer);
         $('.notice').textContent = text;
         $('.notice').hidden = false;
-        timer = setTimeout(() => ($('.notice').hidden = true), 2400);
+        timer = setTimeout(() => ($('.notice').hidden = true), duration);
     }
     async function request(url, method = 'GET', data) {
         const response = await fetchWithAuth(url, {
@@ -121,6 +121,10 @@
             // Bei Verbindungsabbruch kann der Schreibvorgang bereits abgeschlossen sein.
             if (dialog.open) dialog.close();
             await load();
+            if (data?.previous && error.status === 409) {
+                notice(error.message, 6500);
+                return;
+            }
             notice(
                 error.status === 409
                     ? 'Die Liste wurde inzwischen geändert. Bitte erneut prüfen.'
@@ -589,12 +593,13 @@
             case 'saveWeek': {
                 const next = validateWeek();
                 if (!next) return;
-                const data = Object.fromEntries(
+                const days = (rows) => Object.fromEntries(
                     keys.map((key, i) => [
                         key,
-                        { active: next[i].on, start: next[i].start, end: next[i].end },
+                        { active: rows[i].on, start: rows[i].start, end: rows[i].end },
                     ])
                 );
+                const data = { ...days(next), previous: days(week) };
                 saveChange('/api/walking-bus-schedule', 'PUT', data, 'Fahrplan gespeichert');
                 break;
             }
