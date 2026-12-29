@@ -164,6 +164,34 @@ class TokenLifecycle(unittest.TestCase):
         self.assertFalse(self.record.is_active)
         self.assertTrue(db.session.get(AuthToken, result.json['auth_token']).is_pwa_installed)
 
+    def test_pwa_after_logout_returns_json_and_allows_new_install(self):
+        path = '/pwa-login/previous'
+        setup = {'browser_token': 'previous'}
+        headers = {'Accept': 'application/json'}
+        self.client.post('/api/pwa-setup', json=setup)
+        self.client.get('/logout')
+        guest = self.app.test_client()
+        result = guest.get(path, headers=headers)
+        self.assertEqual(result.status_code, 401)
+        self.assertFalse(result.json['success'])
+        self.assertIsNone(db.session.get(TempToken, 'previous'))
+        fresh = auth.create_auth_token(1, 'hash')['token']
+        self.client.set_cookie('auth_token', fresh)
+        self.client.post('/api/pwa-setup', json=setup)
+        self.assertTrue(guest.get(path, headers=headers).json['success'])
+        self.assertEqual(guest.get(path, headers=headers).status_code, 401)
+
+    def test_pwa_preparation_uses_current_session_after_new_login(self):
+        setup = {'browser_token': 'same'}
+        self.client.post('/api/pwa-setup', json=setup)
+        self.client.get('/logout')
+        fresh = auth.create_auth_token(1, 'hash')['token']
+        self.client.set_cookie('auth_token', fresh)
+        self.client.post('/api/pwa-setup', json=setup)
+        result = self.app.test_client().get('/pwa-login/same', headers={'Accept': 'application/json'})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(db.session.get(AuthToken, result.json['auth_token']).renewed_from, fresh)
+
     def test_expired_jwt(self):
         expired = auth.jwt.encode({'exp': 1}, auth.SECRET_KEY, algorithm='HS256')
         self.client.set_cookie('auth_token', expired)

@@ -4,7 +4,6 @@ import json
 import os
 from datetime import datetime, timedelta
 
-import jwt
 from flask import (
     Response, current_app, jsonify, render_template, request, send_from_directory, session,
     url_for,
@@ -12,7 +11,8 @@ from flask import (
 
 from .. import get_current_time
 from ..auth import (
-    cleanup_expired_auth_tokens, cleanup_expired_tokens, create_auth_token, require_auth,
+    cleanup_expired_auth_tokens, cleanup_expired_tokens, create_auth_token, current_credentials,
+    require_auth, token_usable,
 )
 from ..models import AuthToken, TempToken, db
 
@@ -88,125 +88,89 @@ def manifest():
 def setup_pwa_token():
     cleanup_expired_tokens()
     cleanup_expired_auth_tokens()
-    data = request.get_json()
-    browser_token = data.get('browser_token')
+    browser_token = request.get_json().get('browser_token')
+    if not isinstance(browser_token, str) or not 1 <= len(browser_token) <= 10:
+        return jsonify(error="Ungültige Installationskennung"), 400
 
-    current_app.logger.info(f"[PWA-SETUP] Processing setup request for browser token: {browser_token}")
-
-    # Check if token already exists
-    existing_token = TempToken.query.get(browser_token)
-    if existing_token:
-        # Update expiry if token exists
-        old_expiry = existing_token.expiry
-        existing_token.expiry = datetime.now() + timedelta(minutes=5)
-        db.session.commit()
-        current_app.logger.info(
-            f"[PWA-SETUP] Extended existing token expiry: {browser_token}\n"
-            f"[PWA-SETUP] Old expiry: {old_expiry}\n"
-            f"[PWA-SETUP] New expiry: {existing_token.expiry}"
-        )
-        return jsonify({"success": True})
-
-    # Get token and decode payload
-    token = request.cookies.get('auth_token')
-    auth_token = AuthToken.query.get(token)
-    payload = jwt.decode(token, current_app.config['SECRET_KEY'], algorithms=["HS256"])
-
-    # Create new token only if it doesn't exist
-    new_token = TempToken(
-        id=browser_token,
-        expiry=datetime.now() + timedelta(minutes=5),
-        walking_bus_id=auth_token.walking_bus_id,
-        walking_bus_name=auth_token.walking_bus.name,
-        bus_password_hash=payload['bus_password_hash'],
-        created_by=auth_token.walking_bus_id,
-        is_pwa_token=True,
-        token_identifier=auth_token.token_identifier
-    )
-
-    db.session.add(new_token)
+    # Nach erneuter Anmeldung kann der Browser dieselbe Installationskennung behalten.
+    setup = TempToken.query.filter_by(id=browser_token).with_for_update().first()
+    if setup and not setup.is_pwa_token:
+        return jsonify(error="Kennung bereits vergeben"), 409
+    record = db.session.get(AuthToken, session['auth_token'])
+    if not token_usable(record):
+        return jsonify(error="Bitte erneut anmelden."), 401
+    if not setup:
+        setup = TempToken(id=browser_token, is_pwa_token=True)
+    setup.walking_bus_name = record.walking_bus.name
+    setup.walking_bus_id = record.walking_bus_id
+    setup.created_by = record.walking_bus_id
+    setup.bus_password_hash = session['bus_password_hash']
+    setup.token_identifier = record.token_identifier
+    setup.expiry = datetime.now() + timedelta(minutes=5)
+    db.session.add(setup)
     db.session.commit()
-
-    current_app.logger.info(
-        f"[PWA-SETUP] Created new PWA token:\n"
-        f"[PWA-SETUP] Browser Token: {browser_token}\n"
-        f"[PWA-SETUP] Walking Bus: {new_token.walking_bus_name} (ID: {new_token.walking_bus_id})\n"
-        f"[PWA-SETUP] Expiry: {new_token.expiry}\n"
-        f"[PWA-SETUP] Token Identifier: {new_token.token_identifier}"
-    )
-
-    return jsonify({"success": True})
+    return jsonify(success=True)
 
 
 @bp.route("/pwa-login/<token>")
 def pwa_login_route(token):
+    if request.headers.get('Accept') != 'application/json':
+        return render_template('pwa-login.html', hide_menu=True, title='Walking Bus')
+
     cleanup_expired_tokens()
     cleanup_expired_auth_tokens()
-    if request.headers.get('Accept') == 'application/json':
-        temp_token = TempToken.query.get(token)
+    temp_token = TempToken.query.filter_by(id=token, is_pwa_token=True).with_for_update().first()
+    if not temp_token:
+        return jsonify(success=False, error="Ungültiger PWA Login Token"), 401
 
-        # Validate PWA token
-        if not temp_token or not temp_token.is_pwa_token:
-            return jsonify({
-                "success": False,
-                "error": "Ungültiger PWA Login Token"
-            }), 401
+    old_token = AuthToken.query.filter_by(
+        walking_bus_id=temp_token.walking_bus_id,
+        token_identifier=temp_token.token_identifier,
+        is_active=True
+    ).with_for_update().first()
+    if (temp_token.expiry <= datetime.now() or not token_usable(old_token)
+            or not current_credentials(temp_token.walking_bus_id, temp_token.bus_password_hash)):
+        db.session.delete(temp_token)
+        db.session.commit()
+        return jsonify(success=False, error="Bitte erneut anmelden."), 401
 
-        if datetime.now() > temp_token.expiry:
-            db.session.delete(temp_token)
-            db.session.commit()
-            return jsonify({
-                "success": False,
-                "error": "Der PWA Login Token ist abgelaufen"
-            }), 401
+    # Create new token with PWA installation info
+    client_info = (
+        f"PWA Installation | "
+        f"Previous Token: {old_token.token_identifier[:8]}... | "
+        f"User-Agent: {request.headers.get('User-Agent', 'Unknown')}"
+    )
 
-        # Get existing auth token
-        old_token = AuthToken.query.filter_by(
-            token_identifier=temp_token.token_identifier,
-            is_active=True
-        ).first()
+    auth_result = create_auth_token(
+        temp_token.walking_bus_id,
+        temp_token.bus_password_hash,
+        client_info=client_info,
+        existing_token_identifier=temp_token.token_identifier, commit=False
+    )
 
-        if old_token:
-            # Create new token with PWA installation info
-            client_info = (
-                f"PWA Installation | "
-                f"Previous Token: {old_token.token_identifier[:8]}... | "
-                f"User-Agent: {request.headers.get('User-Agent', 'Unknown')}"
-            )
+    # Set up token renewal relationships
+    new_token_record = db.session.get(AuthToken, auth_result['token'])
+    old_token.renewed_to = auth_result['token']
+    new_token_record.renewed_from = old_token.id
+    new_token_record.is_pwa_installed = True
 
-            auth_result = create_auth_token(
-                temp_token.walking_bus_id,
-                temp_token.bus_password_hash,
-                client_info=client_info,
-                existing_token_identifier=temp_token.token_identifier, commit=False
-            )
+    # Invalidate old token and clean up
+    old_token.invalidate("Renewed for PWA installation")
+    db.session.delete(temp_token)
+    db.session.commit()
 
-            # Set up token renewal relationships
-            new_token_record = AuthToken.query.get(auth_result['token'])
-            old_token.renewed_to = auth_result['token']
-            new_token_record.renewed_from = old_token.id
-            new_token_record.is_pwa_installed = True
+    # Set up session
+    session['walking_bus_id'] = temp_token.walking_bus_id
+    session['bus_password_hash'] = temp_token.bus_password_hash
+    session.permanent = True
 
-            # Invalidate old token and clean up
-            old_token.invalidate("Renewed for PWA installation")
-            db.session.delete(temp_token)
-            db.session.commit()
+    response = jsonify({
+        'success': True,
+        'auth_token': auth_result['token'],
+        'redirect_url': url_for('main.index')
+    })
 
-            # Set up session
-            session['walking_bus_id'] = temp_token.walking_bus_id
-            session['bus_password_hash'] = temp_token.bus_password_hash
-            session.permanent = True
+    # Set cookie using standardized settings
+    response.set_cookie(**auth_result['cookie_settings'])
 
-            response = jsonify({
-                'success': True,
-                'auth_token': auth_result['token'],
-                'redirect_url': url_for('main.index')
-            })
-
-            # Set cookie using standardized settings
-            response.set_cookie(**auth_result['cookie_settings'])
-
-            return response
-
-    # Initial page load
-    return render_template('pwa-login.html', hide_menu=True, title='Walking Bus')
+    return response
