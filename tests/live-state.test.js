@@ -4,7 +4,7 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const vm = require('node:vm');
 
-function setup() {
+function setup({streamAvailable = true} = {}) {
     const streams = [], requests = [], states = [], listeners = {};
     class EventSource {
         static OPEN = 1;
@@ -15,7 +15,7 @@ function setup() {
     }
     const document = {hidden: false, addEventListener(name, fn) { listeners[name] = fn; }};
     const navigator = {onLine: true};
-    const context = {EventSource, document, window: document, navigator, console,
+    const context = {EventSource: streamAvailable ? EventSource : undefined, document, window: document, navigator, console,
         setTimeout() {}, clearTimeout() {}};
     const LiveState = vm.runInNewContext(
         readFileSync(join(__dirname, '../app/static/js/live-state.js'), 'utf8') + '\nLiveState', context);
@@ -165,14 +165,31 @@ test('First load failure allows recovery without accepting writes or stale callb
     assert.equal(live.snapshot, snapshot);
 });
 
-test('Offline start and interrupted first request both show recovery until online', async () => {
-    const {live, streams, requests, states, navigator, listeners, snapshot, ready} = setup();
+test('Erreichbarer Server trotz Offline-Anzeige: erst nach bestätigtem Datenstand schreiben', async () => {
+    const {live, streams, requests, navigator, snapshot, ready} = setup();
     navigator.onLine = false;
     live.start();
-    assert.equal(states.at(-1), 'unavailable');
-    assert.equal(requests.length, 0);
-    navigator.onLine = true;
-    listeners.online();
+    assert.equal(requests[0].url, '/api/live-state');
+    requests[0].resolve(snapshot);
+    await new Promise(setImmediate);
+    assert.equal(live.writable(1), false);
+    streams[0].emit(ready);
+    assert.equal(live.writable(1), true);
+});
+
+test('Ohne EventSource bleiben die aktuellen Daten lesbar und Eingaben gesperrt', async () => {
+    const {live, requests, snapshot} = setup({streamAvailable: false});
+    const connected = live.connect();
+    requests[0].resolve(snapshot);
+    await connected;
+    assert.equal(live.snapshot, snapshot);
+    assert.equal(live.state, 'disconnected');
+    assert.equal(live.writable(1), false);
+});
+
+test('Ein Netzabbruch während des Starts verwirft den alten Abruf', async () => {
+    const {live, streams, requests, states, navigator, listeners, snapshot, ready} = setup();
+    live.start();
     navigator.onLine = false;
     listeners.offline();
     requests[0].resolve(snapshot);

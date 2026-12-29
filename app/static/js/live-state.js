@@ -14,7 +14,7 @@ class LiveState {
     }
 
     writable(id) {
-        return this.state === 'connected' && !document.hidden && navigator.onLine &&
+        return this.state === 'connected' && !document.hidden &&
             this.connection?.source.readyState === EventSource.OPEN &&
             Date.now() - this.connection.lastSignal < 20000 && !this.pending.has(Number(id));
     }
@@ -36,8 +36,10 @@ class LiveState {
         if (this.connection !== connection) return;
         this.stop();
         this.unavailable();
-        if (navigator.onLine && !document.hidden) {
-            this.retry = setTimeout(() => this.connect(), this.retryDelay);
+        if (!document.hidden) {
+            // Der Browser kann auch bei erreichbarer Synology offline melden.
+            const delay = navigator.onLine === false ? 15000 : this.retryDelay;
+            this.retry = setTimeout(() => this.connect(), delay);
             this.retryDelay = Math.min(10000, this.retryDelay * 2);
         }
     }
@@ -64,17 +66,12 @@ class LiveState {
         this.watchdog = setTimeout(() => this.retryLater(connection), 20000);
     }
 
-    async connect() {
-        this.stop();
-        if (!navigator.onLine || document.hidden) return this.unavailable();
-        this.display('reconnecting');
-        const connection = {revision: 0};
-        this.connection = connection;
-        this.watch(connection);
+    openStream(connection) {
         try {
             connection.source = new EventSource('/stream');
         } catch (error) {
-            return this.retryLater(connection);
+            console.warn('Live-Verbindung nicht verfügbar', error);
+            return;
         }
         const source = connection.source;
         source.onerror = () => {
@@ -93,13 +90,24 @@ class LiveState {
                 this.retryLater(connection);
             }
         };
+    }
+
+    async connect() {
+        this.stop();
+        if (document.hidden) return;
+        this.display('reconnecting');
+        const connection = {revision: 0};
+        this.connection = connection;
+        this.watch(connection);
+        // Den aktuellen Stand auch ohne Ereignisstrom zum Lesen abrufen.
+        this.openStream(connection);
         try {
             const snapshot = await this.request('/api/live-state');
             if (this.connection !== connection) return;
             this.snapshot = snapshot;
             this.view.render(snapshot);
             connection.loaded = true;
-            if (source.readyState === EventSource.CLOSED) return this.retryLater(connection);
+            if (!connection.source || connection.source.readyState === EventSource.CLOSED) return this.retryLater(connection);
             this.reconcile(connection);
         } catch (error) {
             if (this.connection !== connection) return;
@@ -215,10 +223,7 @@ class LiveState {
             if (event.persisted && !this.connection) this.connect();
         });
         window.addEventListener('online', () => this.connect());
-        window.addEventListener('offline', () => {
-            this.stop();
-            this.unavailable();
-        });
+        window.addEventListener('offline', () => this.retryLater(this.connection));
         this.connect();
     }
 }

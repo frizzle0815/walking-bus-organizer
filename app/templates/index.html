@@ -67,8 +67,13 @@
 <script>
     // Keep recovery available even if the live-state script itself fails to load.
     const retryLoad = document.getElementById('retry-load');
-    retryLoad.onclick = () => location.reload();
+    function reloadPage() { location.reload(); }
+    retryLoad.onclick = reloadPage;
     function showLoadError() {
+        if (retryLoad.onclick === reloadPage && document.readyState === 'complete') {
+            document.querySelector('#load-error [role="status"]').textContent =
+                'Die Startseite konnte nicht vollständig geladen werden. Bitte lade die Seite neu.';
+        }
         document.getElementById('loading-overlay').style.display = 'none';
         document.getElementById('load-error').hidden = false;
         showSavedToday();

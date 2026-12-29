@@ -272,15 +272,16 @@ const live = new LiveState({
 });
 
 document.addEventListener('DOMContentLoaded', () => {
-    initializeSizeControls();
-    setupModalHandling();
+    // Den Datenabruf unabhängig von optionalen Bedienelementen starten.
+    live.start();
     retryLoad.onclick = () => {
         retryLoad.disabled = true;
         live.connect();
         setTimeout(() => { retryLoad.disabled = false; }, 1500);
     };
-    live.start();
+    setupModalHandling();
     setupGuide();
+    initializeSizeControls();
 });
 
 function selectDay(date) {
