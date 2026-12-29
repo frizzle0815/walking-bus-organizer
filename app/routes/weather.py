@@ -39,7 +39,11 @@ def weather_for_dates(bus_id, dates):
         weekday = WEEKDAY_MAPPING[calc.date.weekday()]
         start = getattr(plan, f'{weekday}_start')
         end = getattr(plan, f'{weekday}_end')
-        expires = service.expires_at(calc)
+        # Nach Fahrtende bleibt der letzte Stand bis zum Tageswechsel sichtbar.
+        if calc.date == now.date() and end and now.time() >= end:
+            expires = datetime.combine(calc.date + timedelta(days=1), datetime.min.time(), tzinfo=now.tzinfo).timestamp()
+        else:
+            expires = service.expires_at(calc)
         stale = now.timestamp() >= expires
         pop = None if stale else calc.pop
         if not stale and calc.date == now.date() and start and now.time() >= start and calc.precipitation is not None:

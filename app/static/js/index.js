@@ -240,12 +240,15 @@ const live = new LiveState({
         const previous = serverTime;
         serverTime = time;
         const weather = globalDailyStatus?.weather?.data;
-        const justExpired = weather && !weather.stale && timestamp >= weather.expires_at;
+        const wasStale = Boolean(weather?.stale);
         for (const day of Object.values(live.snapshot?.days || {})) {
             const data = day.weather?.data;
-            if (data && timestamp >= data.expires_at) data.stale = true;
+            if (!data) continue;
+            // Auch ohne neuen Snapshot gilt ab Fahrtende der letzte Wetterstand.
+            if (isCurrentDay(day.currentDate) && checkTimePassed(data.end)) data.stale = false;
+            else if (timestamp >= data.expires_at) data.stale = true;
         }
-        if (justExpired || (weather?.start && isCurrentDay(globalDailyStatus.currentDate) &&
+        if (wasStale !== Boolean(weather?.stale) || (weather?.start && isCurrentDay(globalDailyStatus.currentDate) &&
             previous < weather.start && time >= weather.start)) {
             renderWeather(document.querySelector('.summary-header'), weather, globalDailyStatus.currentDate);
         }

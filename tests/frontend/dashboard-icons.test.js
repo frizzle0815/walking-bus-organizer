@@ -102,3 +102,22 @@ test('Bei ausbleibenden Wetterupdates verschwindet die Prozentangabe auch ohne N
     assert.equal(toggle.disabled, false);
     assert.match(detail.textContent, /Letzter Wetterstand/);
 });
+
+test('Nach Fahrtende bleibt der Wetterstand bei laufender App für heute sichtbar', () => {
+    const {context, toggle, image, detail} = weatherDisplay('07:59:50');
+    vm.runInContext(`
+        const data = {start: '07:20', end: '08:00', icon: 'rain', precipitation: .42,
+            expires_at: 300, last_updated: '2026-09-07T07:40:00+02:00'};
+        globalDailyStatus = {currentDate: live.snapshot.today, weather: {data}};
+        const tomorrow = {currentDate: '2026-09-08', weather: {data: {...data}}};
+        live.snapshot.days = {[live.snapshot.today]: globalDailyStatus, '2026-09-08': tomorrow};
+        renderWeather(document.querySelector('.summary-header'), data, globalDailyStatus.currentDate);
+        live.view.clock('08:00:00', 300);
+        live.view.clock('15:00:00', 25500);
+    `, context);
+    assert.equal(image.hidden, false);
+    assert.match(toggle.ariaLabel, /Regen, 100%, 0,42 mm/);
+    assert.match(detail.textContent, /07:20–08:00/);
+    assert.equal(vm.runInContext('data.stale', context), false);
+    assert.equal(vm.runInContext('tomorrow.weather.data.stale', context), true);
+});

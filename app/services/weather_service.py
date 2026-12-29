@@ -1,5 +1,5 @@
 from ..logging_utils import log_failure
-from .. import get_current_time, get_current_date, redis_client
+from .. import WEEKDAY_MAPPING, get_current_time, get_current_date, redis_client
 from ..models import db, Weather, WeatherCalculation, WalkingBusSchedule
 from .cleanup_service import weather_day_start
 from .weather_forecast import Forecast
@@ -266,15 +266,27 @@ class WeatherService:
         ).populate_existing().order_by(Weather.timestamp)
         return Forecast(records)
 
-    def update_weather_calculations(self, schedule=None):
+    def update_weather_calculations(self, schedule=None, *, changed_times=()):
         schedules = [schedule] if schedule is not None else WalkingBusSchedule.query.with_for_update().all()
         now = get_current_time()
         today = now.date()
+        # Spätere Abrufe können Stunden- und Tageswerte rückwirkend ändern.
+        # Die letzte Fahrtprognose behalten, fehlende Berechnungen weiter anlegen.
+        frozen = set()
+        weekday = WEEKDAY_MAPPING[today.weekday()]
+        if weekday not in changed_times:
+            ended = [p.walking_bus_id for p in schedules if now.time() >= getattr(p, f'{weekday}_end')]
+            if ended:
+                frozen = set(db.session.scalars(db.select(WeatherCalculation.walking_bus_id).where(
+                    WeatherCalculation.date == today, WeatherCalculation.walking_bus_id.in_(ended)
+                )))
         forecasts = self.forecast_for_dates(today, today + timedelta(days=6))
         rows = []
         for plan in schedules:
             for offset in range(6):
                 date = today + timedelta(days=offset)
+                if offset == 0 and plan.walking_bus_id in frozen:
+                    continue
                 calculation = forecasts.calculate(date, plan, now)
                 if not calculation:
                     # Keine Werte eines zuvor eingestellten Zeitfensters anzeigen.

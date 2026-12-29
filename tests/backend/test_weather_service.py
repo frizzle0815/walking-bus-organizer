@@ -28,6 +28,69 @@ class WeatherServiceTests(BusCase):
         row.last_updated = None
         self.assertTrue(self.client.get('/api/weather/get-calculations').json[self.date]['data']['stale'])
 
+    def test_completed_ride_shows_last_forecast_through_local_midnight(self):
+        end = self.now.replace(hour=8, minute=0)
+        updated = (end - timedelta(minutes=10)).astimezone(timezone.utc).replace(tzinfo=None)
+        tomorrow = end.date() + timedelta(days=1)
+        for date in (end.date(), tomorrow):
+            db.session.add(WeatherCalculation(walking_bus_id=73, date=date, precipitation=.2,
+                                             snow=.2, icon='snow', pop=.3, last_updated=updated))
+        for now in (end, end.replace(hour=23, minute=59)):
+            with self.subTest(now=now), patch('app.routes.live.get_current_time', return_value=now), \
+                    patch('app.routes.weather.get_current_time', return_value=now):
+                days = self.client.get('/api/live-state').json['days']
+                self.assertEqual(days[self.date]['stateReason'], 'TIME_PASSED')
+                data = days[self.date]['weather']['data']
+                self.assertFalse(data['stale'])
+                self.assertEqual(data['expires_at'], datetime.combine(tomorrow, time(), tzinfo=TIMEZONE).timestamp())
+                self.assertEqual((data['icon'], data['snow'], data['pop']), ('snow', .2, 1))
+                self.assertEqual(days[tomorrow.isoformat()]['weather']['data']['stale'],
+                                 now >= end + timedelta(minutes=10))
+                self.assertEqual(self.client.get('/api/weather/get-calculations').json[self.date]['data'], data)
+
+    def test_later_weather_updates_preserve_today_and_refresh_tomorrow(self):
+        today = self.now.date()
+        tomorrow = today + timedelta(days=1)
+        service = WeatherService()
+
+        def refresh(now, rate):
+            with patch('app.services.weather_service.get_current_time', return_value=now):
+                service.save_records(dict(hourly=[
+                    dict(dt=datetime.combine(day, time(7), tzinfo=TIMEZONE).timestamp(),
+                         weather=[dict(id=500, icon='10d')], rain={'1h': rate}, pop=.5)
+                    for day in (today, tomorrow)
+                ]))
+                service.update_weather_calculations()
+                db.session.commit()
+
+        def result(day):
+            row = WeatherCalculation.query.filter_by(walking_bus_id=73, date=day).one()
+            return row.precipitation, row.last_updated
+
+        refresh(self.now, 1.5)
+        refresh(self.now.replace(minute=55), 3)
+        final = result(today)
+        self.assertAlmostEqual(final[0], 2)
+        refresh(self.now.replace(hour=8, minute=0), 0)
+        self.assertEqual(result(today), final)
+        self.assertEqual(result(tomorrow)[0], 0)
+
+        # Eine Fahrplanänderung für morgen darf den heutigen Stand nicht verändern.
+        url = '/api/walking-bus-schedule'
+        previous = self.client.get(url).json
+        changed = dict(previous, previous=previous)
+        changed[WEEKDAY_MAPPING[tomorrow.weekday()]] = dict(start='07:30', end='08:00', active=True)
+        with patch('app.services.weather_service.get_current_time', return_value=self.now.replace(hour=15)):
+            self.assertEqual(self.client.put(url, json=changed).status_code, 200)
+            self.assertEqual(result(today), final)
+
+            # Nur wenn das Zeitfenster selbst geändert wird, passt der alte Wert nicht mehr.
+            previous = self.client.get(url).json
+            changed = dict(previous, previous=previous)
+            changed[WEEKDAY_MAPPING[today.weekday()]] = dict(start='07:30', end='08:00', active=True)
+            self.assertEqual(self.client.put(url, json=changed).status_code, 200)
+            self.assertEqual(result(today)[0], 0)
+
     @patch('app.services.weather_service.requests.get')
     def test_weather_recalculates_schedule_from_cached_snow(self, get):
         from app.services.push_service import PushService

@@ -134,7 +134,10 @@ def update_schedule():
         setattr(schedule, f'{day}_start', start)
         setattr(schedule, f'{day}_end', end)
     db.session.flush()
-    WeatherService().update_weather_calculations(schedule)
+    changed_times = {
+        day for day in updates if any(current[day][key] != data[day][key] for key in ('start', 'end'))
+    }
+    WeatherService().update_weather_calculations(schedule, changed_times=changed_times)
     commit_bus_change(walking_bus_id)
     current_app.logger.info(f"[SCHEDULE] Schedule update completed for bus {walking_bus_id}")
 
