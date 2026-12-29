@@ -1,6 +1,8 @@
 name: Publish container images
 
 on:
+  pull_request:
+  workflow_dispatch:
   push:
     branches:
       - '**'
@@ -9,19 +11,66 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  publish:
+  test:
+    name: Walking Bus tests
     runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: walkingbus_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d walkingbus_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check Dependabot merge policy
+        run: python3 -m unittest discover -s .github/scripts
+      - name: Frontend tests
+        run: node --test tests/frontend/*.test.js
+      - name: Backend tests with the Dockerfile Python image
+        env:
+          TEST_NETWORK: ${{ job.services.postgres.network }}
+        run: |
+          image=$(awk '$1 == "FROM" { print $2; exit }' Dockerfile)
+          [[ "$image" =~ ^python:[0-9]+\.[0-9]+-slim@sha256:[a-f0-9]{64}$ ]]
+          docker run --rm --network "$TEST_NETWORK" -v "$GITHUB_WORKSPACE:/app:ro" -w /app \
+            -e PYTHONDONTWRITEBYTECODE=1 \
+            -e TEST_TOKEN_DB=postgresql://postgres:ci@postgres:5432/walkingbus_test \
+            "$image" sh -ec '
+              pip install --no-cache-dir --no-deps -r requirements.txt
+              pip check
+              python -m unittest discover -s tests -b 2>/tmp/tests.log || { cat /tmp/tests.log; exit 1; }
+              tail -4 /tmp/tests.log
+              tail -1 /tmp/tests.log | grep -qx OK
+            '
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/dependabot/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

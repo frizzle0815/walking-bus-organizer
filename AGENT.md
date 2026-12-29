@@ -54,3 +54,10 @@
 
 ## PWA updates and menu cache
 - The root worker /offline-worker.js preloads anonymous menu HTML and versioned CSS/JS after the dashboard loads. Only add pages without personal data to SHELLS in app/routes/app_cache.py. Keep /notifications, login URLs, the manifest and API responses out of the menu cache. The calendar expires at local midnight. Test launch, resume and one reload on updates. Keep the push registration under /static/ separate.
+
+## Dependency updates and publication
+- `requirements.txt` pins the direct and indirect Python packages. The test job and Dockerfile install with `--no-deps` and run `pip check`. Add any newly required package explicitly. Use the Python image pinned in the Dockerfile to verify the environment.
+- Run `python3 -m unittest discover -s .github/scripts` to check the Dependabot merge policy without accessing GitHub.
+- The image workflow tests pushes and pull requests with PostgreSQL 15. Only successful pushes outside Dependabot branches and manual dispatches publish images.
+- Dependabot reads its configuration on the default branch. Enable vulnerability alerts and Dependabot security updates in repository settings for immediate security proposals. Weekly updates are configured separately.
+- The privileged workflow runs only on the default branch after successful tests. Never check out PR code in this job. It accepts only numeric patch and minor increases in requirements.txt from Dependabot. A squash merge with GITHUB_TOKEN needs an explicit workflow dispatch for the new image.
