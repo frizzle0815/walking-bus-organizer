@@ -8,6 +8,8 @@ Von Eltern für Eltern entwickelt, mit Unterstützung von KI.
 
 ## Installation mit Portainer
 
+Für den täglichen Betrieb reicht die Haupt-App. Über die **optionale Registrierungs-App** können neue Familien ihr Interesse am Walking Bus anmelden. Wir selbst nutzen sie derzeit nicht im produktiven Betrieb.
+
 Für eine **Neuinstallation ab Version 2.00** brauchst du Docker, Portainer und eine HTTPS-Adresse mit gültigem Zertifikat. Das Beispiel verwendet eine Synology DiskStation mit Reverse Proxy.
 
 ### 1. Ordner und Adresse vorbereiten
@@ -133,7 +135,7 @@ Für Ferien und Feiertage ist **Nordrhein-Westfalen** voreingestellt. Ändere da
 | `IMAGE_CONTEXT` | Standard ist `latest`. Für eine Testumgebung verwende `ghcr.io/frizzle0815/walking-bus-organizer:develop`. |
 
 <details>
-<summary>Optional – Registrierung für interessierte Familien ergänzen</summary>
+<summary>Optional – Registrierungs-App für interessierte Familien einrichten</summary>
 
 Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `image: postgres:15`) ein. Behalte die Einrückung bei. Richte eine zweite HTTPS-Adresse für Port `8112` ein. Anmeldungen und Routen liegen in der gemeinsamen Datenbank.
 
