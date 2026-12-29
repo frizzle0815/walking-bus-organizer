@@ -1,4 +1,3 @@
-from flask import Flask
 import os
 import logging
 import sys
@@ -8,9 +7,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Verwende die SQLAlchemy-Instanz aus der Haupt-App
 from app import db
+from app.logging_utils import WalkingBusFlask
 
 def create_app():
-    app = Flask(__name__)
+    app = WalkingBusFlask(__name__)
+    app.debug = False
     
     # Konfiguration
     app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key')

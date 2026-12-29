@@ -12,6 +12,7 @@ from ..auth import (
     login_attempts, record_activity, record_attempt, require_auth, token_usable, valid_until,
 )
 from ..init_buses import init_walking_buses
+from ..logging_utils import log_failure
 from ..models import AuthToken, Participant, PushSubscription, TempToken, WalkingBus, db
 
 from . import bp
@@ -84,20 +85,19 @@ def temp_login_route(token):
 @require_auth
 def delete_temp_token(token):
     try:
-        current_app.logger.info(f"Attempting to delete token: {token}")
         token_data = TempToken.query.get(token)
 
         if token_data and token_data.walking_bus_id == session['walking_bus_id']:
             db.session.delete(token_data)
             db.session.commit()
-            current_app.logger.info(f"Token {token} successfully deleted")
+            current_app.logger.info("Temporary token deleted")
             return jsonify({"success": True})
         else:
-            current_app.logger.warning(f"Token {token} not found")
+            current_app.logger.warning("Temporary token not found")
             return jsonify({"error": "Token not found"}), 404
 
     except Exception as e:
-        current_app.logger.error(f"Error deleting token: {str(e)}")
+        log_failure(current_app.logger, "Error deleting token", e)
         db.session.rollback()
         return jsonify({"error": str(e)}), 500
 
@@ -174,7 +174,7 @@ def cleanup_tokens():
             "message": "Expired and old inactive tokens cleaned up"
         })
     except Exception as e:
-        current_app.logger.error(f"Error during token cleanup: {str(e)}")
+        log_failure(current_app.logger, "Error during token cleanup", e)
         return jsonify({"error": str(e)}), 500
 
 

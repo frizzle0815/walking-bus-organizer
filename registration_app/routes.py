@@ -1,11 +1,11 @@
 from flask import Blueprint, render_template, request, jsonify, current_app, session, redirect, url_for
-import logging
 import sys
 import os
 
 # Hauptverzeichnis zum Python-Pfad hinzufügen
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.logging_utils import log_failure
 from app.models import db, Prospect, WalkingBusRoute
 from .services.geocoding_service import GeocodingService
 from .auth import is_admin, login_admin, logout_admin, require_admin, admin_or_public_data
@@ -82,7 +82,7 @@ def auth_login():
             return jsonify({'error': 'Falsches Passwort'}), 401
             
     except Exception as e:
-        current_app.logger.error(f"Login-Fehler: {str(e)}")
+        log_failure(current_app.logger, "Login-Fehler", e)
         return jsonify({'error': 'Login fehlgeschlagen'}), 500
 
 @bp.route('/api/auth/logout', methods=['POST'])
@@ -132,7 +132,7 @@ def geocode_address():
             }), 400
             
     except Exception as e:
-        current_app.logger.error(f"Geocoding-Fehler: {str(e)}")
+        log_failure(current_app.logger, "Geocoding-Fehler", e)
         return jsonify({'error': 'Geocoding fehlgeschlagen'}), 500
 
 # Registrierung
@@ -195,7 +195,7 @@ def register_prospect():
         db.session.add(prospect)
         db.session.commit()
         
-        current_app.logger.info(f"Neuer Teilnehmer registriert: {prospect.child_first_name} {prospect.child_last_name} ({prospect.school_class})")
+        current_app.logger.info("Neuer Teilnehmer registriert")
         
         return jsonify({
             'message': 'Registrierung erfolgreich',
@@ -203,7 +203,7 @@ def register_prospect():
         }), 201
         
     except Exception as e:
-        current_app.logger.error(f"Fehler bei Registrierung: {str(e)}")
+        log_failure(current_app.logger, "Fehler bei Registrierung", e)
         db.session.rollback()
         return jsonify({'error': 'Registrierung fehlgeschlagen'}), 500
 
@@ -222,7 +222,7 @@ def get_prospects(is_admin=False):
         return jsonify(prospect_data), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Abrufen der Teilnehmer: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Abrufen der Teilnehmer", e)
         return jsonify({'error': 'Daten konnten nicht geladen werden'}), 500
 
 @bp.route('/api/prospects/<int:prospect_id>', methods=['GET'])
@@ -234,7 +234,7 @@ def get_prospect(prospect_id):
         return jsonify(prospect.to_dict(include_sensitive=True)), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Abrufen des Teilnehmers: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Abrufen des Teilnehmers", e)
         return jsonify({'error': 'Teilnehmer nicht gefunden'}), 404
 
 @bp.route('/api/prospects/<int:prospect_id>', methods=['PUT'])
@@ -287,7 +287,7 @@ def update_prospect(prospect_id):
         return jsonify({'message': 'Teilnehmer aktualisiert'}), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Aktualisieren: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Aktualisieren", e)
         db.session.rollback()
         return jsonify({'error': 'Aktualisierung fehlgeschlagen'}), 500
 
@@ -303,7 +303,7 @@ def delete_prospect(prospect_id):
         return jsonify({'message': 'Teilnehmer gelöscht'}), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Löschen: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Löschen", e)
         db.session.rollback()
         return jsonify({'error': 'Löschen fehlgeschlagen'}), 500
 
@@ -322,7 +322,7 @@ def get_routes():
         return jsonify(route_data), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Abrufen der Routen: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Abrufen der Routen", e)
         return jsonify({'error': 'Routen konnten nicht geladen werden'}), 500
 
 @bp.route('/api/routes', methods=['POST'])
@@ -345,7 +345,7 @@ def create_route():
         return jsonify(route.to_dict()), 201
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Erstellen der Route: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Erstellen der Route", e)
         db.session.rollback()
         return jsonify({'error': 'Route konnte nicht erstellt werden'}), 500
 
@@ -373,7 +373,7 @@ def update_route(route_id):
         return jsonify(route.to_dict()), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Aktualisieren der Route: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Aktualisieren der Route", e)
         db.session.rollback()
         return jsonify({'error': 'Route konnte nicht aktualisiert werden'}), 500
 
@@ -394,7 +394,7 @@ def delete_route(route_id):
         return jsonify({'message': 'Route gelöscht'}), 200
         
     except Exception as e:
-        current_app.logger.error(f"Fehler beim Löschen der Route: {str(e)}")
+        log_failure(current_app.logger, "Fehler beim Löschen der Route", e)
         db.session.rollback()
         return jsonify({'error': 'Route konnte nicht gelöscht werden'}), 500
 

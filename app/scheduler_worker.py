@@ -1,3 +1,4 @@
+from app.logging_utils import log_failure
 from app import create_app, db, get_current_time, redis_client, WEEKDAY_MAPPING
 from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
 from app.services.cleanup_service import cleanup_companion_schedules, cleanup_past_days
@@ -47,9 +48,9 @@ def cleanup_database(app):
             try:
                 result = cleanup()
                 logger.info("[Bereinigung] %s: %s", label, result)
-            except Exception:
+            except Exception as exc:
                 db.session.rollback()
-                logger.exception("[Bereinigung] Fehler bei %s", label)
+                log_failure(logger, f"[Bereinigung] Fehler bei {label}", exc)
 
 
 def cleanup_roster(app):
@@ -63,8 +64,8 @@ def refresh_holidays(app):
         try:
             if HolidayService().update_holiday_cache():
                 logger.info("Ferien und Feiertage aktualisiert")
-        except Exception:
-            logger.exception("Ferienabruf fehlgeschlagen. Nächster Versuch in einer Stunde.")
+        except Exception as exc:
+            log_failure(logger, "Ferienabruf fehlgeschlagen. Nächster Versuch in einer Stunde.", exc)
 
 
 def refresh_weather(app):
@@ -137,8 +138,8 @@ def sync_schedules(app, known):
     with app.app_context():
         try:
             schedules = WalkingBusSchedule.query.all()
-        except SQLAlchemyError:
-            logger.exception("Fahrpläne nicht abrufbar. Erneuter Abgleich in einer Minute.")
+        except SQLAlchemyError as exc:
+            log_failure(logger, "Fahrpläne nicht abrufbar. Erneuter Abgleich in einer Minute.", exc)
             return
         for schedule in schedules:
             bus_id = schedule.walking_bus_id
@@ -176,10 +177,10 @@ def sync_schedules(app, known):
                     record.next_run_time = job.next_run_time
                 db.session.commit()
                 known[bus_id] = starts
-            except Exception:
+            except Exception as exc:
                 db.session.rollback()
                 known.pop(bus_id, None)
-                logger.exception("Fahrplan für Bus %s konnte nicht abgeglichen werden", bus_id)
+                log_failure(logger, f"Fahrplan für Bus {bus_id} konnte nicht abgeglichen werden", exc)
 
 
 def listen_for_updates(app):
@@ -225,8 +226,8 @@ def send_walking_bus_notifications(bus_id):
                 ride_date = (get_current_time() + timedelta(minutes=55)).date()
                 PushService(bus_id).prepare_schedule_notifications(ride_date)
                 return True
-        except Exception:
-            logger.exception("Benachrichtigungen für Bus %s fehlgeschlagen", bus_id)
+        except Exception as exc:
+            log_failure(logger, f"Benachrichtigungen für Bus {bus_id} fehlgeschlagen", exc)
             return False
 
 
@@ -276,7 +277,7 @@ def send_test_notifications(walking_bus_id, participant_ids, token_identifier):
             ).first()
             
             if not subscription:
-                logger.error(f"[TEST] No active subscription found for token {token_identifier}")
+                logger.error("[TEST] No active subscription found")
                 return False
             
             # Get participants
@@ -310,11 +311,11 @@ def send_test_notifications(walking_bus_id, participant_ids, token_identifier):
                     'error': error
                 })
             
-            logger.info(f"[TEST] Notification results: {results}")
+            logger.info("[TEST] Notifications sent: %d/%d", sum(bool(r["success"]) for r in results), len(results))
             return results
             
         except Exception as e:
-            logger.error(f"[TEST] Error sending notifications: {str(e)}")
+            log_failure(logger, "[TEST] Error sending notifications", e)
             return False
         finally:
             db.session.remove()

@@ -1,4 +1,5 @@
-from flask import Flask, request
+from flask import request
+from .logging_utils import WalkingBusFlask
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from datetime import datetime, timedelta
@@ -91,7 +92,7 @@ def verify_vapid_keys(keys):
             return True
         return False
     except Exception as e:
-        print(f"[VAPID] Key verification failed: {str(e)}")
+        print(f"[VAPID] Key verification failed: {type(e).__name__}")
         return False
 
 def get_or_generate_vapid_keys():
@@ -140,7 +141,7 @@ def get_current_date():
 
 
 def create_app():
-    app = Flask(__name__)
+    app = WalkingBusFlask(__name__)
 
     # Security Configuration
     app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or secrets.token_hex(32)

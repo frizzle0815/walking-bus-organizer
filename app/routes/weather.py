@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from flask import current_app, jsonify, render_template, request
 
+from ..logging_utils import log_failure
 from .. import WEEKDAY_MAPPING, get_current_date, get_current_time
 from ..auth import require_auth
 from ..models import WalkingBus, WalkingBusSchedule, Weather, WeatherCalculation, db
@@ -104,7 +105,7 @@ def clear_weather_database():
         })
 
     except Exception as e:
-        current_app.logger.error(f"[DATABASE] Error clearing weather database: {str(e)}")
+        log_failure(current_app.logger, "[DATABASE] Error clearing weather database", e)
         db.session.rollback()
         return jsonify({
             "success": False,

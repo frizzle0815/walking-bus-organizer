@@ -112,7 +112,6 @@ def create_participant():
             setattr(new_participant, key, data[key])
     db.session.add(new_participant)
     db.session.flush()
-    current_app.logger.info(f"Neuer Teilnehmer erstellt: {new_participant.name} (ID: {new_participant.id})")
 
     calendar_entry = CalendarStatus(
         participant_id=new_participant.id,
@@ -125,6 +124,7 @@ def create_participant():
 
     new_participant.status_today = calendar_entry.status
     commit_bus_change(walking_bus_id)
+    current_app.logger.info("Neuer Teilnehmer erstellt")
 
     return jsonify({
         "id": new_participant.id,
@@ -201,9 +201,6 @@ def delete_participant(participant_id):
             id=participant_id,
             walking_bus_id=walking_bus_id
         ).first_or_404()
-
-        name = participant.name  # Store name before deletion
-        current_app.logger.info(f"Lösche Teilnehmer {name} (ID: {participant_id})")
 
         db.session.delete(participant)
         commit_bus_change(walking_bus_id)

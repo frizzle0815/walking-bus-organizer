@@ -1,3 +1,4 @@
+from ..logging_utils import log_failure
 from .. import get_current_time, get_current_date, redis_client
 from ..models import db, Weather, WeatherCalculation, WalkingBusSchedule
 from .cleanup_service import weather_day_start
@@ -203,15 +204,15 @@ class WeatherService:
             # The request URL contains the API key.
             code = exc.response.status_code if exc.response is not None else type(exc).__name__
             return dict(success=False, message=f"OpenWeather nicht erreichbar ({code})")
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
-            app.logger.exception("Weather update failed")
+            log_failure(app.logger, "Weather update failed", exc)
             return dict(success=False, message="Wetteraktualisierung fehlgeschlagen")
 
         try:
             redis_client.publish('weather_updates', json.dumps(dict(type='weather_update')))
-        except Exception:
-            app.logger.exception("Weather notification failed after commit")
+        except Exception as exc:
+            log_failure(app.logger, "Weather notification failed after commit", exc)
         return dict(success=True, message="Wetterdaten aktualisiert")
 
     @staticmethod

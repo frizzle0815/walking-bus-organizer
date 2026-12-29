@@ -67,5 +67,10 @@ class PushSchedulerTests(PushCase):
             job = scheduler.add_job.call_args
             self.assertAlmostEqual(job.kwargs['run_date'].timestamp(),
                                    datetime.now().timestamp() + 120, delta=3)
-            job.args[0](*job.kwargs['args'])
+            with self.assertLogs('scheduler', level='INFO') as logs:
+                job.args[0](*job.kwargs['args'])
             self.assertEqual(self.http.call_count, 1)
+            output = '\n'.join(logs.output)
+            self.assertIn('Notifications sent: 1/1', output)
+            self.assertNotIn('Demo', output)
+            self.assertNotIn(self.token.token_identifier, output)

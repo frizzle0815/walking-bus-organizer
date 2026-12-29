@@ -6,6 +6,7 @@ from os import environ
 
 from flask import current_app, session
 
+from ..logging_utils import log_failure
 from .. import redis_client
 from ..models import WalkingBus, db
 
@@ -51,9 +52,9 @@ def valid_ids(ids):
 def publish_change(bus_id, data):
     try:
         redis_client.publish(f'walking_bus_{bus_id}_updates', json.dumps(data))
-    except Exception:
+    except Exception as exc:
         # Heartbeats also carry the DB revision so clients can recover.
-        current_app.logger.exception("Live update failed after commit")
+        log_failure(current_app.logger, "Live update failed after commit", exc)
 
 
 def commit_bus_change(bus_id):

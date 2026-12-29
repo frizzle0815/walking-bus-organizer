@@ -24,6 +24,7 @@ from ..models import (
     SchoolHoliday
 )
 from urllib.parse import urlparse
+from ..logging_utils import log_failure
 from .. import get_or_generate_vapid_keys, get_current_date, get_current_time, WEEKDAY_MAPPING
 import os
 from datetime import datetime, timedelta
@@ -336,7 +337,7 @@ class PushService:
                     try:
                         status, error = future.result()
                     except Exception as exc:
-                        current_app.logger.exception("Push-Versand für Abo %s fehlgeschlagen", device.id)
+                        log_failure(current_app.logger, f"Push-Versand für Abo {device.id} fehlgeschlagen", exc)
                         status, error = None, str(exc)[:500]
                     self._record_delivery(device, message, status, error)
                     data = message['data']

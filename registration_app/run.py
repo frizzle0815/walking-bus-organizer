@@ -1,18 +1,16 @@
-#!/usr/bin/env python3
-"""
-Startup-Script für die Registrierungs-App
-"""
+"""Startet die Registrierung mit dem vorhandenen Portainer-Startbefehl."""
+
 import os
+from pathlib import Path
 import sys
 
-# Hauptverzeichnis zum Python-Pfad hinzufügen
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from registration_app import create_app
-
-app = create_app()
 
 if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 8001))  # Default auf 8001 geändert
-    debug = os.environ.get('FLASK_DEBUG', '1') == '1'
-    app.run(host='0.0.0.0', port=port, debug=debug)
+    root = Path(__file__).resolve().parents[1]
+    port = int(os.environ.get('PORT', '8001'))
+    # Gunicorn übernimmt den Prozess und erhält die Stoppsignale von Docker.
+    os.chdir(root)
+    os.execv(sys.executable, [
+        sys.executable, '-m', 'gunicorn', '--config', 'gunicorn.conf.py',
+        '--workers', '1', '--bind', f'0.0.0.0:{port}', 'registration_app:create_app()',
+    ])

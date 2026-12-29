@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from hashlib import sha256
 from math import ceil
+from .logging_utils import log_failure
 from . import db
 from .models import TempToken, AuthToken, WalkingBus
 import jwt
@@ -39,7 +40,7 @@ def is_ip_allowed():
         lockout_end = newest_attempt + LOCKOUT_TIME
         
         current_app.logger.info(
-            f"IP {ip} locked out due to too many attempts. "
+            "Locked out due to too many attempts. "
             f"Next attempt allowed after: {lockout_end.strftime('%H:%M:%S')}"
         )
         return False
@@ -56,7 +57,7 @@ def record_attempt():
         
         # Log the failed attempt
         current_app.logger.info(
-            f"Failed login attempt from IP: {ip}. "
+            "Failed login attempt. "
             f"Total attempts: {len(login_attempts[ip])}"
         )
 
@@ -134,7 +135,7 @@ def create_auth_token(walking_bus_id, bus_password_hash, client_info=None, exist
             db.session.commit()
         else:
             db.session.flush()
-        current_app.logger.info(f"Token created successfully: {token_identifier}")
+        current_app.logger.info("Token created successfully")
         return {
             'token': auth_token,
             'cookie_settings': {
@@ -148,7 +149,7 @@ def create_auth_token(walking_bus_id, bus_password_hash, client_info=None, exist
         }
     except Exception as e:
         db.session.rollback()
-        current_app.logger.error(f"Token creation failed: {str(e)}")
+        log_failure(current_app.logger, "Token creation failed", e)
         raise
 
 
@@ -238,7 +239,6 @@ def require_auth(f):
             return jsonify({"error": "No token provided", "redirect": True}), 401
 
         try:
-            current_app.logger.debug(f"[AUTH] Verifying token: {token[:10]}...")
             payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
             current_app.logger.info("[AUTH] Token signature verified successfully")
 
@@ -283,7 +283,7 @@ def require_auth(f):
             return jsonify({"error": "Invalid token", "redirect": True}), 401
 
         except Exception as e:
-            current_app.logger.error(f"[AUTH] Unexpected error during authentication: {str(e)}", exc_info=True)
+            log_failure(current_app.logger, "[AUTH] Unexpected error during authentication", e)
             db.session.rollback()
             return jsonify(error="Authentication temporarily unavailable"), 503
 

@@ -4,6 +4,9 @@ import math
 import os
 from typing import Tuple, Optional
 
+from app.logging_utils import log_failure
+
+
 class GeocodingService:
     """Service für Geocoding von Adressen mit OpenStreetMap Nominatim"""
     
@@ -59,23 +62,23 @@ class GeocodingService:
                     distance_km = self.calculate_distance(lat, lon, self.school_lat, self.school_lon)
                     if distance_km > self.max_radius_km:
                         error_msg = f"Die Adresse ist {distance_km:.1f}km von der Schule entfernt. Maximal erlaubt sind {self.max_radius_km}km."
-                        self.logger.warning(f"Adresse '{address}' ist {distance_km:.1f}km entfernt (max. {self.max_radius_km}km)")
+                        self.logger.warning("Adresse außerhalb des zulässigen Radius")
                         return None, None, error_msg
                     
-                    self.logger.info(f"Geocoding erfolgreich für '{address}': {lat}, {lon} ({distance_km:.1f}km entfernt)")
+                    self.logger.info("Geocoding erfolgreich")
                     return lat, lon, display_name
                 else:
-                    self.logger.warning(f"Keine Geocoding-Ergebnisse für '{address}'")
+                    self.logger.warning("Keine Geocoding-Ergebnisse")
                     return None, None, "Adresse konnte nicht gefunden werden. Bitte überprüfen Sie die Eingabe."
             else:
                 self.logger.error(f"Geocoding-API Fehler: {response.status_code}")
                 return None, None, "Fehler beim Suchen der Adresse. Bitte versuchen Sie es später erneut."
                 
         except requests.exceptions.RequestException as e:
-            self.logger.error(f"Geocoding-Request Fehler: {str(e)}")
+            log_failure(self.logger, "Geocoding-Request Fehler", e)
             return None, None, "Netzwerkfehler beim Suchen der Adresse. Bitte überprüfen Sie Ihre Internetverbindung."
         except Exception as e:
-            self.logger.error(f"Geocoding-Fehler: {str(e)}")
+            log_failure(self.logger, "Geocoding-Fehler", e)
             return None, None, "Ein unerwarteter Fehler ist aufgetreten. Bitte versuchen Sie es erneut."
     
     def calculate_distance(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:

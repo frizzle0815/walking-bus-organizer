@@ -110,8 +110,6 @@ document.addEventListener('visibilitychange', () => {
     if (!window.axios) return;
     // Initialize Axios interceptor
     axios.interceptors.request.use(async (config) => {
-        console.log(`[AUTH] Intercepting ${config.method?.toUpperCase()} request to: ${config.url}`);
-
         const token = await tokenManager.getToken();
 
         if (!token) {

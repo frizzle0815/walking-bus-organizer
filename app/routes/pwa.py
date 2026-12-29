@@ -35,7 +35,6 @@ def update_pwa_status():
     token = request.cookies.get('auth_token')
     auth_token = AuthToken.query.filter_by(id=token).first_or_404()
 
-    # Track changes for logging
     status_changed = auth_token.is_pwa_installed != is_installed
     agent_changed = auth_token.client_info != user_agent
 
@@ -46,10 +45,7 @@ def update_pwa_status():
         auth_token.pwa_status_updated_at = get_current_time()
         db.session.commit()
 
-        current_app.logger.info(
-            f"Updated PWA status for token {auth_token.token_identifier}: "
-            f"installed={is_installed}, agent={user_agent}"
-        )
+        current_app.logger.info("PWA status updated")
 
     return jsonify({"success": True})
 

@@ -24,12 +24,6 @@ def notifications_view():
     walking_bus_id = get_current_walking_bus_id()
     stations = Station.query.filter_by(walking_bus_id=walking_bus_id).order_by(Station.position, Station.id).all()
 
-    # Add logging to verify data
-    current_app.logger.info(f"[NOTIFICATIONS] Loading data for walking_bus_id: {walking_bus_id}")
-    current_app.logger.info(f"[NOTIFICATIONS] Found stations: {[s.name for s in stations]}")
-    for station in stations:
-        current_app.logger.info(f"[NOTIFICATIONS] Station {station.name} has {len(station.participants)} participants")
-
     return render_template(
         "notifications.html",
         stations=stations
@@ -105,12 +99,6 @@ def subscription_overview():
             .filter(PushNotificationLog.timestamp >= cutoff_date)\
             .order_by(PushNotificationLog.timestamp.desc())\
             .all()
-
-        current_app.logger.info(f"""
-            [LOGS][DEBUG] Processing logs for bus {bus.id}:
-            Total count: {len(logs)}
-            Data sample: {[log.notification_data for log in logs[:2]]}
-        """)
 
         for log in logs:
             # Set platform info
@@ -272,8 +260,6 @@ def delete_push_subscription():
 
     # Handle system cleanup (scheduler worker)
     if request.json.get('complete_removal'):
-        current_app.logger.info(f"[NOTI] Processing system cleanup for token {identifier}")
-
         subscriptions = PushSubscription.query.filter_by(
             token_identifier=identifier,
             walking_bus_id=walking_bus_id
@@ -363,7 +349,6 @@ def test_notification():
 
     current_app.logger.info(
         f"[TEST] Queued notification for bus {walking_bus_id}, "
-        f"user {identifier}, "
         f"with {len(participants)} participants"
     )
 

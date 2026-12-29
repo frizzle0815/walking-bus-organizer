@@ -42,8 +42,8 @@ def init_walking_buses():
                     )
                     db.session.add(new_bus)
                     
-            except (ValueError, TypeError) as e:
-                print(f"Invalid bus definition: {bus_def} - {str(e)}")
+            except (ValueError, TypeError):
+                current_app.logger.warning("Invalid bus definition in WALKING_BUSES")
                 continue
         
         try:

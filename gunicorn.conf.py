@@ -15,4 +15,4 @@ timeout = 300
 loglevel = "warning" # info oder warning
 accesslog = "-"
 errorlog = "-"
-access_log_format = '%({X-Forwarded-For}i)s %(l)s %(t)s "%(r)s" %(s)s %(b)s'
+access_log_format = '%(t)s "%(m)s %({wb.route}e)s %(H)s" %(s)s %(b)s'
