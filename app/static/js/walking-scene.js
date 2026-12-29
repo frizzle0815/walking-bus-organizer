@@ -34,7 +34,7 @@ globalThis.walkingScene = (() => {
         const temperature = data?.temperature_c;
         const cold = motif === SNOW || (temperature == null ? season === WINTER : temperature <= 5);
         const hot = !cold && (temperature == null ? season === SUMMER : temperature >= 19);
-        return { season, motif, cold, hot, wet: wet && motif !== SNOW, wind: motif === WIND || motif === GUST };
+        return { season, motif, cold, hot, wet: wet && motif !== SNOW, wind: windy };
     }
     const palettes = [
         {
@@ -296,7 +296,7 @@ globalThis.walkingScene = (() => {
             )
         );
     }
-    function face(i, cold, hat, shades, look = 0) {
+    function face(i, cold, hat, shades, look = 0, gust = false) {
         let [shirt, h, accent, skin] = people[i];
         if (i === 5) h = '#d86230';
         let b = '';
@@ -344,11 +344,12 @@ globalThis.walkingScene = (() => {
                     l('M-15-1L-26 1M9 0L11 0', ink, 2);
         }
         b += l('M11 6q6 2 1 4', '#a0533c', 1.7);
-        if (i === 1 || i === 4) b += l('M0 16Q9 25 21 15M-1 17L1 14', ink, 2.4);
-        else
-            b +=
-                p('M-2 15Q10 19 22 13Q14 34-2 15', '#6b3640', ink, 1.8) +
-                p('M4 20Q11 18 16 20Q10 25 4 20', '#ff9186');
+        const smile =
+            i === 1 || i === 4
+                ? l('M0 16Q9 25 21 15M-1 17L1 14', ink, 2.4)
+                : p('M-2 15Q10 19 22 13Q14 34-2 15', '#6b3640', ink, 1.8) +
+                  p('M4 20Q11 18 16 20Q10 25 4 20', '#ff9186');
+        b += gust ? grp('smile', smile) + grp('surprise', e(10, 19, 6, 7, '#6b3640', ink, 2)) : smile;
         if (i === 5 || i === 2)
             b += dot(-16, 10, 1, '#b6553f') + dot(-11, 12, 1, '#b6553f') + dot(-13, 8, 1, '#b6553f');
         if (cold)
@@ -369,6 +370,11 @@ globalThis.walkingScene = (() => {
         return (
             l(held ? 'M0-57V48q0 12 9 8q5-2 4-7' : 'M0-57V12q0 12 9 8q5-2 4-7', ink, 4) +
             l('M0-60v-45', ink, 4) +
+            canopy(col, other)
+        );
+    }
+    function canopy(col, other) {
+        return (
             p('M-71-52Q-67-93 0-99Q56-98 71-52Q50-65 36-51Q14-62 0-50Q-15-62-35-51Q-52-64-71-52Z', col, ink, 2.4) +
             p(
                 'M-36-52Q-36-85 0-98Q-14-87 0-51Q-15-63-36-52M36-52Q38-85 0-98Q52-97 70-52Q52-62 36-52',
@@ -403,7 +409,7 @@ globalThis.walkingScene = (() => {
             )
         );
     }
-    function child(i, { cold, hot, wet, wind, prop, jump, look, raise, climb }) {
+    function child(i, { cold, hot, wet, wind, prop, jump, look, raise, climb, glide, gust }) {
         const [shirt, h, accent, skin, pants] = people[i],
             headY = cold ? -107 : -103;
         const boot = wet || cold,
@@ -435,7 +441,9 @@ globalThis.walkingScene = (() => {
                 climb ? (far ? 49 : -46) : far ? (jump ? 66 : 34 + flip * 10) : jump ? -52 : -28 + flip * 13,
             );
         }
-        back += climb ? grp('step', leg(-1)) + grp('step other', leg(1)) : leg(-1) + leg(1);
+        if (climb) back += grp('step', leg(-1)) + grp('step other', leg(1));
+        else if (glide) back += grp('swing-leg', leg(-1)) + grp('swing-leg other', leg(1));
+        else back += leg(-1) + leg(1);
         back += g(
             -21,
             -55,
@@ -449,7 +457,7 @@ globalThis.walkingScene = (() => {
             if (far && prop) coords = [39, -66];
             if (far && raise) coords = [44, -87];
             if (!far && jump) coords = [-45, -71];
-            if (climb) coords = [42, -94];
+            if (climb || glide) coords = [42, -94];
             const [x, y] = coords,
                 x0 = far ? 16 : -14,
                 xc = far ? 29 : -25,
@@ -462,6 +470,11 @@ globalThis.walkingScene = (() => {
                 dot(x, y, 6.6, cold ? accent : skin, ink, 1.8) +
                 dot(x + (far ? -4 : 4), y - 4, 2.9, cold ? accent : skin)
             );
+        }
+        if (glide) {
+            // Der Griff bleibt beim Umklappen des Schirms in der Hand.
+            back += l('M3-220L43-91q6 16 13 3', ink, 5);
+            back += g(0, -117, grp('canopy', canopy(shirt, '#fff0ac')));
         }
         back += climb ? grp('grip', arm(true)) : arm(true);
         if (prop === 'umbrella') back += g(39, -66, g(0, -37, umbrella(shirt, accent, true)), wind ? 1 : -12, 1.03);
@@ -481,8 +494,8 @@ globalThis.walkingScene = (() => {
                 p('M-16-70Q-42-78-63-63L-55-58L-56-51Q-35-70-11-61Z', accent, ink, 1.8) +
                 p('M-21-76 Q-1-68 20-76L21-64Q-2-58-21-66Z', accent, ink, 2);
         if (wet && !cold) body += e(-6, -99, 38, 38, shirt, ink, 2.3);
-        if (climb) {
-            // Die linke Hand hält die Linie, die freie Hand winkt am Ziel.
+        if (climb || glide) {
+            // Die freie Hand winkt am Ziel.
             const hand = cold ? accent : skin;
             const sleeve = short ? skin : shirt;
             const wave = 'M-14-62Q-38-50-42-85';
@@ -522,8 +535,8 @@ globalThis.walkingScene = (() => {
             headY,
             grp(
                 'nod',
-                face(i, cold, hot && i === 5, hot && (i === 1 || i === 5), look),
-                `animation-delay:-${i * 1.3}s`,
+                face(i, cold, hot && i === 5, hot && (i === 1 || i === 5), look, gust),
+                climb || glide ? '' : `animation-delay:-${i * 1.3}s`,
             ),
             look ? -19 : i % 2 ? 7 : -5,
         );
@@ -754,14 +767,27 @@ globalThis.walkingScene = (() => {
     function stopClimbers() {
         document.querySelectorAll('.station-climber').forEach((node) => node.remove());
     }
+    // Schirm und Ausrutscher sind bei jedem Wetter möglich. Bei Regen
+    // bleiben 40 % für den Schirm, 30 % fürs Abrutschen und 30 % fürs Klettern.
+    function pickMotion({ wet, wind, motif }) {
+        const roll = Math.random();
+        const umbrellaChance = wet || wind ? 0.4 : 0.2;
+        if (roll < umbrellaChance) return wind ? 'gust' : 'glide';
+        if (roll < umbrellaChance + (wet || motif === SNOW ? 0.3 : 0.1)) return 'slip';
+        return ['climb', 'bound', 'peek'][Math.floor(Math.random() * 3)];
+    }
+
     function climb(card) {
         if (!current || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         const node = document.createElement('span');
         node.className = 'station-climber';
         node.setAttribute('aria-hidden', 'true');
         const who = Math.floor(Math.random() * people.length);
-        if (current.wet && Math.random() < 0.3) node.classList.add('slip');
-        node.innerHTML = svg(child(who, { ...current, climb: true, look: true }), '-68 -175 132 186');
+        const motion = pickMotion(current);
+        const glide = motion === 'glide' || motion === 'gust';
+        node.classList.add(motion);
+        const figure = child(who, { ...current, climb: !glide, glide, gust: motion === 'gust', look: true });
+        node.innerHTML = svg(figure, glide ? '-78 -227 156 238' : '-68 -175 132 186');
         card.append(node);
         // Aufräumen auch bei deaktivierten oder abgebrochenen CSS-Animationen.
         setTimeout(() => node.remove(), 3700);

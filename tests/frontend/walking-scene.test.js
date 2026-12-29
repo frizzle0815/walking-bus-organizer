@@ -3,16 +3,21 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const {readApp} = require('./support');
 
-function setup() {
+function setup(random = Math.random) {
     const host = {};
     const document = {
         documentElement: {dataset: {}},
         getElementById: () => host,
         addEventListener() {},
-        createElement: () => ({setAttribute() {}, classList: {add() {}}})
+        createElement() {
+            const node = {setAttribute() {}};
+            node.classList = {add(value) { node.className += ' ' + value; }};
+            return node;
+        }
     };
     const motion = {matches: false};
     const context = {
+        Math: Object.assign(Object.create(Math), {random}),
         document, window: {addEventListener() {}}, matchMedia: () => motion,
         MutationObserver: class {observe() {}}, requestAnimationFrame: fn => fn(), setTimeout() {}
     };
@@ -62,6 +67,32 @@ test('Im Hintergrund und bei reduzierter Bewegung startet kein Kletterkind', () 
     assert.equal(children.length, 0);
     motion.matches = false;
     scene.climb(card);
-    assert.equal(children[0].className, 'station-climber');
+    assert.match(children[0].className, /^station-climber /);
     assert.match(children[0].innerHTML, /<svg/);
+});
+
+test('Kletterarten, Abrutschen und Schirmflug sind auch bei trockenem Wetter möglich', () => {
+    let rolls;
+    const {scene} = setup(() => rolls.shift());
+    function variant(data, roll, style = 0) {
+        rolls = [0, roll, style];
+        scene.render('2026-04-15', data);
+        const card = {append(node) { this.node = node; }};
+        scene.climb(card);
+        const motion = card.node.className.split(' ')[1];
+        assert.equal(card.node.innerHTML.includes('class="canopy"'), ['gust', 'glide'].includes(motion));
+        assert.equal(card.node.innerHTML.includes('class="surprise"'), motion === 'gust');
+        return motion;
+    }
+    const dry = {icon: 'clear-day'};
+    assert.equal(variant(dry, .1), 'glide');
+    assert.equal(variant(dry, .25), 'slip');
+    assert.deepEqual([.1, .5, .9].map(style => variant(dry, .9, style)), ['climb', 'bound', 'peek']);
+    const rain = {precipitation: 1};
+    assert.equal(variant(rain, .39), 'glide');
+    assert.equal(variant(rain, .4), 'slip');
+    assert.equal(variant(rain, .7), 'climb');
+    assert.equal(variant({...rain, wind_kmh: 28}, .2), 'gust');
+    assert.equal(variant({wind_kmh: 30}, .1), 'gust');
+    assert.equal(variant({wind_kmh: 30, stale: true}, .1), 'glide');
 });

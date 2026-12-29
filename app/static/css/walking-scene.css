@@ -39,13 +39,19 @@ body > .container {
     position: absolute;
     pointer-events: none;
     user-select: none;
-    left: calc(var(--line-x) - 21px);
+    left: calc(var(--line-x) - 20px);
     width: 25px;
     top: calc(var(--head-height) / 2 + var(--marker-size) / 2 + 3px);
     bottom: 0;
     overflow: hidden;
     z-index: 1;
     --midpoint: 53%;
+}
+@media (max-width: 365px) {
+    .station-climber {
+        left: calc(var(--line-x) - 18px);
+        width: 22px;
+    }
 }
 .station-climber.slip {
     --midpoint: 29%;
@@ -83,6 +89,87 @@ body > .container {
         transform: translateY(0);
         opacity: 0;
     }
+}
+/* Zwei kräftige Sprünge oder auf halber Höhe kurz über die Schulter schauen. */
+.station-climber.bound > svg {
+    animation-name: wb-bound;
+}
+@keyframes wb-bound {
+    0% { top: 100%; transform: translateY(-100%); opacity: 0; }
+    10% { opacity: 1; }
+    15% { top: 100%; transform: translateY(-100%) scaleY(.86); }
+    30% { top: 37%; transform: translateY(-37%) rotate(9deg); }
+    40% { top: 51%; transform: translateY(-51%) scaleY(.88); }
+    59% { top: 0; transform: rotate(-6deg); }
+    66% { top: 7%; transform: translateY(-7%); }
+    73%, 93% { top: 0; transform: none; opacity: 1; }
+    100% { top: 0; opacity: 0; }
+}
+.station-climber.peek .nod {
+    animation: wb-peek 3s ease-in-out .5s both;
+}
+.station-climber.peek > svg {
+    animation-name: wb-pause;
+}
+@keyframes wb-pause {
+    0% { top: 100%; transform: translateY(-100%); opacity: 0; }
+    10% { opacity: 1; }
+    23%, 49% { top: 52%; transform: translateY(-52%) rotate(-9deg); }
+    72%, 93% { top: 0; transform: none; opacity: 1; }
+    100% { top: 0; opacity: 0; }
+}
+@keyframes wb-peek {
+    22%, 50% { transform: none; }
+    30%, 43% { transform: rotate(38deg); }
+}
+
+/* Der Schirm öffnet sich am Stationskopf und pendelt bis zum Ende der Linie. */
+.station-climber:is(.glide, .gust) > svg {
+    transform-origin: 50% 12%;
+    animation: wb-glide 3s ease-in-out .5s both;
+}
+@keyframes wb-glide {
+    0% { top: 0; transform: translateY(-45%); opacity: 0; }
+    12% { top: 0; transform: none; opacity: 1; }
+    29% { top: 25%; transform: translateY(-25%) rotate(9deg); }
+    48% { top: 46%; transform: translateY(-46%) rotate(-9deg); }
+    68% { top: 76%; transform: translateY(-76%) rotate(8deg); }
+    85% { top: 100%; transform: translateY(-100%); opacity: 1; }
+    100% { top: 100%; transform: translateY(-65%); opacity: 0; }
+}
+.station-climber .swing-leg {
+    transform-origin: 0 -31px;
+    animation: wb-kick .44s ease-in-out .5s 6 alternate;
+}
+@keyframes wb-kick {
+    to { transform: rotate(24deg); }
+}
+.station-climber .canopy {
+    transform-origin: 0 -75px;
+    animation: wb-open 3s ease-out .5s both;
+}
+@keyframes wb-open {
+    0% { transform: scaleX(.1); }
+    10% { transform: scaleX(1.05); }
+    15%, 38%, 66% { transform: none; }
+    44%, 59% { transform: scaleY(var(--canopy-y, 1)); }
+}
+.station-climber.gust .canopy {
+    --canopy-y: -1;
+}
+.station-climber.gust .surprise {
+    animation: wb-surprise 3s linear .5s both;
+}
+.station-climber.gust .smile {
+    animation: wb-smile 3s linear .5s both;
+}
+@keyframes wb-smile {
+    0%, 40%, 68%, 100% { opacity: 1; }
+    41%, 67% { opacity: 0; }
+}
+@keyframes wb-surprise {
+    0%, 40%, 68%, 100% { opacity: 0; }
+    41%, 67% { opacity: 1; }
 }
 .station-climber .grip,
 .station-climber .step {
