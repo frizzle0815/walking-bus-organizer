@@ -4,13 +4,15 @@ const vm = require('node:vm');
 const {readApp} = require('./support');
 
 function setup(random = Math.random) {
+    const timers = new Map();
+    const events = {};
     const host = {};
     const document = {
         documentElement: {dataset: {}},
         getElementById: () => host,
-        addEventListener() {},
+        addEventListener(name, fn) { events[name] = fn; },
         createElement() {
-            const node = {setAttribute() {}};
+            const node = {style: {}, setAttribute() {}, remove() { this.removed = true; }};
             node.classList = {add(value) { node.className += ' ' + value; }};
             return node;
         }
@@ -18,11 +20,13 @@ function setup(random = Math.random) {
     const motion = {matches: false};
     const context = {
         Math: Object.assign(Object.create(Math), {random}),
-        document, window: {addEventListener() {}}, matchMedia: () => motion,
-        MutationObserver: class {observe() {}}, requestAnimationFrame: fn => fn(), setTimeout() {}
+        document, window: {innerHeight: 700, addEventListener() {}}, matchMedia: () => motion,
+        MutationObserver: class {observe() {}}, requestAnimationFrame: fn => fn(),
+        setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+        clearTimeout(fn) { timers.delete(fn); }
     };
     vm.runInNewContext(readApp('static/js/walking-scene.js'), context);
-    return {scene: context.walkingScene, host, document, motion};
+    return {scene: context.walkingScene, host, document, motion, timers, events};
 }
 
 test('Die Fahrt bestimmt Jahreszeit und Kleidung auch über den Jahreswechsel', () => {
@@ -72,11 +76,11 @@ test('Im Hintergrund und bei reduzierter Bewegung startet kein Kletterkind', () 
 });
 
 test('Kletterarten, Abrutschen und Schirmflug sind auch bei trockenem Wetter möglich', () => {
-    let rolls;
+    let rolls = [.9];
     const {scene} = setup(() => rolls.shift());
     function variant(data, roll, style = 0) {
-        rolls = [0, roll, style];
         scene.render('2026-04-15', data);
+        rolls = [0, roll, style];
         const card = {append(node) { this.node = node; }};
         scene.climb(card);
         const motion = card.node.className.split(' ')[1];
@@ -95,4 +99,55 @@ test('Kletterarten, Abrutschen und Schirmflug sind auch bei trockenem Wetter mö
     assert.equal(variant({...rain, wind_kmh: 28}, .2), 'gust');
     assert.equal(variant({wind_kmh: 30}, .1), 'gust');
     assert.equal(variant({wind_kmh: 30, stale: true}, .1), 'glide');
+});
+
+test('Nur ein Zufallsversuch je Besuch, auch bei Tageswechsel und neuen Wetterdaten', () => {
+    let count = 0;
+    const {scene, document, timers, events} = setup(() => count++ ? 0 : .25);
+    document.querySelectorAll = () => [];
+    scene.render('2026-04-13');
+    scene.render('2026-04-13', {precipitation: 1});
+    scene.render('2026-04-14');
+    assert.equal(timers.size, 0);
+    document.hidden = true;
+    events.visibilitychange();
+    document.hidden = false;
+    events.visibilitychange();
+    scene.render('2026-04-13');
+    assert.deepEqual([...timers.values()], [1200]);
+    document.hidden = true;
+    events.visibilitychange();
+    assert.equal(timers.size, 0);
+});
+
+test('Nur sichtbare Schilder, das Kletterkind hat Vorrang und die Pause bleibt beim Zurückkehren erhalten', () => {
+    const {scene, document, timers, events} = setup(() => .1);
+    const shown = [];
+    function header(top) {
+        return {
+            getBoundingClientRect: () => ({top, bottom: top + 40, left: 30, width: 300}),
+            contains(item) { return item === this; },
+            append: node => shown.push({top, node})
+        };
+    }
+    const headers = [header(-1), header(100), header(200), header(680)];
+    document.elementFromPoint = () => headers[2];
+    document.querySelector = () => null;
+    document.querySelectorAll = selector => selector.includes('station-header') ? headers : [];
+    scene.render('2026-04-13');
+    const [appear] = timers.keys();
+    timers.delete(appear);
+    appear();
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].top, 200);
+    assert.match(shown[0].node.innerHTML, /class="hello"/);
+    scene.climb({append() {}});
+    assert.ok(shown[0].node.removed);
+    timers.clear();
+    document.hidden = true;
+    events.visibilitychange();
+    document.hidden = false;
+    events.visibilitychange();
+    scene.render('2026-04-13');
+    assert.equal(timers.size, 0);
 });

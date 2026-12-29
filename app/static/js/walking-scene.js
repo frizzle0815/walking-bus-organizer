@@ -763,8 +763,79 @@ globalThis.walkingScene = (() => {
         if (!date) return;
         current = conditions(date, forecast);
         requestAnimationFrame(paint);
+        planPeek();
     }
-    function stopClimbers() {
+    // Pro sichtbarem Besuch nur einmal würfeln. Tageswechsel, neue Wetterdaten
+    // und erneute Live-Verbindungen sind keine neuen Besuche.
+    const peekKey = 'walkingBus.lastPeek';
+    const peekPause = 15 * 60 * 1000;
+    let lastPeek = 0;
+    let peekTimer;
+    let visitor;
+    function onBreak() {
+        try {
+            lastPeek = Number(localStorage.getItem(peekKey)) || lastPeek;
+        } catch {
+            // Ohne Webspeicher gilt die Pause innerhalb der geöffneten Seite.
+        }
+        const elapsed = Date.now() - lastPeek;
+        return elapsed >= 0 && elapsed < peekPause;
+    }
+    function planPeek() {
+        if (peekTimer !== undefined || document.hidden) return;
+        peekTimer = null;
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches || onBreak() || Math.random() >= 0.25) return;
+        peekTimer = setTimeout(peekOut, 1200 + Math.random() * 2300);
+    }
+
+    function peekOut() {
+        if (document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches || onBreak()) return;
+        if (document.querySelector('.station-climber, dialog[open], .offcanvas.show, .offcanvas.showing')) return;
+        const headers = [...document.querySelectorAll('#stations [data-station-id] > .station-header')].filter(
+            (header) => {
+                const { top, bottom, left, width } = header.getBoundingClientRect();
+                // Auch bei geöffneter Kalenderansicht oder verdeckter Station aussetzen.
+                return (
+                    top >= 20 &&
+                    bottom <= window.innerHeight &&
+                    header.contains(document.elementFromPoint(left + width / 2, top + 2))
+                );
+            },
+        );
+        if (!headers.length) return;
+        const header = headers[Math.floor(Math.random() * headers.length)];
+        const who = Math.floor(Math.random() * people.length);
+        const [shirt, , accent, skin] = people[who];
+        const hand =
+            l('M52 37L53 15', shirt, 12) +
+            p(
+                'M44 21Q34 8 40 6L45 10L43 -3Q46 -9 49 -2L51 3L52 -7Q55 -13 58 -6L58 2L63 -3Q70 -6 67 5L64 17Q58 27 44 21Z',
+                current.cold ? accent : skin,
+                ink,
+                2.5,
+            );
+        const head = face(who, current.cold, current.hot && who === 5, false, false);
+        const node = document.createElement('span');
+        node.className = 'station-visitor';
+        node.setAttribute('aria-hidden', 'true');
+        node.style.left = 16 + Math.random() * 72 + '%';
+        node.innerHTML = svg(g(-7, 0, head, -7) + grp('hello', hand), '-80 -62 160 91');
+        visitor = node;
+        header.append(node);
+        lastPeek = Date.now();
+        try {
+            localStorage.setItem(peekKey, String(lastPeek));
+        } catch {
+            // Die Animation funktioniert auch ohne dauerhaften Speicher.
+        }
+        setTimeout(() => node.remove(), 2600);
+    }
+
+    function stopAnimations() {
+        clearTimeout(peekTimer);
+        peekTimer = undefined;
+        visitor?.remove();
+        visitor = null;
         document.querySelectorAll('.station-climber').forEach((node) => node.remove());
     }
     // Schirm und Ausrutscher sind bei jedem Wetter möglich. Bei Regen
@@ -779,6 +850,7 @@ globalThis.walkingScene = (() => {
 
     function climb(card) {
         if (!current || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        visitor?.remove();
         const node = document.createElement('span');
         node.className = 'station-climber';
         node.setAttribute('aria-hidden', 'true');
@@ -805,10 +877,10 @@ globalThis.walkingScene = (() => {
             observer.observe(host);
         }
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) stopClimbers();
+            if (document.hidden) stopAnimations();
             else paint();
         });
-        window.addEventListener('pagehide', stopClimbers);
+        window.addEventListener('pagehide', stopAnimations);
         if (typeof globalDailyStatus !== 'undefined' && globalDailyStatus) {
             render(globalDailyStatus.currentDate, globalDailyStatus.weather?.data);
         }

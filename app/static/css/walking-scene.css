@@ -382,3 +382,38 @@ body > .container {
         opacity: 0.08;
     }
 }
+
+/* Die Oberkante des Schildes verdeckt das Kind. 13 px Stationsabstand plus
+   4 px Innenabstand der vorherigen Karte lassen alle Teilnehmerzeilen frei. */
+.station-visitor {
+    position: absolute;
+    bottom: calc(100% + 1px);
+    width: 30px;
+    height: 17px;
+    transform: translateX(-50%);
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+}
+.station-visitor svg {
+    display: block;
+    height: 100%;
+    animation: wb-peek-out 2.4s ease-in-out both;
+}
+.station-visitor .hello {
+    transform-origin: 53px 24px;
+    animation: wb-hello .19s ease-in-out .68s 6 alternate;
+}
+@keyframes wb-peek-out {
+    0%, 100% { transform: translateY(105%); }
+    19% { transform: translateY(23%); }
+    28%, 77% { transform: translateY(0); }
+    85% { transform: translateY(16%); }
+}
+@keyframes wb-hello {
+    0% { transform: rotate(-12deg); }
+    100% { transform: rotate(30deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .station-visitor { display: none; }
+}
