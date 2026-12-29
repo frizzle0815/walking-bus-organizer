@@ -33,13 +33,13 @@ def cleanup_companion_schedules():
 
 
 def cleanup_past_days():
-    """Absagen und Feiertage werden sowohl im Kalender als auch im Dienstplan benötigt."""
+    """Notizen, Absagen und Feiertage werden sowohl im Kalender als auch im Dienstplan benötigt."""
     today = get_current_date()
     calendar_start = calendar_retention_start(today)
     return _delete_before_cutoffs((
         (CalendarStatus, CalendarStatus.date < today),
         (WalkingBusOverride, WalkingBusOverride.date < calendar_start),
-        (DailyNote, DailyNote.date < today.replace(day=1)),
+        (DailyNote, DailyNote.date < calendar_start),
         (SchoolHoliday, SchoolHoliday.end_date < calendar_start),
         (Weather, Weather.timestamp < weather_day_start(today)),
         (WeatherCalculation, WeatherCalculation.date < today),

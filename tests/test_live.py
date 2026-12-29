@@ -171,6 +171,9 @@ class LiveTests(unittest.TestCase):
             person, regular,
             CompanionSchedule(walking_bus_id=73, companion=regular, date=monday,
                               is_scheduled=False, is_manual_override=True),
+            DailyNote(walking_bus_id=73, date=previous, note='Vorwoche'),
+            DailyNote(walking_bus_id=73, date=monday, note='Warnweste'),
+            DailyNote(walking_bus_id=73, date=sunday, note='Januar'),
             WalkingBusOverride(walking_bus_id=73, date=wednesday, is_active=False, reason='Sturm'),
             SchoolHoliday(start_date=thursday, end_date=thursday, name='Ferien', last_update=sunday),
         ])
@@ -196,6 +199,9 @@ class LiveTests(unittest.TestCase):
             roster = self.client.get('/api/companions/roster').json
             days = roster['days']
             self.assertEqual(days[0]['date'], monday.isoformat())
+            self.assertEqual(days[0]['note'], 'Warnweste')
+            self.assertEqual(days[6]['note'], 'Januar')
+            self.assertFalse(DailyNote.query.filter_by(walking_bus_id=73, date=previous).count())
             self.assertEqual([c['name'] for c in days[0]['companions']], ['Test'])
             self.assertTrue(days[0]['companions'][0]['is_manual'])
             self.assertEqual(days[1]['companions'][0]['name'], 'Test')
@@ -212,6 +218,8 @@ class LiveTests(unittest.TestCase):
             cleanup_past_days()
             self.assertEqual([a.date for a in assignments], [following])
             self.assertEqual([p.end_date for p in plans], [None])
+            self.assertFalse(DailyNote.query.filter_by(walking_bus_id=73, date=monday).count())
+            self.assertEqual(DailyNote.query.filter_by(walking_bus_id=73, date=sunday).one().note, 'Januar')
             self.assertFalse(WalkingBusOverride.query.filter_by(date=wednesday).count())
             self.assertFalse(SchoolHoliday.query.filter_by(end_date=thursday).count())
         db.session.rollback()
