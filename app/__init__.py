@@ -50,83 +50,53 @@ WEEKDAY_MAPPING = {
 }
 
 
-def generate_vapid_keys():
-    """Generates VAPID keys using py-vapid library"""
-    vapid = Vapid()
-    vapid.generate_keys()
-    
-    # Private Key als DER (rohe Bytes für EC Private Key) exportieren
-    vapid_private = vapid.private_key.private_bytes(
-        encoding=serialization.Encoding.DER,  # Ändern zu DER-Format
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption()
-    )
-
-    # Public Key als roher Byte-Array (EC Point) exportieren
-    vapid_public_bytes = vapid.public_key.public_bytes(
-        encoding=serialization.Encoding.X962,  # Rohformat für EC Public Key
+def _public_key_bytes(vapid):
+    return vapid.public_key.public_bytes(
+        encoding=serialization.Encoding.X962,
         format=serialization.PublicFormat.UncompressedPoint
     )
 
-    # Public Key in Base64 URL-Safe Format umwandeln
-    vapid_public_base64 = base64.urlsafe_b64encode(vapid_public_bytes).decode('utf-8').rstrip("=")
 
-    # Private Key auch in Base64 URL-Safe Format umwandeln
-    vapid_private_base64 = base64.urlsafe_b64encode(vapid_private).decode('utf-8').rstrip("=")
-
+def generate_vapid_keys():
+    vapid = Vapid()
+    vapid.generate_keys()
+    private_key = vapid.private_key.private_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption()
+    )
     return {
-        "private_key": vapid_private_base64,  # Base64 URL-safe kodiert
-        "public_key": vapid_public_base64  # Korrektes Web Push Format
+        "private_key": base64.urlsafe_b64encode(private_key).decode('ascii').rstrip('='),
+        "public_key": base64.urlsafe_b64encode(_public_key_bytes(vapid)).decode('ascii').rstrip('=')
     }
+
 
 def verify_vapid_keys(keys):
     try:
-        # Stelle sicher, dass der private Schlüssel in Base64 decodiert und als Bytes verarbeitet wird
-        private_key = base64.urlsafe_b64decode(keys['private_key'] + '==')
-        
-        # Überprüfen, ob der private Schlüssel ein EC-Schlüssel ist
-        private_key_obj = ec.derive_private_key(int.from_bytes(private_key, byteorder='big'), ec.SECP256R1())
-        
-        # Wenn es ein EC-Schlüssel ist, dann funktioniert alles
-        if isinstance(private_key_obj, ec.EllipticCurvePrivateKey):
-            return True
+        # Wie pywebpush sowohl PKCS#8 (v2.01) als auch rohe VAPID-Schlüssel laden.
+        vapid = Vapid.from_string(keys['private_key'])
+        return (isinstance(vapid.private_key.curve, ec.SECP256R1)
+                and _public_key_bytes(vapid) == base64.urlsafe_b64decode(keys['public_key'] + '=='))
+    except (ValueError, KeyError, TypeError, AttributeError):
         return False
-    except Exception as e:
-        print(f"[VAPID] Key verification failed: {type(e).__name__}")
-        return False
+
 
 def get_or_generate_vapid_keys():
-    import logging
-    logger = logging.getLogger('vapid')
-    
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    key_path = os.getenv('VAPID_KEY_STORAGE', 
-                        os.path.join(base_dir, 'data', 'vapid_keys.json'))
-    
-    logger.info(f"[INIT.PY][VAPID] Looking for keys at: {key_path}")
-
-    # Try to load existing keys
+    key_path = os.getenv('VAPID_KEY_STORAGE', os.path.join(base_dir, 'data', 'vapid_keys.json'))
     if os.path.exists(key_path):
-        logger.info(f"[INIT.PY][VAPID] Found existing key file")
-        with open(key_path, 'r') as f:
+        with open(key_path) as f:
             keys = json.load(f)
-            if verify_vapid_keys(keys):
-                logger.info(f"[INIT.PY][VAPID] Successfully loaded and verified existing keys")
-                return keys
-            else:
-                logger.warning(f"[INIT.PY][VAPID] Key verification failed for existing keys")
-    else:
-        logger.warning(f"[INIT.PY][VAPID] No existing key file found at {key_path}")
+        if not verify_vapid_keys(keys):
+            raise ValueError(f'Ungültiges VAPID-Schlüsselpaar in {key_path}. '
+                             'Bitte die bisherige Schlüsseldatei aus dem Backup wiederherstellen.')
+        return keys
 
-    # Generate new keys if loading or verification fails
-    logger.info(f"[INIT.PY][VAPID] Generating new keys")
     keys = generate_vapid_keys()
-    os.makedirs(os.path.dirname(key_path), exist_ok=True)
-
-    with open(key_path, 'w') as f:
+    os.makedirs(os.path.dirname(os.path.abspath(key_path)), exist_ok=True)
+    with open(key_path, 'x') as f:
         json.dump(keys, f)
-    
-    logger.info(f"[INIT.PY][VAPID] New keys generated and saved to {key_path}")
+    logging.getLogger('vapid').info('Neue VAPID-Schlüssel gespeichert.')
     return keys
 
 
