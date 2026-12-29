@@ -101,7 +101,6 @@
         border: 1px solid var(--route-border);
         font-size: calc(1rem * var(--base-scale));
     }
-    #saved-today h2 { background: var(--wb-header); }
 
     /* Ein Abschnitt reicht von der eigenen Markierung bis zur nächsten.
        An der letzten Station endet er am unteren Rand der Karte. */

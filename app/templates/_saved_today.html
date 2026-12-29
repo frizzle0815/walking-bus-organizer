@@ -1,0 +1,65 @@
+<style>
+    #saved-today { text-align: left; font: 1rem system-ui, sans-serif; }
+    #saved-today p { margin: .7rem 0; white-space: pre-line; overflow-wrap: anywhere; }
+    #saved-today section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+        padding: 5px; gap: 5px; margin: .75rem 0; background: white; color: #162d3e;
+        border: 1px solid #d6e0ea; border-radius: 12px; }
+    #saved-today h2 { grid-column: 1/-1; margin: 0; padding: .4rem; font: 650 1rem system-ui; }
+    #saved-today section div { padding: .42rem; font-size: .9rem; font-weight: 600;
+        overflow-wrap: anywhere; border-radius: 7px; background: #e8ebef; }
+    #saved-today .yes { background: #aff0c9; color: #104934; }
+    #saved-today .no { background: #ffbcc4; color: #761d29; }
+    #saved-today .here { box-shadow: inset 0 0 0 2px #0e63db; }
+    #saved-today .here::before { content: '✓ '; color: #0e50bd; }
+    [data-bs-theme="dark"] #saved-today section { background: #1c2632; color: white; border-color: #40546a; }
+    [data-bs-theme="dark"] #saved-today section div { background: #354555; }
+    [data-bs-theme="dark"] #saved-today .yes { background: #12523a; color: #eaffee; }
+    [data-bs-theme="dark"] #saved-today .no { background: #792e3d; color: #ffecf0; }
+    [data-bs-theme="dark"] #saved-today .here { box-shadow: inset 0 0 0 2px #86c3ff; }
+    [data-bs-theme="dark"] #saved-today .here::before { color: #86c3ff; }
+</style>
+<script>
+    // Beide Ersatzansichten funktionieren ohne weitere Skript- oder Netzabrufe.
+    function showSavedToday() {
+        const list = document.getElementById('saved-today');
+        list.replaceChildren();
+        try {
+            const saved = JSON.parse(localStorage.getItem('walkingBusToday'));
+            const token = localStorage.getItem('auth_token');
+            if (!saved?.owner || !token) return;
+            const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+            const today = new Date().toLocaleDateString('sv-SE', {timeZone: saved.timezone});
+            if (saved.owner !== payload.token_identifier || !(payload.exp * 1000 > Date.now()) ||
+                saved.date !== today) return;
+
+            const label = document.createElement('p');
+            label.textContent = saved.time ? 'Stand ' + saved.time + ' Uhr · Nur Lesen' : 'Nur Lesen';
+            list.append(label);
+            // Alte Speicherstände vermischen Busausfall und individuelle Absagen.
+            if (saved.notice || saved.runsToday !== true) {
+                const notice = document.createElement('p');
+                notice.textContent = saved.notice || 'Fahrtstatus unbekannt.';
+                list.append(notice);
+            }
+            for (const station of saved.stations) {
+                const section = document.createElement('section');
+                const title = document.createElement('h2');
+                title.textContent = station.name + ' ' + (station.arrival || '');
+                section.append(title);
+                for (const person of station.people) {
+                    const row = document.createElement('div');
+                    row.textContent = person.name;
+                    if (saved.runsToday === true) {
+                        row.className = person.active ? (person.present ? 'yes here' : 'yes') : 'no';
+                        if (!person.active) row.textContent = '× ' + person.name;
+                        else if (!person.present) row.textContent = '○ ' + person.name;
+                    }
+                    section.append(row);
+                }
+                list.append(section);
+            }
+        } catch (error) {
+            console.warn('Gespeicherter Stand nicht verfügbar', error);
+        }
+    }
+</script>

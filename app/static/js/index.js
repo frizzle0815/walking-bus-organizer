@@ -103,10 +103,14 @@ function storeToday(snapshot) {
         const runsToday = day.isWalkingBusDay || day.stateReason === REASON_TYPES.TIME_PASSED;
         localStorage.setItem('walkingBusToday', JSON.stringify({
             owner: snapshot.owner, date: snapshot.today, timezone: snapshot.timezone,
+            runsToday, notice: busNotice(day),
+            time: new Date().toLocaleTimeString('de-DE', {
+                timeZone: snapshot.timezone, hour: '2-digit', minute: '2-digit'
+            }),
             stations: snapshot.stations.map(station => ({
                 name: station.name, arrival: station.arrival_time,
                 people: station.participants.map(p => ({
-                    name: p.name, active: runsToday && day.participantStates[p.id],
+                    name: p.name, active: day.participantStates[p.id],
                     present: day.participantAttendance[p.id]
                 }))
             }))

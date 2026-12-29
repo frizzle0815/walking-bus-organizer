@@ -42,6 +42,14 @@ class PageAssets(unittest.TestCase):
         self.assertIn('/static/js/auth.js', checked)
         self.assertIn('/static/css/base.css', checked)
 
+    def test_offline_fallback_is_self_contained(self):
+        client = self.app.test_client()
+        offline = client.get('/static/offline.html')
+        self.assertEqual(offline.status_code, 200)
+        self.assertNotIn('<script src=', offline.text)
+        self.assertIn('function showSavedToday()', offline.text)
+        self.assertIn('function showSavedToday()', client.get('/').text)
+
     def test_dashboard_startup_order(self):
         with self.app.test_request_context('/'):
             html = render_template('index.html')

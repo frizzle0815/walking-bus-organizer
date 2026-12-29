@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walking Bus</title>
+<style>
+    body { font: 1rem system-ui; max-width: 35rem; margin: auto; padding: 1rem; background: #f4f7fa; color: #162d3e }
+    header { font-size: 1.1rem; font-weight: 700 }
+    header::before { content: '●'; color: #ff5465; margin-right: .55rem }
+    [data-bs-theme="dark"] body { background: #10161e; color: white }
+</style>
+<script>
+    document.documentElement.dataset.bsTheme = localStorage.getItem('theme') ||
+        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+<header>Walking Bus · Offline</header>
+<main id="saved-today"></main>
+{% include "_saved_today.html" %}
+<script>
+    window.addEventListener('online', () => location.reload());
+    async function reconnect() {
+        try {
+            await fetch('/api/check-auth-cookie', {cache: 'no-store'});
+            location.reload();
+        } catch {
+            setTimeout(reconnect, 5000);
+        }
+    }
+    setTimeout(reconnect, 5000);
+    showSavedToday();
+    const list = document.getElementById('saved-today');
+    if (!list.childElementCount) list.textContent = 'Für heute sind keine Daten gespeichert.';
+</script>
+</html>

@@ -61,6 +61,7 @@
     </div>
 </div>
 
+{% include "_saved_today.html" %}
 <script>
     // Keep recovery available even if the live-state script itself fails to load.
     const retryLoad = document.getElementById('retry-load');
@@ -68,41 +69,7 @@
     function showLoadError() {
         document.getElementById('loading-overlay').style.display = 'none';
         document.getElementById('load-error').hidden = false;
-        const list = document.getElementById('saved-today');
-        list.replaceChildren();
-        try {
-            const saved = JSON.parse(localStorage.getItem('walkingBusToday'));
-            const token = localStorage.getItem('auth_token');
-            if (!saved?.owner || !token) return;
-            const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-            const today = new Date().toLocaleDateString('sv-SE', {timeZone: saved.timezone});
-            if (saved.owner !== payload.token_identifier || !(payload.exp * 1000 > Date.now()) ||
-                saved.date !== today) return;
-
-            // Never feed cached data into the editable live view.
-            const fragment = document.createDocumentFragment();
-            const label = document.createElement('p');
-            label.textContent = 'Gespeicherter Stand von heute · Nur Lesen';
-            fragment.append(label);
-            for (const station of saved.stations) {
-                const section = document.createElement('section');
-                section.className = 'station-card overflow-hidden';
-                const title = document.createElement('h2');
-                title.className = 'h6 p-2 text-white mb-0';
-                title.textContent = station.name + ' ' + (station.arrival || '');
-                section.append(title);
-                for (const person of station.people) {
-                    const row = document.createElement('div');
-                    row.className = 'p-2 border-bottom text-body ' + (person.active ? 'participant-status-active' : 'participant-status-inactive');
-                    row.textContent = (person.active ? (person.present ? '✓ ' : '○ ') : '× ') + person.name;
-                    section.append(row);
-                }
-                fragment.append(section);
-            }
-            list.append(fragment);
-        } catch (error) {
-            console.warn('Gespeicherter Stand nicht verfügbar', error);
-        }
+        showSavedToday();
     }
     const initialLoadTimer = setTimeout(showLoadError, 5000);
 </script>

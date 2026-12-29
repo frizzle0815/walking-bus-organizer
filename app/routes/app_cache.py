@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from flask import Response, request, url_for
+from flask import Response, render_template, request, url_for
 
 from .. import TIMEZONE
 from ..auth import TOKEN_VALIDITY_MINUTES
@@ -39,7 +39,6 @@ def build_version():
     for path in sorted((ROOT / 'templates').glob('*.html')):
         digest.update(path.name.encode())
         digest.update(path.read_bytes())
-    digest.update((STATIC / 'offline.html').read_bytes())
     digest.update((STATIC / 'offline-worker.js').read_bytes())
     return digest.hexdigest()[:16]
 
@@ -76,6 +75,11 @@ def cache_policy(response):
             response.cache_control.private = True
             response.cache_control.no_store = True
     return response
+
+
+@bp.route('/static/offline.html')
+def offline_page():
+    return render_template('offline.html')
 
 
 @bp.route('/offline-worker.js')
