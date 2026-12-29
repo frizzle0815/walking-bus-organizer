@@ -171,7 +171,9 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
     restart: unless-stopped
 ```
 
-Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES` die Schulkoordinaten ein, z. B. `50.65333,6.78200`. `SCHOOL_RADIUS` ist der Umkreis in **Kilometern** (Vorgabe 30).
+Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES` die Schulkoordinaten ein, z. B. `50.65333,6.78200`.
+
+Mit `SCHOOL_RADIUS` legst du fest, wie weit die angegebene Adresse für eine Registrierung höchstens von der Schule entfernt sein darf. Standardmäßig sind das **30 Kilometer Luftlinie**.
 
 </details>
 
