@@ -52,14 +52,12 @@ def temp_login_route(token):
         # Regular share token flow
         auth_result = create_auth_token(
             temp_token.walking_bus_id,
-            temp_token.walking_bus_name,
             temp_token.bus_password_hash,
             client_info=request.headers.get('User-Agent')
         )
 
         # Set up session
         session['walking_bus_id'] = temp_token.walking_bus_id
-        session['walking_bus_name'] = temp_token.walking_bus_name
         session['bus_password_hash'] = temp_token.bus_password_hash
         session.permanent = True
 
@@ -302,13 +300,11 @@ def login():
         password_hash = get_consistent_hash(bus.password)
         auth_result = create_auth_token(
             bus.id,
-            bus.name,
             password_hash,
             client_info=user_agent
         )
 
         session['walking_bus_id'] = bus.id
-        session['walking_bus_name'] = bus.name
         session['bus_password_hash'] = password_hash
         session.permanent = True
 

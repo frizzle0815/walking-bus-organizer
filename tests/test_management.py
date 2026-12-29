@@ -94,7 +94,7 @@ class ManagementTests(unittest.TestCase):
 
     def test_revoke_by_identifier_without_jwt(self):
         with self.app.app_context():
-            key = auth.create_auth_token(17, 'Test', auth.get_consistent_hash('pw'))['token']
+            key = auth.create_auth_token(17, auth.get_consistent_hash('pw'))['token']
             identifier = db.session.get(AuthToken, key).token_identifier
         self.login()
         page = self.client.get('/auth-tokens')

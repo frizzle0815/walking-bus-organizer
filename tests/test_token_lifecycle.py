@@ -38,7 +38,7 @@ class TokenLifecycle(unittest.TestCase):
         ctx.push()
         self.addCleanup(ctx.pop)
         self.client = self.app.test_client()
-        self.token = auth.create_auth_token(1, 'test', 'hash')['token']
+        self.token = auth.create_auth_token(1, 'hash')['token']
         self.client.set_cookie('auth_token', self.token)
         self.record = db.session.get(AuthToken, self.token)
 
@@ -52,13 +52,30 @@ class TokenLifecycle(unittest.TestCase):
             self.assertEqual(old.get('/api/live-state').status_code, 401)
             self.assertEqual(old.get(link, headers={'Accept': 'application/json'}).status_code, 401)
             # Auch ein verspätet eingetragenes Token der alten Konfiguration bleibt isoliert.
-            stale = auth.create_auth_token(42, 'Linie', auth.get_consistent_hash('alt'))['token']
+            stale = auth.create_auth_token(42, auth.get_consistent_hash('alt'))['token']
             old.set_cookie('auth_token', stale)
             self.assertFalse(old.get('/api/check-auth-cookie').json['authenticated'])
             self.assertFalse(old.post('/api/check-auth-localstorage', json={'token': stale}).json['success'])
             self.assertEqual(old.get('/api/live-state').status_code, 401)
             self.assertEqual(fresh.get('/api/live-state').status_code, 200)
             self.assertTrue(self.record.is_active)
+
+    def test_long_bus_name_login_share_renew_and_pwa(self):
+        name = 'Ö' * 100
+        with patch.dict(os.environ, WALKING_BUSES=f'43:{name}:pw'):
+            client = self.app.test_client()
+            token = client.post('/login', data={'password': 'pw'}).json['auth_token']
+            self.assertLessEqual(len(token), 512)
+            db.session.get(AuthToken, token).expires_at = datetime.now() + auth.INACTIVITY / 2
+            db.session.commit()
+            self.assertIn('new_auth_token', client.post('/api/auth-activity').json)
+            link = client.get('/api/generate-temp-token').json
+            self.assertEqual(db.session.get(TempToken, link['token']).walking_bus_name, name)
+            guest = self.app.test_client()
+            headers = {'Accept': 'application/json'}
+            self.assertTrue(guest.get(link['url'], headers=headers).json['success'])
+            guest.post('/api/pwa-setup', json={'browser_token': 'longname'})
+            self.assertTrue(guest.get('/pwa-login/longname', headers=headers).json['success'])
 
     def test_inactivity(self):
         self.record.last_used = datetime.now() - auth.INACTIVITY + timedelta(days=1)

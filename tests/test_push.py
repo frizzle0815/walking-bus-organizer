@@ -66,7 +66,7 @@ class PushTests(unittest.TestCase):
         db.session.commit()
 
     def login(self):
-        token = auth.create_auth_token(92, 'Default Bus', 'hash')['token']
+        token = auth.create_auth_token(92, 'hash')['token']
         self.client.set_cookie('auth_token', token)
         self.token = db.session.get(AuthToken, token)
 

@@ -5,7 +5,7 @@ from collections import defaultdict
 from hashlib import sha256
 from math import ceil
 from . import db
-from .models import TempToken, AuthToken
+from .models import TempToken, AuthToken, WalkingBus
 import jwt
 import os
 import qrcode
@@ -104,14 +104,13 @@ def token_usable(record):
     return record and record.is_active and valid_until(record) > datetime.now()
 
 
-def create_auth_token(walking_bus_id, walking_bus_name, bus_password_hash, client_info=None, existing_token_identifier=None, *, commit=True):
+def create_auth_token(walking_bus_id, bus_password_hash, client_info=None, existing_token_identifier=None, *, commit=True):
     token_identifier = existing_token_identifier or secrets.token_hex(32)
     current_time = get_current_time()
     exp_time = current_time + TOKEN_LIFETIME
     token_payload = {
         'exp': exp_time,
         'walking_bus_id': walking_bus_id,
-        'walking_bus_name': walking_bus_name,
         'bus_password_hash': bus_password_hash,
         'token_identifier': token_identifier,
         'created_at': current_time.isoformat(),
@@ -185,7 +184,6 @@ def renew_auth_token(old_token, verified_payload):
     # Create new token with extended expiration and same token_identifier
     auth_result = create_auth_token(
         verified_payload['walking_bus_id'],
-        verified_payload['walking_bus_name'],
         verified_payload['bus_password_hash'],
         client_info=old_token_record.client_info if old_token_record else None,
         existing_token_identifier=verified_payload['token_identifier'], commit=False
@@ -269,7 +267,6 @@ def require_auth(f):
             session.update({
                 'auth_token': token,
                 'walking_bus_id': walking_bus_id,
-                'walking_bus_name': payload.get('walking_bus_name'),
                 'bus_password_hash': payload.get('bus_password_hash'),
                 'token_identifier': token_identifier
             })
@@ -337,7 +334,7 @@ def generate_temp_token():
         id=token,
         expiry=expiry_time,
         walking_bus_id=session['walking_bus_id'],
-        walking_bus_name=session['walking_bus_name'],
+        walking_bus_name=db.session.get(WalkingBus, session['walking_bus_id']).name,
         bus_password_hash=session['bus_password_hash'],
         created_by=session['walking_bus_id']
     )

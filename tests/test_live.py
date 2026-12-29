@@ -50,7 +50,7 @@ class LiveTests(unittest.TestCase):
         ctx = self.app.app_context()
         ctx.push()
         self.addCleanup(ctx.pop)
-        self.token = auth.create_auth_token(73, 'Test', auth.get_consistent_hash('pw'))['token']
+        self.token = auth.create_auth_token(73, auth.get_consistent_hash('pw'))['token']
         self.client = self.make_client()
         self.now = datetime.now(TIMEZONE).replace(hour=7, minute=25)
         self.date = self.now.date().isoformat()

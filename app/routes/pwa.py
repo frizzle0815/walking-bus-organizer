@@ -176,7 +176,6 @@ def pwa_login_route(token):
 
             auth_result = create_auth_token(
                 temp_token.walking_bus_id,
-                temp_token.walking_bus_name,
                 temp_token.bus_password_hash,
                 client_info=client_info,
                 existing_token_identifier=temp_token.token_identifier, commit=False
@@ -195,7 +194,6 @@ def pwa_login_route(token):
 
             # Set up session
             session['walking_bus_id'] = temp_token.walking_bus_id
-            session['walking_bus_name'] = temp_token.walking_bus_name
             session['bus_password_hash'] = temp_token.bus_password_hash
             session.permanent = True
 
