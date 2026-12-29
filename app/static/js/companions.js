@@ -3,20 +3,20 @@
     const root = document.getElementById('companions');
     const $ = (selector) => root.querySelector(selector);
     const iconNames = {
-        calendar: 'calendar-days',
-        check: 'check',
-        group: 'users',
-        edit: 'pen',
-        note: 'note-sticky',
-        reset: 'rotate-left',
-        needs: 'user-plus',
-        swap: 'right-left',
-        plus: 'plus',
-        trash: 'trash-can',
-        x: 'xmark',
+        calendar: 'calendar3',
+        check: 'check2',
+        group: 'people',
+        edit: 'pencil',
+        note: 'sticky',
+        reset: 'arrow-counterclockwise',
+        needs: 'person-plus',
+        swap: 'arrow-left-right',
+        plus: 'plus-lg',
+        trash: 'trash3',
+        x: 'x-lg',
         right: 'chevron-right',
     };
-    const icon = (key, extra = '') => `<i aria-hidden="true" class="fas fa-${iconNames[key]} ${extra}"></i>`;
+    const icon = (key, extra = '') => `<i aria-hidden="true" class="bi bi-${iconNames[key]} ${extra}"></i>`;
     const weekdays = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
     const keys = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
     const modes = { weekly: 'Wöchentlich', custom: 'Individuell', spring: 'Springer' };

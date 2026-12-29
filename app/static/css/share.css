@@ -1,5 +1,5 @@
 #share {
-    --line: #dce1e6;
+    --line: var(--route-border);
     --danger: #ac2434;
     max-width: 590px;
     padding: 6px clamp(0px, calc(10vw - 37px), 8px) 20px;
@@ -7,13 +7,11 @@
     font-size: 0.94rem;
 }
 [data-bs-theme='dark'] #share {
-    --line: #45505d;
     --danger: #ffafb8;
 }
 #share [hidden] {
     display: none !important;
 }
-#share .share-card,
 #share dialog {
     color: var(--text-color);
     background: var(--card-bg);
@@ -24,14 +22,11 @@
 }
 #share .share-card {
     margin-bottom: 14px;
-    overflow: hidden;
 }
 #share :is(h1, h2) {
     display: flex;
     align-items: center;
     gap: 9px;
-    background: var(--wb-header);
-    color: white;
     font-size: 1.05rem;
     font-weight: 600;
     padding: 9px 12px;

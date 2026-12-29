@@ -12,20 +12,7 @@
 
     :root { --base-scale: 1; }
 
-    @font-face {
-        font-family: Inter;
-        src: url("../fonts/inter-latin.woff2") format("woff2");
-        font-weight: 100 900;
-        font-display: swap;
-    }
-
-    /* Die Farben gelten nur für die Startseite. */
     html body {
-        --route-bg: #f4f7f9;
-        --route-ink: #172e3b;
-        --route-muted: #526773;
-        --route-border: #dce5eb;
-        --route-subtle: #edf2f6;
         --route-heading: var(--card-bg);
         --route-edge: var(--route-border);
         --route-marker: #343a40;
@@ -33,32 +20,16 @@
         --ready-heading: #b8d9ff;
         --ready-edge: #84b8f5;
         --route-gap: 13px;
-        font-family: Inter, var(--bs-body-font-family);
-        background-color: var(--route-bg);
     }
 
     [data-bs-theme="dark"] body {
-        --route-bg: #121e2a;
-        --route-ink: #eef5fb;
-        --route-muted: #b0c1ce;
-        --route-border: #374958;
-        --route-subtle: #2b3c4d;
         --route-marker: #d3d9df;
         --route-line: #828e9b;
         --ready-heading: #22528c;
         --ready-edge: #579cee;
     }
 
-    body > .container { padding-inline: 10px; }
     .content-container { max-width: 600px; }
-    body .app-bar {
-        padding-block: 3px;
-        background: var(--card-bg);
-        color: var(--route-ink);
-        border-color: var(--route-border);
-        font-size: .9rem;
-    }
-    body .app-bar .navbar-brand { font-size: 1.125rem; font-weight: 735; letter-spacing: -.035em; }
     .app-bar .navbar-brand { margin-right: auto; }
     .app-bar .menu-trigger { margin-left: 10px; }
     .app-bar .app-status {
@@ -94,7 +65,7 @@
     .station-card {
         border-radius: 14px;
         margin-bottom: var(--route-gap);
-        box-shadow: 0 1px 2px #1a365411, 0 3px 8px #1a365407;
+        box-shadow: var(--wb-card-shadow);
     }
     #stations .station-card {
         color: var(--route-ink);
@@ -342,8 +313,9 @@
     #calendarModal .modal-content {
         margin: min(12vh, 85px) auto 16px;
         max-width: 420px;
-        border: 0;
-        border-radius: 12px;
+        border: 1px solid var(--route-border);
+        background: var(--card-bg);
+        border-radius: 14px;
         overflow: hidden;
         box-shadow: 0 10px 32px rgb(0 0 0 / 20%);
     }
@@ -353,13 +325,13 @@
         gap: 12px;
         align-items: center;
         padding: 10px 8px 10px 16px;
-        color: white;
-        background: var(--wb-header);
         overflow-wrap: anywhere;
     }
 
+    #calendar-name { font-size: 1.05rem; font-weight: 720; }
+    #calendar-range { font-weight: 500; color: var(--route-muted); }
     .calendar-title .close {
-        color: white;
+        color: inherit;
         font-size: 26px;
         background: none;
         border: 0;
@@ -622,7 +594,6 @@
     .week-container .calendar-day .day-state { font-size: .85em; }
 
     @media (max-width: 380px) {
-        body > .container { padding-inline: 7px; }
         .compact-view .participant-name .traffic-light { margin-right: 2px; }
         .compact-view .participant-item { padding-left: 2px; }
         .compact-view .status-button { width: 2.4em; }

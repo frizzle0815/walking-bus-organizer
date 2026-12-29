@@ -34,7 +34,10 @@ document.addEventListener('DOMContentLoaded', () => {
         month.className = 'month-container';
         const header = document.createElement('div');
         header.className = 'month-header';
-        header.textContent = monthFormat.format(firstDay);
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-calendar3';
+        icon.setAttribute('aria-hidden', 'true');
+        header.append(icon, monthFormat.format(firstDay));
         const grid = document.createElement('div');
         grid.className = 'calendar-grid';
         month.append(header, grid);

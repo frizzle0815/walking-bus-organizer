@@ -1,5 +1,5 @@
 #reminders {
-    --line: #dce1e6;
+    --line: var(--route-border);
     --pale: #e1eeff;
     --danger: #ac2434;
     display: flex;
@@ -11,7 +11,6 @@
     overflow-wrap: anywhere;
 }
 [data-bs-theme='dark'] #reminders {
-    --line: #45505d;
     --pale: #153861;
     --danger: #ffafb8;
 }
@@ -59,14 +58,8 @@
 }
 #reminders .reminder-station {
     margin: 0 0 13px;
-    border-radius: 9px;
-    overflow: hidden;
-    background: var(--card-bg);
-    box-shadow: 0 3px 8px #0001, 0 0 0 1px var(--line);
 }
 #reminders .reminder-station h2, #reminders dialog h2 {
-    color: white;
-    background: var(--wb-header);
     padding: 9px 11px;
     font-size: 1.05rem;
     min-height: 44px;

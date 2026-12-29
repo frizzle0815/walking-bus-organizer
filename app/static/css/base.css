@@ -1,6 +1,13 @@
 /* PWACompat zeichnet damit den App-Namen auf das iOS-Startbild. */
 link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; }
 
+    @font-face {
+        font-family: Inter;
+        src: url("../fonts/inter-latin.woff2") format("woff2");
+        font-weight: 100 900;
+        font-display: swap;
+    }
+
     body {
         padding-top: 40px;
     }
@@ -50,34 +57,45 @@ link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; 
     }
 
     :root {
+        --route-bg: #f4f7f9;
+        --route-ink: #172e3b;
+        --route-muted: #526773;
+        --route-border: #dce5eb;
+        --route-subtle: #edf2f6;
+        --wb-card-shadow: 0 1px 2px #1a365411, 0 3px 8px #1a365407;
         --bg-color: #ffffff;
-        --text-color: #212529;
+        --text-color: var(--route-ink);
         --card-bg: #ffffff;
         --card-text: #ffffff;
         --participants-bg: #ffffff;
         --nav-bg: #f8f9fa;
         --wb-header: #414141;
-        --wb-badge: #f8f9fa;
-        --wb-badge-text: #212529;
+        --wb-badge: var(--route-subtle);
+        --wb-badge-text: var(--route-ink);
         --wb-green: #b6edc4;
         --wb-green-text: #105635;
         --wb-red: #ffc5cc;
-        --wb-gray: #e8ebef;
+        --wb-gray: var(--route-subtle);
         --wb-blue: #1262d6;
         --wb-focus: #02778e;
-        --wb-muted: #505d6b;
+        --wb-muted: var(--route-muted);
         --wb-cover: #6440a2;
         --wb-cover-bg: #f2ecff;
     }
 
     [data-bs-theme="dark"] {
+        --route-bg: #121e2a;
+        --route-ink: #eef5fb;
+        --route-muted: #b0c1ce;
+        --route-border: #374958;
+        --route-subtle: #2b3c4d;
         --bg-color: #10161e;
-        --text-color: #f8fafc;
+        --text-color: var(--route-ink);
         --card-bg: #1c2632;
         --participants-bg: var(--card-bg);
         --nav-bg: var(--card-bg);
         --wb-header: #303e4f;
-        --wb-badge: #17212d;
+        --wb-badge: var(--route-subtle);
         --wb-badge-text: var(--text-color);
         --wb-green: #00633d;
         --wb-green-text: #d3ffe2;
@@ -85,10 +103,10 @@ link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; 
         --wb-red: #992438;
         --wb-green-accent: #79ffb2;
         --wb-red-accent: #ffafb2;
-        --wb-gray: #354251;
+        --wb-gray: var(--route-subtle);
         --wb-blue: #86c3ff;
         --wb-focus: #62e1f3;
-        --wb-muted: #ced9e6;
+        --wb-muted: var(--route-muted);
         --wb-cover: #e1cfff;
         --wb-cover-bg: #473260;
         --bs-body-bg: var(--bg-color);
@@ -96,7 +114,8 @@ link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; 
     }
 
     body {
-        background-color: var(--bg-color);
+        font-family: Inter, var(--bs-body-font-family);
+        background-color: var(--route-bg);
         color: var(--text-color);
         transition: background-color 0.3s ease, color 0.3s ease;
     }
@@ -140,18 +159,51 @@ link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; 
 }
 .notification-indicator:not(.disabled) .bell-slash { display: none; }
 
+/* Gemeinsame Karten und Dialogköpfe der mobilen Ansichten */
+body > .container { padding-inline: 10px; }
+@media (max-width: 380px) {
+    body > .container { padding-inline: 7px; }
+}
+:is(#roster .box, #companions .rosterCard, .month-container, #reminders .reminder-station, #share .share-card) {
+    background: var(--card-bg);
+    border: 1px solid var(--route-border);
+    border-radius: 14px;
+    box-shadow: var(--wb-card-shadow);
+    overflow: hidden;
+}
+:is(#roster .bar, #companions .bar, #companions .title, #reminders .reminder-station h2, #reminders dialog h2, #share h1, #share h2,
+    #guide header, #reasonModal .modal-header, .calendar-title, .month-header) {
+    background: var(--card-bg);
+    color: var(--route-ink);
+    border-bottom: 1px solid var(--route-border);
+    font-weight: 720;
+    letter-spacing: -.025em;
+}
+:is(.tabs, .bar, .calendar-title, .month-header, #share h1, #share h2, #reminders h2, #reasonModal .modal-header) > .bi {
+    flex: none;
+    color: var(--route-muted);
+    font-size: 1.08em;
+}
+:is(#roster, #companions, #share, #reminders, #reasonModal, .calendar-title, .month-header) .bi {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
 /* Kopfzeile und Seitenmenü */
 .app-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px;
-    background: var(--nav-bg);
-    color: var(--text-color);
-    border-bottom: 1px solid var(--bs-border-color);
+    padding: 3px 12px;
+    background: var(--card-bg);
+    color: var(--route-ink);
+    border-bottom: 1px solid var(--route-border);
+    font-size: .9rem;
 }
 
-.app-bar .navbar-brand { font-size: 1.2rem; }
+.app-bar .navbar-brand { font-size: 1.125rem; font-weight: 735; letter-spacing: -.035em; }
 .app-bar a { color: inherit; text-decoration: none; }
 
 .menu-trigger, #app-menu button {

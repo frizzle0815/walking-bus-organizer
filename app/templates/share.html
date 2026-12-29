@@ -7,13 +7,13 @@
 {% block content %}
 <main id="share" class="mx-auto">
     <section class="share-card">
-        <h1><i class="fas fa-link" aria-hidden="true"></i> Login-Link generieren</h1>
+        <h1><i class="bi bi-link-45deg" aria-hidden="true"></i> Login-Link generieren</h1>
         <div class="content">
             <p>Mit einem Link haben neue Benutzer
                 <strong>{{ login_link_validity_minutes }} {{ 'Minute' if login_link_validity_minutes == 1 else 'Minuten' }}</strong>
                 Zeit sich in die App einzuloggen ohne ein Passwort verwenden zu müssen.</p>
             <button type="button" class="primary" id="generateBtn" disabled>
-                <i class="fas fa-plus" aria-hidden="true"></i> Neuen Link erstellen
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> Neuen Link erstellen
             </button>
             <p id="limit" class="hint" hidden>Alle Links sind belegt. Warte, bis ein Link abläuft, oder deaktiviere einen bestehenden Link.</p>
         </div>
@@ -23,7 +23,7 @@
         <button type="button" data-action="refresh">Erneut laden</button>
     </div>
     <section class="share-card">
-        <h2><i class="fas fa-clock" aria-hidden="true"></i> Aktive Links
+        <h2><i class="bi bi-clock" aria-hidden="true"></i> Aktive Links
             <span id="counter" hidden></span>
         </h2>
         <p id="empty" class="content hint" role="status">Links werden geladen …</p>
@@ -36,21 +36,21 @@
                     <time></time>
                     <p class="hint created"></p>
                     <button class="revoke" type="button" data-action="revoke">
-                        <i class="fas fa-trash-can" aria-hidden="true"></i> Deaktivieren
+                        <i class="bi bi-trash3" aria-hidden="true"></i> Deaktivieren
                     </button>
                 </div>
                 <button class="qr" type="button" data-action="qr" aria-label="QR-Code vergrößern">
                     <img alt="QR-Code für den Login-Link">
-                    <i class="fas fa-expand" aria-hidden="true"></i>
+                    <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
                 </button>
             </div>
             <div class="preview"></div>
             <div class="buttons">
                 <button class="primary" type="button" data-action="message">
-                    <i class="fas fa-copy" aria-hidden="true"></i> Nachricht kopieren
+                    <i class="bi bi-copy" aria-hidden="true"></i> Nachricht kopieren
                 </button>
                 <button class="secondary" type="button" data-action="url" aria-label="Nur Link kopieren">
-                    <i class="fas fa-link" aria-hidden="true"></i> Nur Link
+                    <i class="bi bi-link-45deg" aria-hidden="true"></i> Nur Link
                 </button>
             </div>
         </article>

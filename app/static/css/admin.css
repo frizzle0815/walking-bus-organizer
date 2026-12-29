@@ -5,7 +5,7 @@
     --grey: var(--wb-gray);
     --mint: var(--wb-green);
     --blue: var(--wb-blue);
-    --line: #dce1e6;
+    --line: var(--route-border);
     --pale: #e1eeff;
     --border: #b2e4c4;
     --danger: #bf2840;
@@ -15,7 +15,6 @@
     line-height: 1.35;
 }
 [data-bs-theme='dark'] #roster {
-    --line: #45505d;
     --pale: #153861;
     --border: var(--wb-green-border);
     --danger: #ff99a7;
@@ -129,16 +128,8 @@
 
 #roster .box {
     margin: 14px 0;
-    background: var(--paper);
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow:
-        0 3px 8px #0001,
-        0 0 0 1px var(--line);
 }
 #roster .bar {
-    background: var(--wb-header);
-    color: #fff;
     font-size: 1rem;
     min-height: 45px;
     padding: 8px 11px;
@@ -318,9 +309,6 @@ html:has(#roster dialog[open]) {
     flex-shrink: 0;
     padding-block: 4px;
     padding-right: 3px;
-}
-#roster form .tool {
-    color: white;
 }
 #roster .content {
     padding: 15px;

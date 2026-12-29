@@ -3,7 +3,7 @@
     --paper: var(--card-bg);
     --ink: var(--text-color);
     --muted: var(--wb-muted);
-    --line: #dce1e6;
+    --line: var(--route-border);
     --grey: var(--wb-gray);
     --blue: var(--wb-blue);
     --pale: #e1eeff;
@@ -20,7 +20,6 @@
 }
 [data-bs-theme='dark'] #companions {
     color-scheme: dark;
-    --line: #45505d;
     --pale: #153861;
     --sky: #355884;
     --border: var(--wb-green-border);
@@ -120,16 +119,8 @@
 #companions .tabs [aria-pressed='true'] i {
     color: var(--blue);
 }
-#companions .rosterCard {
-    background: var(--paper);
-    border-radius: 8px;
-    box-shadow: 0 4px 6px #0000001a;
-    overflow: hidden;
-}
 #companions :is(.bar, .title) {
-    background: var(--wb-header);
-    color: white;
-    font-size: clamp(1rem, 4.6vw, 1.2rem);
+    font-size: clamp(.9rem, 4vw, 1.05rem);
     font-weight: 600;
     min-height: 45px;
     padding: 8px 12px;

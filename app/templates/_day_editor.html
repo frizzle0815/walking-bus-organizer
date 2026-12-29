@@ -2,17 +2,17 @@
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <i class="fas fa-calendar-days" aria-hidden="true"></i>
+                <i class="bi bi-calendar3" aria-hidden="true"></i>
                 <h2 id="modalTitle"></h2>
                 <button type="button" data-bs-dismiss="modal" aria-label="Schließen">
-                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </div>
             {% if roster_editor %}
             <div class="switch" id="dayTabs" role="group" aria-label="Tag bearbeiten">
                 <button type="button" aria-controls="dutyBody" id="dutyTab">Begleiter</button>
                 <button type="button" aria-controls="busBody" id="busTab">
-                    <i class="fas fa-note-sticky" aria-hidden="true" hidden></i>Bus &amp; Notiz
+                    <i class="bi bi-sticky" aria-hidden="true" hidden></i>Bus &amp; Notiz
                 </button>
             </div>
             <div class="modal-body" id="dutyBody" hidden>
@@ -22,14 +22,14 @@
                 <div id="dutyError" role="alert"></div>
             </div>
             <div class="modal-footer" id="dutyFooter" hidden>
-                <button id="restore" type="button"><i class="fas fa-rotate-left" aria-hidden="true"></i>Regelplan wiederherstellen</button>
+                <button id="restore" type="button"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Regelplan wiederherstellen</button>
                 <button type="button" data-bs-dismiss="modal">Abbrechen</button>
                 <button type="button" class="primary" id="saveDuty">Speichern</button>
             </div>
             {% endif %}
             <div class="modal-body" id="busBody">
                 <div id="dayStatus">
-                    <i class="fas fa-bus-simple" aria-hidden="true"></i>
+                    <i class="bi bi-bus-front" aria-hidden="true"></i>
                     <div>
                         <strong id="statusText"></strong>
                         <div id="currentReason"></div>
@@ -40,7 +40,7 @@
                     <button type="button" id="changeStatus">
                         <i class="fas" aria-hidden="true"></i>
                         <span></span>
-                        <i class="fas fa-chevron-right ms-auto" aria-hidden="true"></i>
+                        <i class="bi bi-chevron-right ms-auto" aria-hidden="true"></i>
                     </button>
                     <div class="field-title">
                         <label for="noteInput">Notiz für alle</label>
@@ -49,7 +49,7 @@
                     <textarea id="noteInput" rows="3" maxlength="200"
                               placeholder="Was sollen die Familien wissen?"></textarea>
                     <button type="button" id="removeNote">
-                        <i class="fas fa-trash-can" aria-hidden="true"></i> Notiz löschen
+                        <i class="bi bi-trash3" aria-hidden="true"></i> Notiz löschen
                     </button>
                 </div>
 

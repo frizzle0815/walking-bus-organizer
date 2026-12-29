@@ -7,9 +7,9 @@
 {% block content %}
 <main id="roster" class="mx-auto" aria-busy="true">
     <nav class="tabs" aria-label="Verwaltung">
-        <button data-act="tab" data-id="0" aria-pressed="true"><i class="fas fa-users" aria-hidden="true"></i>Teilnehmer</button>
-        <button data-act="tab" data-id="1" aria-pressed="false"><i class="fas fa-bus" aria-hidden="true"></i>Stationen</button>
-        <button data-act="tab" data-id="2" aria-pressed="false"><i class="fas fa-calendar-days" aria-hidden="true"></i>Fahrplan</button>
+        <button data-act="tab" data-id="0" aria-pressed="true"><i class="bi bi-people" aria-hidden="true"></i>Teilnehmer</button>
+        <button data-act="tab" data-id="1" aria-pressed="false"><i class="bi bi-bus-front" aria-hidden="true"></i>Stationen</button>
+        <button data-act="tab" data-id="2" aria-pressed="false"><i class="bi bi-calendar3" aria-hidden="true"></i>Fahrplan</button>
     </nav>
     <div id="rosterError" class="note" role="alert" hidden>
         <span></span>
@@ -20,7 +20,7 @@
     </section>
     <template id="scheduleTemplate">
         <section class="box">
-            <h2 class="bar flex"><i class="fas fa-calendar-days" aria-hidden="true"></i>Fahrplan</h2>
+            <h2 class="bar flex"><i class="bi bi-calendar3" aria-hidden="true"></i>Fahrplan</h2>
             <div class="timeLabels"><span>Fahrtag</span><span>Start</span><span>Ende</span></div>
         </section>
         <p class="sm">Die ausgewählten Tage erscheinen in der Teilnehmerliste.</p>

@@ -104,9 +104,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let busy = false;
     let choice = new Set();
 
-    function showStatus(title, message, icon = 'fa-bell-slash', canRetry = false) {
-        status.classList.toggle('active', icon === 'fa-bell');
-        find('h1 i').className = 'fas ' + icon;
+    function showStatus(title, message, icon = 'bi bi-bell-slash', canRetry = false) {
+        status.classList.toggle('active', icon === 'bi bi-bell');
+        find('h1 i').className = icon;
         find('h1 span').textContent = title;
         find('#reminderStatus p').textContent = message;
         find('#reminderStatus p').hidden = !message;
@@ -129,14 +129,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const path = ios ? 'Einstellungen → Mitteilungen → WalkBus' :
                 android ? 'Einstellungen → Apps → WalkBus → Benachrichtigungen' : 'den Browsereinstellungen';
             showStatus('Mitteilungen sind blockiert', 'Erlaube Mitteilungen unter ' + path + '.',
-                'fa-bell-slash', true);
+                'bi bi-bell-slash', true);
         } else if (emptySubscription && manager.withoutStation.length) {
             showStatus('Erinnerungen pausiert', '');
         } else if (emptySubscription) {
             showStatus('Keine Auswahl mehr verfügbar', 'Wähle die Kinder erneut aus oder schalte die Erinnerungen aus.');
         } else if (active) {
             showStatus('Erinnerungen aktiv', (changed ? 'Bisher aktiv für ' : 'Auf diesem Gerät für ') +
-                names() + '.', 'fa-bell');
+                names() + '.', 'bi bi-bell');
         } else if (paused && manager.ids.size) {
             showStatus('Erinnerungen pausiert', 'Deine Auswahl ist gespeichert. Aktiviere sie auf diesem Gerät erneut.');
         } else {
@@ -153,7 +153,7 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const child of children) {
             const selected = choice.has(Number(child.value));
             child.setAttribute('aria-pressed', String(selected));
-            child.querySelector('i').className = selected ? 'fas fa-bell' : 'fas fa-bell-slash';
+            child.querySelector('i').className = selected ? 'bi bi-bell' : 'bi bi-bell-slash';
             child.disabled = busy;
         }
         for (const station of selection.querySelectorAll('.reminder-station')) {
@@ -182,7 +182,7 @@ document.addEventListener('DOMContentLoaded', () => {
         androidTip.hidden = !android;
         errorText.hidden = actions.hidden = selection.hidden = true;
         testArea.hidden = help.hidden = true;
-        showStatus('Erinnerungen werden geladen …', '', 'fa-spinner fa-spin');
+        showStatus('Erinnerungen werden geladen …', '', 'fas fa-spinner fa-spin');
         try {
             await window.PWAManager.check();
             if (!window.PWAManager.isInstalled()) {
@@ -203,7 +203,7 @@ document.addEventListener('DOMContentLoaded', () => {
             choice = new Set(manager.ids);
         } catch (error) {
             console.error('Erinnerungen konnten nicht geladen werden', error);
-            showStatus('Laden fehlgeschlagen', 'Prüfe deine Verbindung und versuche es erneut.', 'fa-circle-exclamation', true);
+            showStatus('Laden fehlgeschlagen', 'Prüfe deine Verbindung und versuche es erneut.', 'bi bi-exclamation-circle', true);
             return;
         } finally {
             busy = false;

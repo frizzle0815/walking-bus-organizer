@@ -45,7 +45,7 @@ test('Dienstplan trennt Absage, Ferien und offene Dienste und zeigt Notizen nur 
     assert.equal((html.match(/data-action="date"/g) || []).length, 10);
     const cells = html.split('<button type="button" data-action="date"');
     assert.match(cells[1], /day cancelled/);
-    assert.match(cells[1], /fa-note-sticky.*fa-pen/);
+    assert.match(cells[1], /bi-sticky.*bi-pencil/);
     assert.match(cells[2], /day off/);
     assert.match(cells[3], /day open/);
 });

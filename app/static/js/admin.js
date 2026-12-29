@@ -9,20 +9,20 @@
     const full = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
     const day = full.map((label) => label.slice(0, 2));
     const icons = {
-        user: 'user',
-        bus: 'bus',
-        group: 'users',
-        edit: 'pen',
+        user: 'person',
+        bus: 'bus-front',
+        group: 'people',
+        edit: 'pencil',
         clock: 'clock',
-        plus: 'plus',
-        trash: 'trash-can',
-        x: 'xmark',
+        plus: 'plus-lg',
+        trash: 'trash3',
+        x: 'x-lg',
         grip: 'grip-vertical',
         up: 'chevron-up',
         arrow: 'chevron-down',
-        sort: 'arrow-down-up-across-line',
+        sort: 'arrow-down-up',
     };
-    const icon = (key) => `<i class="fas fa-${icons[key]}" aria-hidden="true"></i>`;
+    const icon = (key) => `<i class="bi bi-${icons[key]}" aria-hidden="true"></i>`;
     const esc = (value) =>
         String(value)
             .replaceAll('&', '&amp;')

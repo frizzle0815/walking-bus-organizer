@@ -12,20 +12,16 @@
 
 .month-container {
     margin-bottom: 20px;
-    background: var(--card-bg);
-    color: var(--text-color);
-    border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    width: 95%; /* Reduced from 98vw */
     margin-left: auto;
     margin-right: auto;
 }
 
 .month-header {
-    background: var(--wb-header);
-    color: white;
     padding: 10px;
-    border-radius: 8px 8px 0 0;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
     text-align: center;
 }
 

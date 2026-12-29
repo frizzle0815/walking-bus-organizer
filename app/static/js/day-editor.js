@@ -55,8 +55,8 @@ function createDayEditor(updateDay) {
         document.getElementById('statusText').textContent = busStatusText(day);
         document.getElementById('currentReason').textContent = day.reason || '';
         changeStatus.querySelector('span').textContent = action;
-        changeStatus.querySelector('i').className = 'fas ' + (manual ? 'fa-rotate-left' :
-            day.is_active ? 'fa-circle-xmark' : 'fa-circle-check');
+        changeStatus.querySelector('i').className = 'bi ' + (manual ? 'bi-arrow-counterclockwise' :
+            day.is_active ? 'bi-x-circle' : 'bi-check-circle');
         changeStatus.classList.toggle('danger-text', day.is_active && !manual);
         toggle.textContent = action;
         toggle.classList.toggle('danger', day.is_active);

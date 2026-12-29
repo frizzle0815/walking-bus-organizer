@@ -1,6 +1,6 @@
 /* Tagesdialog im Stil des Dienstplans */
 #reasonModal {
-    --line: #dce1e6;
+    --line: var(--route-border);
     --danger: #b13042;
     --bs-modal-width: 460px;
     --bs-modal-border-width: 0;
@@ -8,7 +8,6 @@
 }
 
 [data-bs-theme="dark"] #reasonModal {
-    --line: #45505d;
     --danger: var(--wb-red-accent);
 }
 
@@ -37,8 +36,6 @@
 #reasonModal button:disabled:not([aria-busy]) { opacity: .65; }
 #reasonModal :focus-visible { outline: 2px solid var(--wb-focus); outline-offset: 1px; }
 #reasonModal .modal-header {
-    background: var(--wb-header);
-    color: white;
     padding: 4px 5px 4px 16px;
     gap: 10px;
     border: 0;
@@ -71,7 +68,7 @@
     min-height: 50px;
     color: var(--wb-blue);
 }
-#changeStatus .fa-chevron-right { font-size: .76rem; }
+#changeStatus .bi-chevron-right { font-size: .76rem; }
 #reasonModal #changeStatus.danger-text, #reasonModal #removeNote, #saveError { color: var(--danger); }
 #reasonModal #removeNote { margin-bottom: -8px; font-size: .86rem; }
 #reasonModal .field-title {

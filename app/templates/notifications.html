@@ -32,7 +32,7 @@
         {% for station in stations if station.participants %}
         <section class="reminder-station">
             <h2>
-                <i class="fas fa-bus" aria-hidden="true"></i>
+                <i class="bi bi-bus-front" aria-hidden="true"></i>
                 <span>{{ station.name }}</span>
                 <strong><span class="count">0</span> / {{ station.participants|length }}</strong>
             </h2>
@@ -40,7 +40,7 @@
                 {% for participant in station.participants %}
                 <button type="button" class="child" aria-pressed="false" value="{{ participant.id }}">
                     <span>{{ participant.name }}</span>
-                    <i class="fas fa-bell-slash" aria-hidden="true"></i>
+                    <i class="bi bi-bell-slash" aria-hidden="true"></i>
                 </button>
                 {% endfor %}
             </div>
@@ -52,7 +52,7 @@
 
     <section id="testArea" hidden>
         <button type="button" class="btn btn-outline-primary w-100" id="testNotification">
-            <i class="fas fa-bell me-1" aria-hidden="true"></i> Testnachricht senden
+            <i class="bi bi-bell me-1" aria-hidden="true"></i> Testnachricht senden
         </button>
         <p class="hint" role="status">Der Test startet nach zwei Minuten. Pro ausgewähltem Kind wird eine Nachricht eingeplant.</p>
     </section>
