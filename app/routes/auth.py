@@ -7,7 +7,7 @@ from flask import current_app, jsonify, render_template, request, session, url_f
 
 from ..auth import (
     LOCKOUT_TIME, MAX_ATTEMPTS, SECRET_KEY, TOKEN_VALIDITY_MINUTES, cleanup_expired_auth_tokens,
-    cleanup_expired_tokens, cleanup_old_tokens, create_auth_token, generate_temp_token,
+    cleanup_expired_tokens, cleanup_old_tokens, create_auth_token, current_credentials, generate_temp_token,
     get_active_temp_tokens, get_consistent_hash, get_remaining_lockout_time, is_ip_allowed,
     login_attempts, record_activity, record_attempt, require_auth, token_usable, valid_until,
 )
@@ -42,7 +42,8 @@ def temp_login_route(token):
     if request.headers.get('Accept') == 'application/json':
         temp_token = TempToken.query.get(token)
 
-        if not temp_token or datetime.now() > temp_token.expiry:
+        if (not temp_token or temp_token.is_pwa_token or datetime.now() > temp_token.expiry
+                or not current_credentials(temp_token.walking_bus_id, temp_token.bus_password_hash)):
             return jsonify({
                 "success": False,
                 "error": "Der Login-Link ist ungültig oder abgelaufen."
@@ -204,7 +205,8 @@ def check_auth():
         payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
         token_record = AuthToken.query.get(token)
 
-        if not token_usable(token_record):
+        if not token_usable(token_record) or not current_credentials(
+                payload.get('walking_bus_id'), payload.get('bus_password_hash')):
             return jsonify({"authenticated": False})
 
         return jsonify({
@@ -228,7 +230,8 @@ def validate_token():
         payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
         token_record = AuthToken.query.get(token)
 
-        if not token_usable(token_record):
+        if not token_usable(token_record) or not current_credentials(
+                payload.get('walking_bus_id'), payload.get('bus_password_hash')):
             return jsonify({"success": False})
 
         response = jsonify({

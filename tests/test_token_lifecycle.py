@@ -42,6 +42,24 @@ class TokenLifecycle(unittest.TestCase):
         self.client.set_cookie('auth_token', self.token)
         self.record = db.session.get(AuthToken, self.token)
 
+    def test_password_change_keeps_new_logins(self):
+        old, fresh = self.app.test_client(), self.app.test_client()
+        with patch.dict(os.environ, WALKING_BUSES='42:Linie:alt'):
+            self.assertEqual(old.post('/login', data={'password': 'alt'}).status_code, 200)
+            link = old.get('/api/generate-temp-token').json['url']
+        with patch.dict(os.environ, WALKING_BUSES='42:Linie:neu'):
+            self.assertEqual(fresh.post('/login', data={'password': 'neu'}).status_code, 200)
+            self.assertEqual(old.get('/api/live-state').status_code, 401)
+            self.assertEqual(old.get(link, headers={'Accept': 'application/json'}).status_code, 401)
+            # Auch ein verspätet eingetragenes Token der alten Konfiguration bleibt isoliert.
+            stale = auth.create_auth_token(42, 'Linie', auth.get_consistent_hash('alt'))['token']
+            old.set_cookie('auth_token', stale)
+            self.assertFalse(old.get('/api/check-auth-cookie').json['authenticated'])
+            self.assertFalse(old.post('/api/check-auth-localstorage', json={'token': stale}).json['success'])
+            self.assertEqual(old.get('/api/live-state').status_code, 401)
+            self.assertEqual(fresh.get('/api/live-state').status_code, 200)
+            self.assertTrue(self.record.is_active)
+
     def test_inactivity(self):
         self.record.last_used = datetime.now() - auth.INACTIVITY + timedelta(days=1)
         db.session.commit()

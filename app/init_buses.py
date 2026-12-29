@@ -3,7 +3,7 @@ from os import environ
 from flask import current_app
 from sqlalchemy.exc import IntegrityError
 
-from .models import WalkingBus, db
+from .models import AuthToken, TempToken, WalkingBus, db
 
 
 def init_walking_buses():
@@ -25,8 +25,13 @@ def init_walking_buses():
                 bus_id = int(bus_id)
                 configured_bus_ids.append(bus_id)
                 
-                existing_bus = WalkingBus.query.get(bus_id)
+                existing_bus = WalkingBus.query.filter_by(id=bus_id).with_for_update().first()
                 if existing_bus:
+                    if existing_bus.password != password:
+                        # Einmalig beim Wechsel, in derselben Transaktion wie das neue Passwort.
+                        for token in AuthToken.query.filter_by(walking_bus_id=bus_id, is_active=True):
+                            token.invalidate("Password changed")
+                        TempToken.query.filter_by(walking_bus_id=bus_id).delete()
                     existing_bus.name = name
                     existing_bus.password = password
                 else:

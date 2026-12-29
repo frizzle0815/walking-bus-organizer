@@ -206,19 +206,16 @@ def renew_auth_token(old_token, verified_payload):
     return auth_result
 
 
-def invalidate_all_tokens_for_bus(walking_bus_id, reason="Password changed"):
-    """Invalidate all active tokens for a specific walking bus"""
-    current_time = get_current_time()
-    active_tokens = AuthToken.query.filter_by(
-        walking_bus_id=walking_bus_id,
-        is_active=True
-    ).all()
-    
-    for token in active_tokens:
-        token.invalidated_at = current_time
-        token.invalidate(reason)
-    
-    db.session.commit()
+def current_credentials(bus_id, password_hash):
+    """Prüft auch ältere Cookies und Freigabelinks gegen die aktive Konfiguration."""
+    config = os.environ.get('WALKING_BUSES', '').strip()
+    if not config:
+        return True
+    for entry in config.split(','):
+        parts = entry.split(':')
+        if len(parts) == 3 and parts[0].strip().isdigit() and int(parts[0]) == bus_id:
+            return get_consistent_hash(parts[2]) == password_hash
+    return False
 
 
 def require_auth(f):
@@ -256,37 +253,16 @@ def require_auth(f):
             # Walking bus verification
             walking_bus_id = payload.get('walking_bus_id')
             token_identifier = payload.get('token_identifier')
-            buses_env = os.environ.get('WALKING_BUSES', '').strip()
-            
-            current_app.logger.info(f"[AUTH] Processing walking bus ID: {walking_bus_id}")
+            # Eine verspätete Anfrage darf niemals neu ausgestellte Zugänge sperren.
+            if not current_credentials(walking_bus_id, payload.get('bus_password_hash')):
+                token_record.invalidate("Password changed or bus removed")
+                db.session.commit()
+                return jsonify(error="Password changed", code="PASSWORD_CHANGED", redirect=True), 401
 
-            if buses_env:
-                current_app.logger.debug("[AUTH] Multi-bus mode detected")
-                bus_configs = dict(
-                    (int(b.split(':')[0]), get_consistent_hash(b.split(':')[2]))
-                    for b in buses_env.split(',')
-                    if len(b.split(':')) == 3
-                )
-
-                if walking_bus_id not in bus_configs:
-                    current_app.logger.error(f"[AUTH] Invalid bus ID: {walking_bus_id}")
-                    invalidate_all_tokens_for_bus(walking_bus_id, "Invalid bus ID")
-                    return jsonify({"error": "Invalid bus ID", "redirect": True}), 401
-
-                if payload.get('bus_password_hash') != bus_configs[walking_bus_id]:
-                    current_app.logger.warning("[AUTH] Password hash mismatch detected")
-                    invalidate_all_tokens_for_bus(walking_bus_id, "Password changed")
-                    return jsonify({
-                        "error": "Password changed",
-                        "code": "PASSWORD_CHANGED",
-                        "redirect": True
-                    }), 401
-
-                if token_identifier != token_record.token_identifier:
-                    current_app.logger.warning("[AUTH] Token identifier mismatch")
-                    token_record.invalidate("Token identifier mismatch")
-                    db.session.commit()
-                    return jsonify({"error": "Invalid token", "redirect": True}), 401
+            if token_identifier != token_record.token_identifier:
+                token_record.invalidate("Token identifier mismatch")
+                db.session.commit()
+                return jsonify(error="Invalid token", redirect=True), 401
 
             # Only explicit foreground activity updates last_used.
             current_app.logger.info("[AUTH] Updating session and token information")
