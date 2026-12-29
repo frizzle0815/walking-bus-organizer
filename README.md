@@ -133,7 +133,7 @@ Für Ferien und Feiertage ist **Nordrhein-Westfalen** voreingestellt. Ändere da
 | `LOGIN_LINK_VALIDITY_MINUTES` | Ein Login-Link gilt `60` Minuten. |
 | `AUTH_TOKEN_INACTIVITY_DAYS` | Nach `45` Tagen ohne Nutzung ist eine neue Anmeldung nötig. |
 | `AUTH_TOKEN_RETENTION_DAYS` | Deaktivierte Zugänge werden nach `90` Tagen gelöscht. |
-| `IMAGE_CONTEXT` | Standard ist `latest`. Für eine Testumgebung verwende `ghcr.io/frizzle0815/walking-bus-organizer:develop`. |
+| `IMAGE_CONTEXT` | Ohne Angabe verwendet der Stack die zuletzt veröffentlichte Version (`latest`). |
 
 <details>
 <summary>Optional – Registrierungs-App für interessierte Familien einrichten</summary>
