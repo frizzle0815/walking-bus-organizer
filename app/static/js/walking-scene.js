@@ -296,7 +296,7 @@ globalThis.walkingScene = (() => {
             )
         );
     }
-    function face(i, cold, hat, shades, look = 0, gust = false) {
+    function face(i, { cold, hat, shades, look = 0, gust, waving }) {
         let [shirt, h, accent, skin] = people[i];
         if (i === 5) h = '#d86230';
         let b = '';
@@ -329,14 +329,17 @@ globalThis.walkingScene = (() => {
         else {
             let eyes = '';
             for (let x of [-3, 21]) {
-                if (i === 2 || (i === 5 && look)) eyes += l(`M${x - 6} 4q6-10 12-1`, ink, 3.2);
+                if (!waving && (i === 2 || (i === 5 && look))) eyes += l(`M${x - 6} 4q6-10 12-1`, ink, 3.2);
                 else
                     eyes +=
                         e(x, 1, 7.7, 9, '#fffcf4', ink, 1.7) +
                         e(x + 2, 1 - look * 2, 3.6, 5, '#352932') +
                         dot(x + 3, -1 - look * 2, 1.4, 'white');
             }
-            b += grp('blink', eyes, `animation-delay:-${i * 1.07}s`);
+            // Beim Kichern nur die Augen wechseln. Die Brille bleibt darüber sichtbar.
+            if (waving) {
+                b += grp('eyes-open', eyes) + grp('eyes-closed', l('M-10 4Q-4 -5 3 3 M14 3Q20 -6 28 2', ink, 4));
+            } else b += grp('blink', eyes, `animation-delay:-${i * 1.07}s`);
             if (i === 4)
                 b +=
                     dot(-3, 1, 12, 'none', ink, 2.5) +
@@ -535,7 +538,7 @@ globalThis.walkingScene = (() => {
             headY,
             grp(
                 'nod',
-                face(i, cold, hot && i === 5, hot && (i === 1 || i === 5), look, gust),
+                face(i, { cold, hat: hot && i === 5, shades: hot && (i === 1 || i === 5), look, gust }),
                 climb || glide ? '' : `animation-delay:-${i * 1.3}s`,
             ),
             look ? -19 : i % 2 ? 7 : -5,
@@ -814,12 +817,14 @@ globalThis.walkingScene = (() => {
                 ink,
                 2.5,
             );
-        const head = face(who, current.cold, current.hot && who === 5, false, false);
+        const head = face(who, { cold: current.cold, hat: current.hot && who === 5, waving: true });
+        const duration = 5000;
         const node = document.createElement('span');
         node.className = 'station-visitor';
         node.setAttribute('aria-hidden', 'true');
         node.style.left = 16 + Math.random() * 72 + '%';
-        node.innerHTML = svg(g(-7, 0, head, -7) + grp('hello', hand), '-80 -62 160 91');
+        node.style.setProperty('--visit-duration', duration + 'ms');
+        node.innerHTML = svg(grp('giggle', g(-7, 0, head, -7) + grp('hello', hand)), '-80 -62 160 91');
         visitor = node;
         header.append(node);
         lastPeek = Date.now();
@@ -828,7 +833,10 @@ globalThis.walkingScene = (() => {
         } catch {
             // Die Animation funktioniert auch ohne dauerhaften Speicher.
         }
-        setTimeout(() => node.remove(), 2600);
+        setTimeout(() => {
+            node.remove();
+            if (visitor === node) visitor = null;
+        }, duration + 200);
     }
 
     function stopAnimations() {

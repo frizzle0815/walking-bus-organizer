@@ -12,7 +12,11 @@ function setup(random = Math.random) {
         getElementById: () => host,
         addEventListener(name, fn) { events[name] = fn; },
         createElement() {
-            const node = {style: {}, setAttribute() {}, remove() { this.removed = true; }};
+            const node = {
+                style: {setProperty(key, value) { this[key] = value; }},
+                setAttribute() {},
+                remove() { this.removed = true; }
+            };
             node.classList = {add(value) { node.className += ' ' + value; }};
             return node;
         }
@@ -140,7 +144,12 @@ test('Nur sichtbare Schilder, das Kletterkind hat Vorrang und die Pause bleibt b
     appear();
     assert.equal(shown.length, 1);
     assert.equal(shown[0].top, 200);
-    assert.match(shown[0].node.innerHTML, /class="hello"/);
+    const visitor = shown[0].node;
+    for (const part of ['hello', 'giggle', 'eyes-open', 'eyes-closed']) {
+        assert.ok(visitor.innerHTML.includes(`class="${part}"`));
+    }
+    assert.equal(visitor.style['--visit-duration'], '5000ms');
+    assert.deepEqual([...timers.values()], [5200]);
     scene.climb({append() {}});
     assert.ok(shown[0].node.removed);
     timers.clear();

@@ -407,21 +407,47 @@ body > .container > .content-container {
 .station-visitor svg {
     display: block;
     height: 100%;
-    animation: wb-peek-out 2.4s ease-in-out both;
+    animation: wb-peek-out var(--visit-duration) ease-in-out both;
 }
 .station-visitor .hello {
     transform-origin: 53px 24px;
-    animation: wb-hello .19s ease-in-out .68s 6 alternate;
+    animation: wb-hello var(--visit-duration) ease-in-out both;
+}
+.station-visitor .eyes-open {
+    animation: wb-close-eyes var(--visit-duration) linear both;
+}
+.station-visitor .eyes-closed {
+    animation: wb-squint var(--visit-duration) linear both;
+}
+.station-visitor .giggle {
+    animation: wb-giggle var(--visit-duration) ease-in-out both;
 }
 @keyframes wb-peek-out {
     0%, 100% { transform: translateY(105%); }
-    19% { transform: translateY(23%); }
-    28%, 77% { transform: translateY(0); }
-    85% { transform: translateY(16%); }
+    9% { transform: translateY(23%); }
+    14%, 87% { transform: translateY(0); }
+    92% { transform: translateY(18%); }
 }
+/* Erst winken, dann die Hand vor den Mund führen. */
 @keyframes wb-hello {
-    0% { transform: rotate(-12deg); }
-    100% { transform: rotate(30deg); }
+    0%, 14%, 22%, 30%, 38%, 46% { transform: rotate(-12deg); }
+    18%, 26%, 34%, 42% { transform: rotate(30deg); }
+    51% { transform: translate(-12px, 10px) rotate(-36deg) scale(.9); }
+    56%, 100% { transform: translate(-36px, 5px) rotate(-61deg) scale(.8); }
+}
+@keyframes wb-close-eyes {
+    0%, 55% { opacity: 1; }
+    57%, 100% { opacity: 0; }
+}
+@keyframes wb-squint {
+    0%, 55% { opacity: 0; }
+    57%, 100% { opacity: 1; }
+}
+/* Kopf und Hand wippen beim Kichern gemeinsam in zwei kurzen Schüben. */
+@keyframes wb-giggle {
+    0%, 56%, 62%, 68%, 73%, 79%, 85%, 100% { transform: none; }
+    59%, 76% { transform: translateY(6px) rotate(5deg); }
+    65%, 82% { transform: translateY(5px) rotate(-4deg); }
 }
 @media (prefers-reduced-motion: reduce) {
     .station-visitor { display: none; }
