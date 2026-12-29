@@ -13,7 +13,7 @@ from sqlalchemy import event, text
 
 from app import auth, db, get_current_date, WEEKDAY_MAPPING
 from app.models import (AuthToken, DailyNote, Participant, PushNotificationLog, PushSubscription,
-                        SchoolHoliday, TempToken, WalkingBus, WalkingBusOverride, WalkingBusSchedule,
+                        SchoolHoliday, Station, TempToken, WalkingBus, WalkingBusOverride, WalkingBusSchedule,
                         WeatherCalculation)
 
 
@@ -43,7 +43,9 @@ class PushTests(unittest.TestCase):
             db.session.add(WalkingBus(id=92, name='Default Bus', password='pw'))
             db.session.flush()
             db.session.add(WalkingBusSchedule(walking_bus_id=92, **dict.fromkeys(WEEKDAY_MAPPING.values(), True)))
-            db.session.add_all([Participant(id=i, name='Demo', walking_bus_id=92) for i in [1, 2]])
+            station = Station(id=92, name='Start', walking_bus_id=92)
+            db.session.add_all([Participant(id=i, name='Demo', walking_bus_id=92, station=station)
+                                for i in [1, 2]])
             db.session.commit()
 
     def setUp(self):
@@ -80,6 +82,33 @@ class PushTests(unittest.TestCase):
     def save(self, ids):
         result = self.client.post(self.url, json=dict(subscription=self.device, participantIds=ids))
         self.assertEqual(result.status_code, 200, result.json)
+
+    @patch('app.routes.common.redis_client')
+    def test_station_deletion_pauses_only_affected_reminders(self, redis):
+        from app import scheduler_worker as worker
+        station = Station(name='Zwischenstopp', walking_bus_id=92)
+        person = db.session.get(Participant, 1)
+        person.station = station
+        db.session.commit()
+        self.assertEqual(self.client.delete(f'/api/stations/{station.id}').status_code, 200)
+        self.assertIsNone(person.station_id)
+        try:
+            self.service.prepare_schedule_notifications()
+            self.http.assert_not_called()
+            self.assertEqual(self.client.get(self.url + '?details=1').json['withoutStation'], ['Demo'])
+            self.assertEqual(self.client.post('/api/notifications/test', json={'participantIds': [1]}).status_code, 400)
+            self.save([2])
+            self.assertCountEqual(self.client.get(self.url).json['participantIds'], [1, 2])
+            with patch.object(worker, 'create_app', return_value=self.app):
+                worker.send_test_notifications(92, [1, 2], self.token.token_identifier)
+            self.http.assert_called_once()
+            sent = self.service.prepare_schedule_notifications()['notifications_sent']
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(self.http.call_count, 2)
+        finally:
+            self.assertEqual(self.client.put('/api/participants/1', json={'station_id': 92}).status_code, 200)
+        self.assertFalse(self.client.get(self.url + '?details=1').json['withoutStation'])
+        self.assertEqual(len(self.service.prepare_schedule_notifications()['notifications_sent']), 2)
 
     def test_device_transfer(self):
         self.login()

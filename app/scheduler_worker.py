@@ -281,7 +281,8 @@ def send_test_notifications(walking_bus_id, participant_ids, token_identifier):
             
             # Get participants
             participants = Participant.query.filter(
-                Participant.id.in_(participant_ids),
+                Participant.id.in_(set(participant_ids).intersection(subscription.participant_ids)),
+                Participant.station_id.is_not(None),
                 Participant.walking_bus_id == walking_bus_id
             ).all()
             

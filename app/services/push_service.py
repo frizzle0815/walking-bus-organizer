@@ -238,7 +238,8 @@ class PushService:
             return {'notifications_sent': []}
 
         people = {person.id: person for person in Participant.query.filter(
-            Participant.id.in_(ids), Participant.walking_bus_id == self.walking_bus_id
+            Participant.id.in_(ids), Participant.walking_bus_id == self.walking_bus_id,
+            Participant.station_id.is_not(None)
         )}
         # Match the live view if legacy data contains duplicate entries.
         statuses = {row.participant_id: row.status for row in today(CalendarStatus).filter(

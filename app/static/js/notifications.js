@@ -10,9 +10,10 @@ class NotificationManager {
     }
 
     async loadExistingSubscriptions() {
-        const response = await fetchWithAuth('/api/notifications/subscription');
+        const response = await fetchWithAuth('/api/notifications/subscription?details=1');
         if (!response?.ok) throw new Error('Abonnement nicht verfügbar');
-        const {participantIds, subscription} = await response.json();
+        const {participantIds, subscription, withoutStation = []} = await response.json();
+        this.withoutStation = withoutStation;
         this.saved = subscription;
         this.ids = new Set(participantIds);
         const device = subscription && Notification.permission === 'granted'
@@ -52,6 +53,7 @@ class NotificationManager {
         if (!response?.ok) throw new Error('Abmelden fehlgeschlagen');
         const endpoint = this.saved?.endpoint;
         this.saved = null;
+        this.withoutStation = [];
         this.ids = new Set();
         this.needsRestore = false;
         // Die Löschung auf dem Server gilt auch bei fehlender Geräteregistrierung.
@@ -128,6 +130,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 android ? 'Einstellungen → Apps → WalkBus → Benachrichtigungen' : 'den Browsereinstellungen';
             showStatus('Mitteilungen sind blockiert', 'Erlaube Mitteilungen unter ' + path + '.',
                 'fa-bell-slash', true);
+        } else if (emptySubscription && manager.withoutStation.length) {
+            showStatus('Erinnerungen pausiert', '');
         } else if (emptySubscription) {
             showStatus('Keine Auswahl mehr verfügbar', 'Wähle die Kinder erneut aus oder schalte die Erinnerungen aus.');
         } else if (active) {
@@ -141,6 +145,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 : 'Wähle die Kinder aus und erlaube anschließend Mitteilungen auf diesem Gerät.');
         }
 
+        const hint = find('#withoutStation');
+        hint.hidden = blocked || !manager.withoutStation.length;
+        hint.textContent = hint.hidden ? '' : 'Für ' + manager.withoutStation.join(', ') +
+            ' pausieren die Erinnerungen, bis wieder eine Station zugeordnet ist.';
         selection.hidden = blocked;
         for (const child of children) {
             const selected = choice.has(Number(child.value));

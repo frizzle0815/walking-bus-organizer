@@ -190,9 +190,18 @@ def create_push_subscription():
         if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
             return jsonify(error="Teilnehmer fehlen"), 400
         participant_ids = list(dict.fromkeys(ids))
-        if Participant.query.filter(Participant.walking_bus_id == walking_bus_id,
-                                    Participant.id.in_(participant_ids)).count() != len(participant_ids):
+        # Kinder ohne Station fehlen in der Auswahl. Bestehende Erinnerungen
+        # bleiben bis zur nächsten Zuordnung beim selben Benutzer gespeichert.
+        previous = current.participant_ids if current else []
+        stations = dict(db.session.query(Participant.id, Participant.station_id).filter(
+            Participant.walking_bus_id == walking_bus_id,
+            Participant.id.in_(set(previous).union(participant_ids))
+        ).all())
+        if any(pid not in stations or (stations[pid] is None and pid not in previous)
+               for pid in participant_ids):
             return jsonify(error="Ungültige Teilnehmer"), 400
+        participant_ids.extend(pid for pid in previous
+                               if pid in stations and stations[pid] is None and pid not in participant_ids)
 
     target = device or current
     if not target:
@@ -226,7 +235,15 @@ def get_subscription_details():
     ).order_by(PushSubscription.created_at.desc(), PushSubscription.id.desc()).first()
 
     if subscription:
+        # Der Hintergrundabgleich des Push-Workers braucht keine Namen.
+        paused = []
+        if request.args.get('details') == '1':
+            paused = [name for name, in db.session.query(Participant.name).filter(
+                Participant.walking_bus_id == walking_bus_id, Participant.station_id.is_(None),
+                Participant.id.in_(subscription.participant_ids)
+            )]
         return jsonify({
+            'withoutStation': paused,
             'subscription': {
                 'id': subscription.id,
                 'last_error_code': subscription.last_error_code,
@@ -299,6 +316,7 @@ def test_notification():
     # Validate participants
     participants = Participant.query.filter(
         Participant.id.in_(participant_ids),
+        Participant.station_id.is_not(None),
         Participant.walking_bus_id == walking_bus_id
     ).all()
 
@@ -325,7 +343,7 @@ def test_notification():
     job_data = {
         'type': 'test_notification',
         'walking_bus_id': walking_bus_id,
-        'participant_ids': participant_ids,
+        'participant_ids': [person.id for person in participants],
         'token_identifier': identifier
     }
 
