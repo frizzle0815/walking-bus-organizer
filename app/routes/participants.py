@@ -11,8 +11,8 @@ from ..models import (
     WalkingBusSchedule, db,
 )
 
+from ..services.bus_days import day_status
 from . import bp
-from .calendar import day_status
 from .common import (
     commit_bus_change, get_current_walking_bus_id, lock_roster, publish_change, valid_ids,
 )

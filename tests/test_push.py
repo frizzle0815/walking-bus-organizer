@@ -3,7 +3,7 @@ import os
 import secrets
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time
 from threading import Barrier
 from unittest.mock import Mock, patch
 
@@ -13,7 +13,8 @@ from sqlalchemy import event, text
 
 from app import auth, db, get_current_date, WEEKDAY_MAPPING
 from app.models import (AuthToken, DailyNote, Participant, PushNotificationLog, PushSubscription,
-                        SchoolHoliday, TempToken, WalkingBus, WeatherCalculation)
+                        SchoolHoliday, TempToken, WalkingBus, WalkingBusOverride, WalkingBusSchedule,
+                        WeatherCalculation)
 
 
 class PushTests(unittest.TestCase):
@@ -41,6 +42,7 @@ class PushTests(unittest.TestCase):
             db.create_all()
             db.session.add(WalkingBus(id=92, name='Default Bus', password='pw'))
             db.session.flush()
+            db.session.add(WalkingBusSchedule(walking_bus_id=92, **dict.fromkeys(WEEKDAY_MAPPING.values(), True)))
             db.session.add_all([Participant(id=i, name='Demo', walking_bus_id=92) for i in [1, 2]])
             db.session.commit()
 
@@ -177,8 +179,9 @@ class PushTests(unittest.TestCase):
         self.service.prepare_schedule_notifications()
         self.assertEqual(len(self.service.get_subscriptions()), 1)
 
+    @patch('app.routes.participants.get_current_time', return_value=datetime(2026, 9, 7, 7))
     @patch('app.routes.common.redis_client')
-    def test_extra_day_and_idempotent_action(self, redis):
+    def test_extra_day_and_idempotent_action(self, redis, clock):
         today = get_current_date()
         participant = db.session.get(Participant, 2)
         setattr(participant, WEEKDAY_MAPPING[today.weekday()], False)
@@ -279,6 +282,57 @@ class PushTests(unittest.TestCase):
                 self.assertFalse(log.notification_data['attempted_send'])
         finally:
             db.session.delete(holiday)
+            db.session.commit()
+
+    def test_special_trips_and_cancelled_regular_day(self):
+        self.save([1, 2])
+        plan = WalkingBusSchedule.query.filter_by(walking_bus_id=92).one()
+        plan.saturday = False
+        saturday = datetime(2032, 1, 3).date()
+        monday = saturday + timedelta(days=2)
+        holiday = SchoolHoliday(start_date=monday, end_date=monday, name='Ferien', last_update=monday)
+        extra = WalkingBusOverride(walking_bus_id=92, date=saturday, is_active=True, reason='Fest')
+        trip = WalkingBusOverride(walking_bus_id=92, date=monday, is_active=True, reason='Ferienfahrt')
+        db.session.add(holiday)
+        db.session.commit()
+        try:
+            self.service.prepare_schedule_notifications(saturday)
+            self.http.assert_not_called()
+            db.session.add_all([extra, trip])
+            db.session.commit()
+            for day in [saturday, monday]:
+                sent = self.service.prepare_schedule_notifications(day)['notifications_sent']
+                self.assertEqual(len(sent), 2)
+            db.session.delete(extra)
+            trip.is_active = False
+            db.session.commit()
+            self.service.prepare_schedule_notifications(saturday)
+            self.assertEqual(self.http.call_count, 4)
+            self.assertEqual(len(self.service.prepare_schedule_notifications(monday)['notifications_sent']), 2)
+        finally:
+            plan.saturday = True
+            WalkingBusOverride.query.filter_by(walking_bus_id=92).delete()
+            db.session.delete(holiday)
+            db.session.commit()
+
+    def test_scheduler_checks_saturday_at_configured_time(self):
+        from app import scheduler_worker as worker
+        from app.models import SchedulerJob
+        plan = WalkingBusSchedule.query.filter_by(walking_bus_id=92).one()
+        start = plan.saturday_start
+        plan.saturday, plan.saturday_start = False, time(9, 10)
+        db.session.commit()
+        try:
+            with patch.object(worker, 'scheduler') as jobs:
+                jobs.add_job.return_value.next_run_time = datetime.now()
+                worker.sync_schedules(self.app, {})
+                saturday = [c.kwargs for c in jobs.add_job.call_args_list
+                            if c.kwargs['id'] == 'notify_bus_92_saturday']
+                self.assertEqual(len(saturday), 1)
+                self.assertEqual([saturday[0][k] for k in ('day_of_week','hour','minute')], [5, 8, 15])
+        finally:
+            plan.saturday, plan.saturday_start = True, start
+            SchedulerJob.query.filter_by(walking_bus_id=92).delete()
             db.session.commit()
 
     def test_scheduler_handoff(self):

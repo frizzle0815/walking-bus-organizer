@@ -14,8 +14,8 @@ from ..models import (
     WalkingBusSchedule, db,
 )
 
+from ..services.bus_days import day_status
 from . import bp
-from .calendar import day_status
 from .common import get_current_walking_bus_id
 from .companions import companion_plans, scheduled_companions
 from .stations import get_stations_data

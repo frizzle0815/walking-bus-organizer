@@ -6,6 +6,7 @@ import time
 from pywebpush import webpush, WebPushException
 from requests.exceptions import RequestException
 from ..auth import INACTIVITY
+from .bus_days import day_status
 from .weather_forecast import precipitation_kind
 from sqlalchemy import or_, and_
 from ..models import (
@@ -17,6 +18,7 @@ from ..models import (
     AuthToken,
     WeatherCalculation,
     WalkingBusOverride,
+    WalkingBusSchedule,
     DailyNote,
     SchoolHoliday
 )
@@ -212,16 +214,27 @@ class PushService:
             'requireInteraction': True
         }
 
-    def prepare_schedule_notifications(self):
-        target_date = get_current_date()
+    def prepare_schedule_notifications(self, target_date=None):
+        target_date = target_date or get_current_date()
         weekday = WEEKDAY_MAPPING[target_date.weekday()]
+
+        def today(model):
+            return model.query.filter_by(walking_bus_id=self.walking_bus_id, date=target_date)
+
+        schedule = WalkingBusSchedule.query.filter_by(walking_bus_id=self.walking_bus_id).first()
+        override = today(WalkingBusOverride).first()
+        if not schedule or (not getattr(schedule, weekday) and not override):
+            return {'notifications_sent': []}
+        holiday = SchoolHoliday.query.filter(SchoolHoliday.start_date <= target_date,
+                                             SchoolHoliday.end_date >= target_date).first()
+        active, _, kind = day_status(target_date, schedule, override, holiday)
+        # Manuelle Absagen werden weiterhin als Absage verschickt.
+        if not active and kind not in ('MANUAL_OVERRIDE', 'HOLIDAY'):
+            return {'notifications_sent': []}
         subscriptions = self.get_subscriptions()
         ids = {pid for sub in subscriptions for pid in sub.participant_ids}
         if not ids:
             return {'notifications_sent': []}
-
-        def today(model):
-            return model.query.filter_by(walking_bus_id=self.walking_bus_id, date=target_date)
 
         people = {person.id: person for person in Participant.query.filter(
             Participant.id.in_(ids), Participant.walking_bus_id == self.walking_bus_id
@@ -230,10 +243,7 @@ class PushService:
         statuses = {row.participant_id: row.status for row in today(CalendarStatus).filter(
             CalendarStatus.participant_id.in_(ids)
         ).order_by(CalendarStatus.id.desc())}
-        holiday = SchoolHoliday.query.filter(SchoolHoliday.start_date <= target_date,
-                                             SchoolHoliday.end_date >= target_date).first()
-        if not holiday:
-            override = today(WalkingBusOverride).first()
+        if kind != 'HOLIDAY':
             weather = today(WeatherCalculation).first()
             note = today(DailyNote).first()
 
@@ -249,7 +259,7 @@ class PushService:
                 attending = statuses.get(pid, normal)
                 if not normal and not attending:
                     reason = {'reason': f'Keine Teilnahme am {weekday}'}
-                elif holiday:
+                elif kind == 'HOLIDAY':
                     reason = {'reason': f'Keine Push-Benachrichtigung während {holiday.name}',
                               'holiday_name': holiday.name}
                 else:

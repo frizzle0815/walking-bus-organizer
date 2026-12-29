@@ -1,4 +1,4 @@
-from app import create_app, db, redis_client, WEEKDAY_MAPPING
+from app import create_app, db, get_current_time, redis_client, WEEKDAY_MAPPING
 from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
 from app.services.cleanup_service import cleanup_companion_schedules, cleanup_past_days
 from app.services.push_service import PushService
@@ -142,12 +142,15 @@ def sync_schedules(app, known):
             return
         for schedule in schedules:
             bus_id = schedule.walking_bus_id
-            starts = {day: getattr(schedule, f'{day}_start') if getattr(schedule, day) else None
+            # Auch an freien Tagen zur hinterlegten Zeit auf eine Sonderfahrt prüfen.
+            # Ein gemeinsamer Job verhindert Doppelversand bei aktivierten Ferientagen.
+            starts = {day: (getattr(schedule, f'{day}_start'), getattr(schedule, day))
                       for day in WEEKDAY_MAPPING.values()}
             if known.get(bus_id) == starts:
                 continue
             try:
-                for day, start in starts.items():
+                for number, day in WEEKDAY_MAPPING.items():
+                    start, regular = starts[day]
                     job_id = f'notify_bus_{bus_id}_{day}'
                     if not start:
                         try:
@@ -157,17 +160,19 @@ def sync_schedules(app, known):
                         SchedulerJob.query.filter_by(job_id=job_id).delete()
                         continue
 
-                    reminder = datetime.combine(datetime.today(), start) - timedelta(minutes=55)
+                    ride = datetime.combine(datetime.today(), start)
+                    reminder = ride - timedelta(minutes=55)
+                    send_day = (number + (reminder.date() - ride.date()).days) % 7
                     job = scheduler.add_job(
-                        send_walking_bus_notifications, 'cron', day_of_week=day[:3],
+                        send_walking_bus_notifications, 'cron', day_of_week=send_day,
                         hour=reminder.hour, minute=reminder.minute, args=[bus_id],
                         id=job_id, replace_existing=True
                     )
                     record = SchedulerJob.query.filter_by(job_id=job_id).first()
                     if not record:
-                        record = SchedulerJob(walking_bus_id=bus_id, job_id=job_id,
-                                              job_type='walking_bus_notification')
+                        record = SchedulerJob(walking_bus_id=bus_id, job_id=job_id)
                         db.session.add(record)
+                    record.job_type = 'walking_bus_notification' if regular else 'extra_day_check'
                     record.next_run_time = job.next_run_time
                 db.session.commit()
                 known[bus_id] = starts
@@ -217,7 +222,8 @@ def send_walking_bus_notifications(bus_id):
         try:
             # Release only our own lock, including after a connection loss.
             with redis_client.lock(f"walking_bus_lock_{bus_id}", timeout=300, blocking=False):
-                PushService(bus_id).prepare_schedule_notifications()
+                ride_date = (get_current_time() + timedelta(minutes=55)).date()
+                PushService(bus_id).prepare_schedule_notifications(ride_date)
                 return True
         except Exception:
             logger.exception("Benachrichtigungen für Bus %s fehlgeschlagen", bus_id)
