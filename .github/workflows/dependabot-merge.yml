@@ -24,7 +24,7 @@ jobs:
     steps:
       # Nur das vertrauenswürdige Skript aus dem Standardbranch laden.
       # Keine Dateien aus dem Pull Request ausführen oder Artefakte übernehmen.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
