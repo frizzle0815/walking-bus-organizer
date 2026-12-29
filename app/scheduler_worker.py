@@ -1,4 +1,5 @@
 from app.logging_utils import log_failure
+from app.startup import check_settings
 from app import create_app, db, get_current_time, redis_client, WEEKDAY_MAPPING
 from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
 from app.services.cleanup_service import cleanup_companion_schedules, cleanup_past_days
@@ -322,6 +323,7 @@ def send_test_notifications(walking_bus_id, participant_ids, token_identifier):
 
 
 if __name__ == '__main__':
+    check_settings('scheduler')
     app = create_app()
     scheduler = init_scheduler(app)
     scheduler.start()

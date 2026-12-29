@@ -8,14 +8,14 @@ Von Eltern für Eltern entwickelt, mit Unterstützung von KI.
 
 ## Installation mit Portainer
 
-Für den täglichen Betrieb reicht die Haupt-App. Über die **optionale Registrierungs-App** können neue Familien ihr Interesse am Walking Bus anmelden. Wir selbst nutzen sie derzeit nicht im produktiven Betrieb.
+Für den täglichen Betrieb reicht die Haupt-App. Über die **optionale Registrierungs-App** können neue Familien ihr Interesse am Walking Bus anmelden.
 
 Für eine **Neuinstallation ab Version 2.00** brauchst du Docker, Portainer und eine HTTPS-Adresse mit gültigem Zertifikat. Das Beispiel verwendet eine Synology DiskStation mit Reverse Proxy.
 
 ### 1. Ordner und Adresse vorbereiten
 
 - Lege in der **File Station** unter `/volume1/docker/walking-bus-organizer` die leeren Ordner `postgres`, `redis`, `instance` und `vapid` an. Docker braucht Schreibzugriff. Wenn du einen anderen Speicherort wählst, passe die Pfade im Stack an.
-- Leite deine Adresse, etwa `https://bus.beispiel.de`, im Reverse Proxy an `http://IP-DER-DISKSTATION:8111` weiter. Deaktiviere die Antwortpufferung für `/stream`, damit Änderungen sofort ankommen.
+- Leite deine Adresse, etwa `https://bus.mein-proxy.synology.me`, im Reverse Proxy an `http://IP-DER-DISKSTATION:8111` weiter. Deaktiviere die Antwortpufferung für `/stream`, damit Änderungen sofort ankommen.
 
 ### 2. Stack und Zugangsdaten einrichten
 
@@ -25,19 +25,19 @@ Für eine **Neuinstallation ab Version 2.00** brauchst du Docker, Portainer und 
 # Gemeinsame Einstellungen für Haupt-App und Hintergrundaufgaben
 x-app-environment: &app-environment
   # Zugang
-  SECRET_KEY: ${SECRET_KEY:?Geheimer Schlüssel fehlt}
+  SECRET_KEY: ${SECRET_KEY}
   AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
   AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
 
   # Erinnerungen und Wetter
-  VAPID_EMAIL: ${VAPID_EMAIL:?Kontaktadresse fehlt}
+  VAPID_EMAIL: ${VAPID_EMAIL}
   OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
   WEATHER_LAT: ${WEATHER_LAT:-}
   WEATHER_LON: ${WEATHER_LON:-}
   WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
 
   # Interne Verbindungen
-  DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD:?Datenbankpasswort fehlt}@db:5432/walkingbus
+  DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
   REDIS_URL: redis://redis:6379
 
 services:
@@ -47,8 +47,8 @@ services:
       - "8111:8000"
     environment:
       <<: *app-environment
-      WALKING_BUSES: ${WALKING_BUSES:?Buslinie fehlt}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Verwaltungspasswort fehlt}
+      WALKING_BUSES: ${WALKING_BUSES}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       LOGIN_LINK_VALIDITY_MINUTES: ${LOGIN_LINK_VALIDITY_MINUTES:-60}
     volumes:
       - /volume1/docker/walking-bus-organizer/instance:/app/instance
@@ -84,7 +84,7 @@ services:
     environment:
       POSTGRES_DB: walkingbus
       POSTGRES_USER: walkingbus
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Datenbankpasswort fehlt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - /volume1/docker/walking-bus-organizer/postgres:/var/lib/postgresql/data
     healthcheck:
@@ -106,15 +106,15 @@ services:
     restart: unless-stopped
 ```
 
-Trage unter **Environment variables** diese fünf Werte ein. Verwende für jedes Passwort und den Schlüssel einen eigenen Zufallswert.
+Trage unter **Environment variables** die ersten drei Werte ein. Die letzten beiden brauchst du für Verwaltung und Push-Erinnerungen. Verwende für jedes Passwort und den Schlüssel einen eigenen Zufallswert.
 
 | Variable | Was du einträgst |
 | --- | --- |
 | `WALKING_BUSES` | Zum Beispiel `1:Schulweg:DeinBuspasswort`. Ersetze den Namen und das Passwort. |
 | `SECRET_KEY` | Einen dauerhaften geheimen Schlüssel, z. B. erzeugt mit `openssl rand -hex 32`. |
-| `ADMIN_PASSWORD` | Eigenes Passwort für die Verwaltung unter `/verwaltung`. |
-| `VAPID_EMAIL` | Deine Kontaktadresse für den Push-Dienst, z. B. `bus@beispiel.de`. |
 | `POSTGRES_PASSWORD` | Langes Datenbankpasswort aus Buchstaben und Ziffern, da es Teil einer URL ist. |
+| `ADMIN_PASSWORD` | Passwort für `/verwaltung`. Ohne Passwort bleibt die Verwaltung gesperrt. |
+| `VAPID_EMAIL` | Deine Kontaktadresse für den Push-Dienst, z. B. `bus@beispiel.de`. |
 
 **Mehrere Linien** trennst du mit Kommas, etwa `1:Nord:PasswortA,2:Süd:PasswortB`. Behalte die Nummer jeder Linie bei. Vermeide Kommas und Doppelpunkte in Namen und Passwörtern.
 
@@ -150,7 +150,7 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
       SCHOOL_NAME: ${SCHOOL_NAME}
       SCHOOL_ADDRESS: ${SCHOOL_ADDRESS}
       SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL}
-      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES:?Schulkoordinaten fehlen}
+      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES}
       SCHOOL_RADIUS: ${SCHOOL_RADIUS:-30}
 
       # Kontakt für Impressum und Datenschutz
@@ -176,7 +176,7 @@ Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES
 
 ### 4. Starten und Eltern einladen
 
-1. Klicke auf **Deploy the stack**. Warte, bis alle Container laufen.
+1. Klicke auf **Deploy the stack**. Falls ein Dienst nicht startet, öffne in Portainer **Containers → Logs** für den betroffenen Container. Prüfe bei Datenbankproblemen zuerst `db` und `POSTGRES_PASSWORD`.
 2. Öffne deine HTTPS-Adresse und melde dich mit dem **Buspasswort** aus `WALKING_BUSES` an.
 3. Richte unter **Teilnehmer** zuerst Fahrplan und Stationen ein. Füge dann die Kinder hinzu und trage unter **Begleiter** die Eltern ein.
 4. Erstelle unter **Login-Link** einen Einladungslink und teile ihn nur mit eurer Gruppe. Die Eltern können die App direkt im Browser nutzen oder zum Home-Bildschirm hinzufügen.

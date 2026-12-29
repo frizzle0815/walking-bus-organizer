@@ -9,7 +9,7 @@ def is_admin():
 def check_admin_password(password):
     """Prüft ob gegebenes Passwort korrekt ist"""
     admin_password = os.getenv('ADMIN_PASSWORD')
-    if not admin_password:
+    if not admin_password or not admin_password.strip():
         current_app.logger.warning("ADMIN_PASSWORD Umgebungsvariable nicht gesetzt")
         return False
     return password == admin_password
