@@ -22,34 +22,30 @@ Für eine **Neuinstallation ab Version 2.00** brauchst du Docker, Portainer und 
 Öffne **Stacks → Add stack**, vergib einen Namen und kopiere den Stack in den **Web editor**. Lass die Platzhalter `${…}` stehen.
 
 ```yaml
-# Gemeinsame Einstellungen für Haupt-App und Hintergrundaufgaben
-x-app-environment: &app-environment
-  # Zugang
-  SECRET_KEY: ${SECRET_KEY}
-  AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
-  AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
-
-  # Erinnerungen und Wetter
-  VAPID_EMAIL: ${VAPID_EMAIL}
-  OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
-  WEATHER_LAT: ${WEATHER_LAT:-}
-  WEATHER_LON: ${WEATHER_LON:-}
-  WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
-
-  # Interne Verbindungen
-  DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
-  REDIS_URL: redis://redis:6379
-
 services:
   web:
-    image: &app-image ${IMAGE_CONTEXT:-ghcr.io/frizzle0815/walking-bus-organizer:latest}
+    image: ${IMAGE_CONTEXT:-ghcr.io/frizzle0815/walking-bus-organizer:latest}
     ports:
       - "8111:8000"
     environment:
-      <<: *app-environment
+      # Zugang
       WALKING_BUSES: ${WALKING_BUSES}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY}
+      AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+      AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
       LOGIN_LINK_VALIDITY_MINUTES: ${LOGIN_LINK_VALIDITY_MINUTES:-60}
+
+      # Erinnerungen und Wetter
+      VAPID_EMAIL: ${VAPID_EMAIL}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      WEATHER_LAT: ${WEATHER_LAT:-}
+      WEATHER_LON: ${WEATHER_LON:-}
+      WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
+
+      # Interne Verbindungen
+      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
+      REDIS_URL: redis://redis:6379
     volumes:
       - /volume1/docker/walking-bus-organizer/instance:/app/instance
       - /volume1/docker/walking-bus-organizer/vapid:/app/data
@@ -66,12 +62,28 @@ services:
     restart: unless-stopped
 
   scheduler:
-    image: *app-image
+    image: ${IMAGE_CONTEXT:-ghcr.io/frizzle0815/walking-bus-organizer:latest}
     command: ["python", "-m", "app.scheduler_worker"]
     environment:
-      <<: *app-environment
+      # Zugang
+      SECRET_KEY: ${SECRET_KEY}
+      AUTH_TOKEN_INACTIVITY_DAYS: ${AUTH_TOKEN_INACTIVITY_DAYS:-45}
+      AUTH_TOKEN_RETENTION_DAYS: ${AUTH_TOKEN_RETENTION_DAYS:-90}
+
+      # Ferien und Feiertage
       HOLIDAY_COUNTRY: ${HOLIDAY_COUNTRY:-DE}
       HOLIDAY_SUBDIVISION: ${HOLIDAY_SUBDIVISION:-NW}
+
+      # Erinnerungen und Wetter
+      VAPID_EMAIL: ${VAPID_EMAIL}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      WEATHER_LAT: ${WEATHER_LAT:-}
+      WEATHER_LON: ${WEATHER_LON:-}
+      WEATHER_UPDATE_INTERVAL_MINUTES: ${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
+
+      # Interne Verbindungen
+      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
+      REDIS_URL: redis://redis:6379
     volumes:
       - /volume1/docker/walking-bus-organizer/vapid:/app/data
     depends_on:
@@ -142,7 +154,7 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
 
 ```yaml
   registration:
-    image: *app-image
+    image: ${IMAGE_CONTEXT:-ghcr.io/frizzle0815/walking-bus-organizer:latest}
     command: ["python", "registration_app/run.py"]
     ports:
       - "8112:5001"
