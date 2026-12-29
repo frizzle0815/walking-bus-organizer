@@ -1,5 +1,4 @@
-/* Eigene Zeile unter der letzten Station. Auf kurzen Seiten füllt der freie
-   Platz darüber das Display. Die Bilder nehmen keine Eingaben entgegen. */
+/* Auf kurzen Seiten füllt der freie Platz über der Szene das Display. */
 body {
     display: flex;
     flex-direction: column;
@@ -11,8 +10,17 @@ body > .container {
     flex-direction: column;
     flex: 1;
 }
+/* Die Szene bleibt unten und reserviert zugleich ihre eigene Höhe am Ende
+   der Liste. Die Stationskarten scrollen im Vordergrund darüber hinweg. */
+body > .container > .content-container {
+    z-index: 1;
+}
 #walking-scene {
+    position: sticky;
+    bottom: 0;
+    flex: none;
     width: min(600px, 100vw);
+    max-width: 100svh;
     align-self: center;
     margin-top: auto;
     opacity: 0.9;
