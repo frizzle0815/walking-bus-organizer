@@ -10,6 +10,7 @@ from .models import TempToken, AuthToken, WalkingBus
 import jwt
 import os
 import qrcode
+from qrcode.image.pure import PyPNGImage
 import io
 import base64
 import secrets
@@ -356,7 +357,7 @@ def share_link_data(token, now):
     qr.add_data(url)
     qr.make(fit=True)
     buffered = io.BytesIO()
-    qr.make_image(fill_color="black", back_color="white").save(buffered, format="PNG")
+    qr.make_image(image_factory=PyPNGImage).save(buffered)
     return {
         'token': token.id,
         'url': url,

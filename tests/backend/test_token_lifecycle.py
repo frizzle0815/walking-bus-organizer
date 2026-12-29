@@ -1,3 +1,4 @@
+import base64
 import os
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -124,7 +125,8 @@ class TokenLifecycle(DatabaseCase):
         response = self.client.get('/api/generate-temp-token')
         self.assertEqual(response.status_code, 200)
         link = response.json['share_url']
-        self.assertTrue(response.json['qr_code'])
+        image = base64.b64decode(response.json['qr_code'], validate=True)
+        self.assertEqual(image[:8], b'\x89PNG\r\n\x1a\n')
         headers = {'Accept': 'application/json'}
         for _ in range(2):
             guest = self.app.test_client()

@@ -12,7 +12,7 @@ PyJWT==2.15.1
 pytz==2026.6
 py-vapid==1.9.6
 pywebpush==2.5.0
-qrcode[pil]==8.3.1
+qrcode[png]==8.3.1
 redis==8.1.0
 requests==2.34.2
 SQLAlchemy==2.0.59
@@ -38,9 +38,9 @@ Jinja2==3.1.6
 Mako==1.4.3
 MarkupSafe==3.0.4
 multidict==7.3.0
-pillow==12.3.0
 propcache==0.5.4
 pycparser==3.11
+pypng==0.20220715.0
 six==1.17.0
 tomli==2.5.0; python_version < "3.11"
 typing-extensions==4.16.0
