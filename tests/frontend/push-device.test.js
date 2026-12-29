@@ -152,3 +152,18 @@ test('Direkte Abmeldung bestätigt den aktuellen Stand oder weist auf einen Fehl
     assert.match(shown[1].body, /fehlgeschlagen/);
     assert.equal(shown[1].icon, '/static/icons/walkbus-192.png');
 });
+
+test('A background 401 during activation cannot log out an open PWA or unsubscribe it', async () => {
+    const {context, calls, manager, handlers} = setup();
+    const previous = await manager.subscribe();
+    context.fetch = async () => ({status: 401, ok: false});
+    context.self.clients = {
+        claim: async () => {},
+        matchAll: async () => [{postMessage: message => calls.push(message)}]
+    };
+    let pending;
+    handlers.activate({waitUntil(task) { pending = task; }});
+    await pending;
+    assert.equal(await manager.getSubscription(), previous);
+    assert.deepEqual(calls, ['subscribe']);
+});

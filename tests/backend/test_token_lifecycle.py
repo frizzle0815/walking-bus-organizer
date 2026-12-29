@@ -2,8 +2,11 @@ import os
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import jwt
+
 from app import auth, db
-from app.models import AuthToken, TempToken, WalkingBus
+from app.init_buses import init_walking_buses
+from app.models import AuthToken, PushSubscription, TempToken, WalkingBus
 
 from .support import DatabaseCase
 
@@ -16,6 +19,33 @@ class TokenLifecycle(DatabaseCase):
         self.token = auth.create_auth_token(1, 'hash')['token']
         self.client.set_cookie('auth_token', self.token)
         self.record = db.session.get(AuthToken, self.token)
+
+    @patch.dict(os.environ, WALKING_BUSES='1:Default Bus:pw')
+    def test_v107b_session_survives_restart_restore_and_renewal(self):
+        # v1.07b speicherte den Liniennamen zusätzlich im signierten Token.
+        payload = jwt.decode(self.token, auth.SECRET_KEY, algorithms=['HS256'])
+        payload.update(walking_bus_name='Default Bus', bus_password_hash=auth.get_consistent_hash('pw'))
+        legacy = jwt.encode(payload, auth.SECRET_KEY, algorithm='HS256')
+        self.record.id = legacy
+        self.record.is_pwa_installed = True
+        self.record.expires_at = datetime.now() + auth.INACTIVITY / 2
+        subscription = PushSubscription(walking_bus_id=1, token_identifier=self.record.token_identifier,
+                                        endpoint='https://example.invalid/push', auth='test', p256dh='test',
+                                        participant_ids=[1, 2])
+        db.session.add(subscription)
+        db.session.commit()
+
+        init_walking_buses()
+        self.client.set_cookie('auth_token', legacy)
+        self.assertEqual(self.client.get('/api/check-auth-cookie').json['auth_token'], legacy)
+        restored = self.app.test_client()
+        self.assertTrue(restored.post('/api/check-auth-localstorage', json={'token': legacy}).json['success'])
+        renewed = restored.post('/api/auth-activity').json['new_auth_token']
+        self.assertEqual(restored.get('/api/check-auth-cookie').json['auth_token'], renewed)
+        self.assertTrue(db.session.get(AuthToken, renewed).is_pwa_installed)
+        self.assertEqual(subscription.get_current_auth_token().id, renewed)
+        self.assertEqual(subscription.participant_ids, [1, 2])
+        self.assertFalse(self.client.get('/api/check-auth-cookie').json['authenticated'])
 
     def test_password_change_keeps_new_logins(self):
         old, fresh = self.app.test_client(), self.app.test_client()

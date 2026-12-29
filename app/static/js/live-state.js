@@ -4,6 +4,8 @@ class LiveState {
     constructor(view) {
         this.view = view;
         this.pending = new Map();
+        // Ein Verbindungswechsel leert die Anzeige, beendet aber keine laufenden PATCH/POST-Anfragen.
+        this.savesInFlight = 0;
         this.retryDelay = 750;
         this.state = 'disconnected';
     }
@@ -54,7 +56,9 @@ class LiveState {
                 throw Object.assign(new Error('HTTP ' + response.status),
                     {status: response.status, reason: conflict?.error});
             }
-            return await response.json();
+            const data = await response.json();
+            if (url === '/api/live-state') window.checkMenuUpdate?.(response.headers.get('X-WB-Version'));
+            return data;
         } finally {
             clearTimeout(timer);
         }
@@ -115,12 +119,13 @@ class LiveState {
                 try {
                     const token = await tokenManager.getToken({force: true});
                     if (this.connection !== connection) return;
-                    if (!token || this.restored) {
+                    if (!token) {
                         this.stop();
                         localStorage.removeItem('walkingBusToday');
                         location.replace('/login');
                         return;
                     }
+                    if (this.restored) return this.retryLater(connection);
                     this.restored = true;
                     return this.connect();
                 } catch (networkError) {
@@ -193,6 +198,7 @@ class LiveState {
         const busId = this.snapshot.busId;
         this.pending.set(id, {action, date: data.date});
         this.display('connected', id);
+        this.savesInFlight++;
         try {
             const calendar = action === 'calendar';
             const url = calendar ? '/api/calendar-status' : `/api/${action}/${id}`;
@@ -209,6 +215,7 @@ class LiveState {
             }
             if (this.connection === connection) this.connect();
         } finally {
+            this.savesInFlight--;
             if (this.connection === connection) {
                 this.pending.delete(id);
                 this.display(this.state, id);

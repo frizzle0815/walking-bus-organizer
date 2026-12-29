@@ -1,6 +1,11 @@
 document.addEventListener('DOMContentLoaded', async function() {
     try {
-        if (await attemptAutoLogin()) return;
+        // Nur bei bestätigter fehlender Anmeldung den Installationslink
+        // verwenden. Ein Serverfehler macht einen alten Link nicht ungültig.
+        if (await tokenManager.getToken()) {
+            window.location.replace('/');
+            return;
+        }
 
         // Bei der ersten Installation den PWA-Link einlösen.
         const response = await fetch(window.location.pathname, {

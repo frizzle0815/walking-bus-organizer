@@ -16,7 +16,8 @@ async function worker() {
     const self = {
         location: {origin}, navigator: {onLine: true},
         addEventListener: (event, fn) => { listeners[event] = fn; },
-        skipWaiting() {}
+        clients: {matchAll: async () => [{id: 'page'}, {id: 'legacy'}]},
+        skipWaiting() { self.activated = true; }
     };
     const caches = {
         open: () => cache, match: cache.match,
@@ -49,7 +50,11 @@ async function worker() {
         listeners.fetch({request, respondWith: promise => { result = promise; }});
         return (await result)?.text();
     }
-    return {calls, entries, deleted, visit, self};
+    async function activate() {
+        listeners.message({data: {type: 'ACTIVATE_MENU'}, source: {id: 'page'}, waitUntil});
+        await pending;
+    }
+    return {calls, entries, deleted, visit, self, activate};
 }
 
 test('Preload is anonymous, requires explicit permission and preserves the push cache', async () => {
@@ -83,4 +88,14 @@ test('Offline PWA startup and dashboard use the read-only view', async () => {
     self.navigator.onLine = false;
     assert.equal(await visit('/pwa-login/example'), 'offline');
     assert.equal(await visit('/'), 'offline');
+});
+
+test('An older open tab cannot be forced to reload during a save', async () => {
+    const {self, activate} = await worker();
+    assert.ok(!self.activated);
+    await activate();
+    assert.ok(!self.activated);
+    self.clients.matchAll = async () => [{id: 'page'}];
+    await activate();
+    assert.ok(self.activated);
 });

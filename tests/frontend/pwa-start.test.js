@@ -12,7 +12,6 @@ function setup() {
     };
     const registration = Object.assign(new EventTarget(), {
         active: worker,
-        update: async () => calls.push('update'),
         periodicSync: {register: async name => calls.push(name)}
     });
     const context = {
@@ -25,11 +24,11 @@ function setup() {
         },
         window: Object.assign(new EventTarget(), {location: {reload: () => calls.push('reload')}}),
         localStorage: {getItem: () => 'v1', setItem: (_, value) => calls.push(value)},
-        fetch: async url => calls.push(url.startsWith('/?v=') ? 'refresh' : url),
-        document: {
-            addEventListener() {}, getElementById: () => null,
+        document: Object.assign(new EventTarget(), {
+            documentElement: {dataset: {menuVersion: 'v1', pushVersion: 'push'}},
+            getElementById: () => null,
             querySelector: () => ({classList: {toggle: (_, disabled) => calls.push(disabled)}})
-        }
+        })
     };
     loadBase(context);
     return {context, calls, registration, worker};
@@ -39,15 +38,61 @@ test('PWA startup shares registration, checks once and keeps explicit push refre
     const {context, calls} = setup();
     await Promise.all([context.startPushWorker(), context.registerServiceWorker()]);
     await context.updateNotificationIndicator();
-    assert.deepEqual(calls.sort(), ['/static/service-worker.js', 'update', 'keep-alive', 'CHECK_VERSION',
-        'v2', 'refresh', 'CHECK_SUBSCRIPTION', false, 'CHECK_SUBSCRIPTION', false].sort());
+    assert.deepEqual(calls.sort(), ['/static/service-worker.js?v=push', 'keep-alive', 'CHECK_VERSION',
+        'v2', 'CHECK_SUBSCRIPTION', false, 'CHECK_SUBSCRIPTION', false].sort());
 });
 
-test('switching to a new service worker reloads the page once', () => {
-    const {context, calls} = setup();
-    context.navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
-    context.navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
-    assert.deepEqual(calls, ['reload']);
+function menu(path = '/') {
+    const {context, calls, worker} = setup();
+    context.navigator.serviceWorker.controller = worker;
+    context.window.location.pathname = path;
+    context.document.querySelector = () => null;
+    context.watchMenuUpdates();
+    return {context, calls, change: () => context.navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))};
+}
+
+test('A matching page stays open, an outdated page reloads only once', async () => {
+    const {context, calls, change} = menu();
+    context.document.documentElement.dataset.menuVersion = 'v2';
+    change();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, ['MENU_VERSION']);
+    context.document.documentElement.dataset.menuVersion = 'v1';
+    change();
+    change();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    assert.equal(calls.filter(call => call === 'reload').length, 1);
+});
+
+test('Wait for a renewal and a save across a reconnect before reloading', async () => {
+    const {context, calls, change} = menu();
+    let finish, retry;
+    context.window.tokenManager = {activity: new Promise(resolve => { finish = resolve; })};
+    context.live = {savesInFlight: 1};
+    const timer = context.setTimeout;
+    context.setTimeout = (fn, delay) => delay === 500 ? (retry = fn) : timer(fn, delay);
+    change();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    assert.equal(retry, undefined);
+    finish();
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, ['MENU_VERSION']);
+    context.live.savesInFlight = 0;
+    await retry();
+    assert.deepEqual(calls, ['MENU_VERSION', 'reload']);
+});
+
+test('An open calendar edit survives activation and resume', async () => {
+    const {context, calls, change} = menu('/calendar');
+    context.document.dispatchEvent(new Event('input'));
+    change();
+    await new Promise(setImmediate);
+    context.document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, ['MENU_VERSION']);
 });
 
 test('first install activates once even if updatefound and startup observe the same worker', async () => {
@@ -65,7 +110,7 @@ test('first install activates once even if updatefound and startup observe the s
     worker.state = 'activated';
     worker.dispatchEvent(new Event('statechange'));
     assert.equal(await pending, registration);
-    assert.deepEqual(calls, ['/static/service-worker.js', 'SKIP_WAITING']);
+    assert.deepEqual(calls, ['/static/service-worker.js?v=push', 'SKIP_WAITING']);
 });
 
 test('registration failure can be retried from push settings', async () => {
@@ -79,20 +124,16 @@ test('registration failure can be retried from push settings', async () => {
 });
 
 
-test('Resuming an online PWA checks the menu registration separately from push', async () => {
-    const {context, calls, registration} = setup();
-    context.navigator.serviceWorker.controller = {};
-    context.navigator.serviceWorker.getRegistration = async scope => {
-        calls.push(scope);
-        return registration;
-    };
-    context.navigator.onLine = false;
-    await context.checkMenuUpdate();
-    context.navigator.onLine = true;
-    context.document.hidden = true;
-    await context.checkMenuUpdate();
+test('Only an app page requests activation of the installed menu worker separately from push', async () => {
+    const {context, calls, registration, worker} = setup();
+    await context.checkMenuUpdate('build');
     assert.deepEqual(calls, []);
-    context.document.hidden = false;
-    await context.checkMenuUpdate();
-    assert.deepEqual(calls, ['/', 'update']);
+    context.document.getElementById = id => id === 'app-menu' ? {} : null;
+    registration.installing = worker;
+    worker.state = 'installing';
+    await context.checkMenuUpdate('build');
+    assert.deepEqual(calls, ['/offline-worker.js?v=build']);
+    worker.state = 'installed';
+    worker.dispatchEvent(new Event('statechange'));
+    assert.deepEqual(calls, ['/offline-worker.js?v=build', 'ACTIVATE_MENU']);
 });

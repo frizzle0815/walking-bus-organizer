@@ -128,6 +128,8 @@ class PageAssets(AppCase):
         assignment = re.search(r'\bconst\s+menuCache\s*=\s*', worker.text)
         self.assertIsNotNone(assignment)
         config, _ = json.JSONDecoder().raw_decode(worker.text, assignment.end())
+        for url in ['/api/live-state', '/api/check-auth-cookie']:
+            self.assertEqual(self.client.get(url).headers['X-WB-Version'], config['version'])
         self.assertEqual(config['pages'], ['/', '/admin', '/companions', '/calendar', '/share'])
         for url in config['assets']:
             self.assertRegex(url, r'^/static/(css|js)/[\w.-]+\?v=[0-9a-f]{16}$')
@@ -140,6 +142,8 @@ class PageAssets(AppCase):
         for url in config['pages']:
             shell = self.client.get(url, headers=headers)
             self.assertEqual(shell.headers.get('X-WB-Shell'), config['version'], url)
+            self.assertIn(f'data-menu-version="{config["version"]}"', shell.text)
+            self.assertRegex(shell.text, r'data-push-version="[a-f0-9]{16}"')
             self.assertNotIn('Set-Cookie', shell.headers)
             self.assertTrue(self.client.get(url).cache_control.no_store)
 

@@ -30,8 +30,22 @@ self.addEventListener('install', event => {
                 await response.arrayBuffer();
             })
         ]);
-        await self.skipWaiting();
+        // Ältere App-Seiten laden bei controllerchange sofort neu, auch beim
+        // Speichern. Erst eine aktualisierte Seite darf die Übernahme anstoßen.
     })());
+});
+
+self.addEventListener('message', event => {
+    if (event.data?.type === 'MENU_VERSION') {
+        event.ports[0]?.postMessage({version: menuCache.version});
+    }
+    if (event.data?.type === 'ACTIVATE_MENU') {
+        // Andere offene Fenster können noch die alte App ausführen.
+        event.waitUntil((async () => {
+            const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+            if (windows.every(client => client.id === event.source.id)) await self.skipWaiting();
+        })());
+    }
 });
 
 self.addEventListener('activate', event => {

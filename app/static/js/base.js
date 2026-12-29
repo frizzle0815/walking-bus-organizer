@@ -19,7 +19,9 @@ function registerServiceWorker() {
 }
 
 async function activatePushWorker() {
-    const registration = await navigator.serviceWorker.register('/static/service-worker.js');
+    const version = document.documentElement.dataset.pushVersion;
+    const registration = await navigator.serviceWorker.register('/static/service-worker.js?v=' + version,
+        {updateViaCache: 'none'});
     registration.addEventListener('updatefound', () => {
         const worker = registration.installing;
         worker?.addEventListener('statechange', () => {
@@ -73,7 +75,6 @@ function askWorker(worker, type) {
 
 async function checkVersion(registration) {
     try {
-        if (!registration.installing && !registration.waiting) await registration.update();
         const next = registration.installing || registration.waiting;
         if (next) await waitForActivation(next);
     } catch (error) {
@@ -81,9 +82,8 @@ async function checkVersion(registration) {
     }
     const message = await askWorker(registration.active, 'CHECK_VERSION');
     if (message.type !== 'VERSION_INFO') return;
-    const previous = localStorage.getItem('app_version');
+    // Der Push-Worker bleibt unabhängig von der Version der geöffneten Seite.
     localStorage.setItem('app_version', message.version);
-    if (previous && previous !== message.version) await reloadCorePagesforiOS();
 }
 
 async function enablePeriodicSync(registration) {
@@ -103,16 +103,64 @@ async function startPushWorker() {
     await updateNotificationIndicator();
 }
 
-navigator.serviceWorker?.addEventListener('controllerchange', () => {
-    console.log('[BASE.HTML][UPDATE] New service worker took control, reloading page');
-    window.location.reload();
-}, {once: true});
+// Nur Menüseiten nehmen am automatischen Wechsel teil. Login-Links und
+// PWA-Installation dürfen während der Anmeldung niemals neu geladen werden.
+function watchMenuUpdates() {
+    const service = navigator.serviceWorker;
+    if (!service) return;
+    let editing = false;
+    let reloading = false;
+    let updatePending = false;
+    // Auf Unterseiten können auch Sortierfolgen und Auswahlen ungespeichert sein.
+    if (window.location.pathname !== '/') {
+        for (const type of ['pointerdown', 'keydown', 'input']) {
+            document.addEventListener(type, () => { editing = true; }, {once: true});
+        }
+    }
 
-async function checkMenuUpdate() {
-    if (document.hidden || !navigator.onLine || !navigator.serviceWorker?.controller) return;
+    async function refreshWhenIdle() {
+        if (!updatePending || reloading || editing) return;
+        if (window.tokenManager?.activity) await window.tokenManager.activity;
+        if (!updatePending || reloading || editing || document.hidden || navigator.onLine === false) return;
+        if (document.querySelector('dialog[open], .modal.show, .offcanvas.show') ||
+            document.getElementById('calendarModal')?.offsetHeight) return;
+        if (document.querySelector('[aria-busy="true"]') || (typeof live !== 'undefined' && live.savesInFlight)) {
+            setTimeout(refreshWhenIdle, 500);
+            return;
+        }
+        reloading = true;
+        window.location.reload();
+    }
+    service.addEventListener('controllerchange', async () => {
+        if (!service.controller) return;
+        try {
+            const {version} = await askWorker(service.controller, 'MENU_VERSION');
+            updatePending = version && version !== document.documentElement.dataset.menuVersion;
+            await refreshWhenIdle();
+        } catch (error) {
+            console.warn('Menüversion nicht verfügbar', error);
+        }
+    });
+    document.addEventListener('visibilitychange', refreshWhenIdle);
+    window.addEventListener('online', refreshWhenIdle);
+}
+
+// Die Version kommt vom ohnehin nötigen Datenabruf. Gleichbleibender Scope
+// erhält die Registrierung, die URL wechselt nur bei einem neuen Build.
+async function checkMenuUpdate(version) {
+    if (!version || !navigator.serviceWorker || !document.getElementById('app-menu')) return;
     try {
-        const registration = await navigator.serviceWorker.getRegistration('/');
-        if (registration && !registration.installing && !registration.waiting) await registration.update();
+        const registration = await navigator.serviceWorker.register('/offline-worker.js?v=' + version,
+            {updateViaCache: 'none'});
+        const worker = registration.installing || registration.waiting;
+        if (!worker) return;
+        function check() {
+            if (worker.state === 'installing') return;
+            worker.removeEventListener('statechange', check);
+            if (worker.state === 'installed') worker.postMessage({type: 'ACTIVATE_MENU'});
+        }
+        worker.addEventListener('statechange', check);
+        check();
     } catch (error) {
         console.warn('Menü-Update nicht verfügbar', error);
     }
@@ -374,8 +422,7 @@ setupMenuNavigation(document.getElementById('app-menu'));
      const menu = document.getElementById('app-menu');
      if (menu) {
          setupSideMenu(menu);
-         document.addEventListener('visibilitychange', checkMenuUpdate);
-         window.addEventListener('online', checkMenuUpdate);
+         watchMenuUpdates();
      }
 
      const root = document.documentElement;
@@ -410,19 +457,4 @@ async function updateNotificationIndicator() {
     } catch (error) {
         console.warn('Push-Status nicht verfügbar', error);
     }
-}
-
-async function reloadCorePagesforiOS() {
-    const pagesToReload = [
-        '/',  // base.html is included in all
-    ];
-
-    const timestamp = Date.now();
-
-    // Fetch all pages with timestamp parameter only
-    await Promise.all(
-        pagesToReload.map(page =>
-            fetch(`${page}?v=${timestamp}`)
-        )
-    );
 }

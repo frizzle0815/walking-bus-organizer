@@ -54,6 +54,8 @@
 
 ## PWA updates and menu cache
 - The root worker /offline-worker.js preloads anonymous menu HTML and versioned CSS/JS after the dashboard loads. Only add pages without personal data to SHELLS in app/routes/app_cache.py. Keep /notifications, login URLs, the manifest and API responses out of the menu cache. The calendar expires at local midnight. Test launch, resume and one reload on updates. Keep the push registration under /static/ separate.
+- For upgrades, retain the origin, database, SECRET_KEY, bus IDs and passwords, inactivity window and VAPID volume. Do not clear browser storage or unregister workers during an update. Only explicit logout resets the device.
+- The live snapshot and cookie check return X-WB-Version. Use the versioned worker URLs with the existing scopes. An old open page must not be forced to activate a waiting worker during a save. Verify a v1.07b upgrade with a valid cookie, local backup, expired PWA installation link, token renewal and an existing subscription.
 
 ## Dependency updates and publication
 - `requirements.txt` pins the direct and indirect Python packages. The test job and Dockerfile install with `--no-deps` and run `pip check`. Add any newly required package explicitly. Use the Python image pinned in the Dockerfile to verify the environment.

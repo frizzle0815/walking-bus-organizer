@@ -249,3 +249,18 @@ test('Konflikte und Verbindungsabbrüche nennen Kind, Aktion und Tag ohne erneut
         assert.equal(live.writable(1), false);
     }
 });
+
+test('A reconnect clears row indicators but does not signal a completed save to the updater', async () => {
+    const {live, streams, requests, snapshot, ready} = setup();
+    const connected = live.connect();
+    streams[0].emit(ready);
+    requests[0].resolve(snapshot);
+    await connected;
+    const save = live.save(1, 'attendance', {attendance: true});
+    live.stop();
+    assert.equal(live.pending.size, 0);
+    assert.equal(live.savesInFlight, 1);
+    requests[1].resolve({});
+    await save;
+    assert.equal(live.savesInFlight, 0);
+});

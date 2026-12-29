@@ -3,6 +3,7 @@
         // Share simultaneous checks and briefly reuse a verified token in this tab.
         // Every protected request still goes through require_auth on the server.
         async getToken({force = false} = {}) {
+            if (force && this.activity) await this.activity;
             if (this.pending) return this.pending;
             if (!force && this.token && Date.now() < this.validUntil &&
                 localStorage.getItem('auth_token') === this.token) return this.token;
@@ -28,8 +29,12 @@
             });
             if (!response.ok) throw new Error('Cookie check unavailable');
             const data = await response.json();
-            if (data.authenticated && data.auth_token) return data.auth_token;
+            if (data.authenticated && data.auth_token) {
+                if (window.location?.pathname !== '/') window.checkMenuUpdate?.(response.headers.get('X-WB-Version'));
+                return data.auth_token;
+            }
 
+            if (data.authenticated !== false) throw new Error('Invalid cookie check response');
             const backup = localStorage.getItem('auth_token');
             if (!backup) return null;
             const restored = await fetch('/api/check-auth-localstorage', {
@@ -40,6 +45,7 @@
             if (!restored.ok) throw new Error('Token check unavailable');
             const result = await restored.json();
             if (result.success && result.auth_token) return result.auth_token;
+            if (result.success !== false) throw new Error('Invalid token check response');
             if (localStorage.getItem('auth_token') === backup) localStorage.removeItem('auth_token');
             return null;
         }
@@ -58,7 +64,7 @@
 
         clearToken() {
             this.invalidate();
-            document.cookie = 'auth_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; secure; samesite=Strict';
+            // Das HttpOnly-Cookie braucht der Server noch für /logout.
             localStorage.removeItem('auth_token');
         }
     }
@@ -75,6 +81,16 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (function() {
+    // Ein verspätetes 401 kann noch zum vorherigen Token gehören. Nur nach
+    // bestätigter Ablehnung von Cookie und Backup zur Anmeldung wechseln.
+    async function checkSession() {
+        try {
+            if (!await tokenManager.getToken({force: true})) window.location.href = '/login';
+        } catch (error) {
+            console.warn('Anmeldung derzeit nicht prüfbar', error);
+        }
+    }
+
     // Nur lesende Menüabfragen. Auch GET kann schreiben (z.B. Login-Link erstellen).
     const menuReads = new Set([
         '/api/stations', '/api/walking-bus-schedule', '/api/companions/roster',
@@ -99,11 +115,7 @@ document.addEventListener('visibilitychange', () => {
             ...options,
             headers: {...options.headers, 'Authorization': `Bearer ${token}`}
         });
-        if (response.status === 401) {
-            tokenManager.clearToken();
-            window.location.href = '/login';
-            return;
-        }
+        if (response.status === 401) await checkSession();
         return response;
     };
 
@@ -134,12 +146,8 @@ document.addEventListener('visibilitychange', () => {
             }
             return response;
         },
-        error => {
-            if (error.response?.status === 401) {
-            console.log('[AUTH] Received 401 in axios response, clearing token');
-            tokenManager.clearToken();
-            window.location.href = '/login';
-        }
+        async error => {
+            if (error.response?.status === 401) await checkSession();
             return Promise.reject(error);
         }
     );
@@ -205,7 +213,7 @@ async function attemptAutoLogin() {
 window.handleLogout = async function() {
     try {
         // Clear localStorage first
-        tokenManager.invalidate();
+        tokenManager.clearToken();
         localStorage.clear();
 
         // Call backend logout route
@@ -234,11 +242,3 @@ window.handleLogout = async function() {
         window.location.href = '/login';
     }
 }
-
-
-navigator.serviceWorker?.addEventListener('message', async (event) => {
-    if (event.data.type === 'AUTH_ERROR' && event.data.status === 401) {
-        await tokenManager.clearToken();
-        window.location.href = '/login';
-    }
-});

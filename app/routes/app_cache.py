@@ -39,11 +39,14 @@ FILE_VERSIONS = {
     for pattern in ('css/*.css', 'js/*.js') for path in STATIC.glob(pattern)
 }
 
+PUSH_VERSION = sha256((STATIC / 'service-worker.js').read_bytes() +
+                      (STATIC / 'js/push-device.js').read_bytes()).hexdigest()[:16]
+
 
 def build_version():
     digest = sha256(json.dumps(FILE_VERSIONS, sort_keys=True).encode())
     digest.update(json.dumps([PAGE_NAMES, SHELLS, sorted(MENU_FILES)]).encode())
-    digest.update(f'{TIMEZONE}:{TOKEN_VALIDITY_MINUTES}:{APP_VERSION}'.encode())
+    digest.update(f'{TIMEZONE}:{TOKEN_VALIDITY_MINUTES}:{APP_VERSION}:{PUSH_VERSION}'.encode())
     for path in sorted((ROOT / 'templates').glob('*.html')):
         digest.update(path.name.encode())
         digest.update(path.read_bytes())
@@ -56,7 +59,8 @@ VERSION = build_version()
 
 @bp.app_context_processor
 def menu_version():
-    return {'app_version': APP_VERSION or f'Build {VERSION[:7]}', 'page_names': PAGE_NAMES}
+    return {'app_version': APP_VERSION or f'Build {VERSION[:7]}',
+            'menu_version': VERSION, 'push_version': PUSH_VERSION, 'page_names': PAGE_NAMES}
 
 
 @bp.app_url_defaults
@@ -72,6 +76,8 @@ def cache_policy(response):
         if version and request.args.get('v') == version and response.status_code == 200:
             response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
     elif request.blueprint == bp.name:
+        if request.endpoint in ('main.live_state', 'main.check_auth'):
+            response.headers['X-WB-Version'] = VERSION
         if (request.endpoint in SHELLS
                 and request.method == 'GET' and not request.query_string
                 and not request.cookies and not request.headers.get('Authorization')

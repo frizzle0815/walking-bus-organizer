@@ -1,7 +1,7 @@
 const STATIC_CACHE = 'walking-bus-static-v1';
 
 importScripts('/static/js/push-device.js');
-const CACHE_VERSION = 'v38'; // Increment this when you update your service worker
+const CACHE_VERSION = 'v39'; // Increment this when you update your service worker
 
 const PUSH_ICON = '/static/icons/walkbus-192.png';
 const PUSH_BADGE = '/static/icons/bus-simple-solid.png';
@@ -22,7 +22,8 @@ self.addEventListener('install', (event) => {
         Promise.all([
             caches.open(STATIC_CACHE).then(cache => {
                 console.log('[SW] Caching static resources');
-                return cache.addAll(URLS_TO_CACHE);
+                // Ein nicht erreichbares CDN darf das Push-Update nicht blockieren.
+                return Promise.allSettled(URLS_TO_CACHE.map(url => cache.add(url)));
             }),
             self.skipWaiting()
         ]).then(() => console.log('[SW] Installation complete'))
@@ -199,14 +200,8 @@ async function fetchWithAuth(url, options = {}) {
     });
 
     if (response.status === 401) {
-        // Notify main thread about auth error
-        const clients = await self.clients.matchAll();
-        clients.forEach(client => {
-            client.postMessage({
-                type: 'AUTH_ERROR',
-                status: 401
-            });
-        });
+        // Ein Hintergrundabruf ohne Cookie sagt nichts über die Anmeldung
+        // der offenen Seite aus (z. B. während einer Token-Erneuerung).
         throw new Error('[SW][FETCH] Authentication failed');
     }
 
