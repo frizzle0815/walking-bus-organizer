@@ -796,7 +796,7 @@ globalThis.walkingScene = (() => {
                 const { top, bottom, left, width } = header.getBoundingClientRect();
                 // Auch bei geöffneter Kalenderansicht oder verdeckter Station aussetzen.
                 return (
-                    top >= 20 &&
+                    top >= 35 &&
                     bottom <= window.innerHeight &&
                     header.contains(document.elementFromPoint(left + width / 2, top + 2))
                 );

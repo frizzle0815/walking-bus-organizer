@@ -130,8 +130,8 @@ test('Nur sichtbare Schilder, das Kletterkind hat Vorrang und die Pause bleibt b
             append: node => shown.push({top, node})
         };
     }
-    const headers = [header(-1), header(100), header(200), header(680)];
-    document.elementFromPoint = () => headers[2];
+    const headers = [header(25), header(100), header(200), header(680)];
+    document.elementFromPoint = (x, y) => y < 50 ? headers[0] : headers[2];
     document.querySelector = () => null;
     document.querySelectorAll = selector => selector.includes('station-header') ? headers : [];
     scene.render('2026-04-13');
