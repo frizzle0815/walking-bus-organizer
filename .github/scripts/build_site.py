@@ -12,6 +12,7 @@ for asset in (
     'css/base.css', 'css/index.css', 'css/walking-scene.css',
     'js/index.js', 'js/walking-scene.js',
     'fonts/inter-latin.woff2', 'fonts/Inter-OFL.txt',
+    'icons/icon-192x192.png',
     'icons/weather/clear-day.svg', 'icons/weather/partly-cloudy-day.svg',
     'icons/weather/rain.svg', 'icons/weather/wind.svg',
 ):

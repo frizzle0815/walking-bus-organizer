@@ -41,7 +41,11 @@ header { position: relative; z-index: 2 }
 .bar { padding: clamp(1.1rem, 1.7vw, 2rem) 0; gap: clamp(2rem, 5vw, 6rem) }
 .brand,nav a,.button,.github,footer a { text-decoration: none }
 .brand { gap: .55rem; font-size: clamp(1.17rem, 1.65vw, 1.8rem); letter-spacing: -.04em; line-height: 1.1 }
-.brand img { width: clamp(45px, 4vw, 68px); height: auto }
+/* Das quadratische Original hat ober- und unterhalb des Busses weiße Ränder. */
+.brand img {
+  width: clamp(72px, 6.1vw, 98px); height: auto; aspect-ratio: 1.9;
+  object-fit: cover; object-position: center 43%; mix-blend-mode: multiply;
+}
 .brand b { color: var(--teal); font-weight: 900 }
 nav { margin-left: auto; gap: clamp(1.5rem, 2.65vw, 3.5rem) }
 nav a,.github { color: var(--ink); font-size: clamp(.98rem, 1.15vw, 1.25rem); font-weight: 800 }
@@ -131,7 +135,7 @@ details[open] summary::after { content: "−" }
 details p { padding-bottom: 1.2em; max-width: 70ch }
 footer .wrap { gap: 1.7rem; flex-wrap: wrap; padding-block: 2rem; font-size: 1rem; font-weight: 800 }
 footer .brand { font-size: 1.12rem; margin-right: auto }
-footer .brand img { width: 43px }
+footer .brand img { width: 68px }
 @media (min-width: 1680px) {
   .hero .wrap { width: 85%; margin-left: 7.5%; max-width: none }
   .bar,.features { width: 85% }
@@ -179,7 +183,7 @@ footer .brand img { width: 43px }
   body { font-size: 1.04rem }
   .bar { padding-block: .85rem; gap: .6rem }
   .brand { font-size: 1.16rem; gap: .4rem }
-  .brand img { width: 45px }
+  .brand img { width: 60px }
   .github { padding: .5rem; border: 0; font-size: 0; gap: 0 }
   .github svg:last-child { display: none }
   .menu:not([hidden]) { width: 32px }
@@ -205,10 +209,12 @@ footer .brand img { width: 43px }
   footer .wrap { justify-content: center; gap: 1rem; font-size: .94rem }
   footer .brand { margin: 0; width: 100%; justify-content: center }
 }
-@media (max-width: 375px) {
+@media (max-width: 389px) {
   .bar { gap: .1rem }
-  .brand { font-size: 1.02rem }
-  .brand img { width: 36px }
+  .brand { font-size: clamp(.92rem, 4.52vw, 1.08rem) }
+  .brand img { width: min(15vw, 56px) }
+}
+@media (max-width: 375px) {
   .actions .button { padding-inline: .7em; font-size: .8rem }
   .features { gap: 1.8rem .5rem }
   .features h2 { font-size: .97rem }
