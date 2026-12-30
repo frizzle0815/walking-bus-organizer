@@ -121,16 +121,25 @@ def list_auth_tokens():
     subscriptions = PushSubscription.query.all()
     subscription_map = {}
     for sub in subscriptions:
-        if sub.token_identifier not in subscription_map:
-            subscription_map[sub.token_identifier] = []
+        key = (sub.walking_bus_id, sub.token_identifier)
         # Map participant IDs to names
         participant_names = [participant_map.get(pid) for pid in sub.participant_ids if pid in participant_map]
-        subscription_map[sub.token_identifier].append({
+        subscription_map.setdefault(key, []).append({
             'participants': participant_names,
             'is_active': sub.is_active,
             'endpoint': sub.endpoint
         })
 
+    reasons = {
+        'Renewed with new token': 'Zugang erneuert',
+        'Renewed for PWA installation': 'Für die App-Installation erneuert',
+        'User logout': 'Abgemeldet',
+        'Manually revoked': 'Manuell deaktiviert',
+        'Expired or inactive': 'Abgelaufen oder inaktiv',
+        'Password changed': 'Passwort geändert',
+        'Password changed or bus removed': 'Passwort geändert oder Bus entfernt',
+        'Token identifier mismatch': 'Abweichende Token-ID',
+    }
     enhanced_tokens = []
     for token in tokens:
         token_dict = {
@@ -141,11 +150,11 @@ def list_auth_tokens():
             'expires_at': valid_until(token),
             'is_active': token_usable(token),
             'invalidated_at': token.invalidated_at if not token.is_active else valid_until(token),
-            'invalidation_reason': token.invalidation_reason or 'Expired or inactive',
+            'invalidation_reason': reasons.get(token.invalidation_reason, token.invalidation_reason) or 'Abgelaufen oder inaktiv',
             'walking_bus_id': token.walking_bus_id,
             'is_pwa_installed': token.is_pwa_installed,
             'pwa_status_updated_at': token.pwa_status_updated_at,
-            'subscriptions': subscription_map.get(token.token_identifier, [])
+            'subscriptions': subscription_map.get((token.walking_bus_id, token.token_identifier), [])
         }
         enhanced_tokens.append(token_dict)
 
@@ -154,6 +163,7 @@ def list_auth_tokens():
     return render_template(
         "auth_tokens.html",
         tokens=enhanced_tokens,
+        buses=WalkingBus.query.order_by(WalkingBus.name).all(),
         temp_tokens=temp_tokens,
         current_time=current_time
     )

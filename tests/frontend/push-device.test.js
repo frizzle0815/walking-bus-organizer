@@ -137,7 +137,7 @@ test('Push zeigt je Kind eine eigene Meldung mit App-Bild und öffnet die Starts
     let focused = false;
     context.clients = {matchAll: async ({includeUncontrolled}) => {
         assert.equal(includeUncontrolled, true);
-        return [{url: 'https://example.test/admin'}, {url: 'https://example.test/', focus: () => { focused = true; }}];
+        return [{url: 'https://example.test/teilnehmer'}, {url: 'https://example.test/', focus: () => { focused = true; }}];
     }};
     handlers.notificationclick({action: '', notification: {close() {}}, waitUntil});
     await done;

@@ -1,0 +1,15 @@
+{% macro heading(icon, title, caption) %}
+<div class="admin-heading">
+    <i class="bi bi-{{ icon }}" aria-hidden="true"></i>
+    <div><h1>{{ title }}</h1><small>{{ caption }}</small></div>
+</div>
+{% endmacro %}
+
+{% macro stamp(value) -%}
+    {{ value.strftime('%d.%m.%Y · %H:%M') if value else '–' }}
+{%- endmacro %}
+
+{% macro device(platform, identifier) %}
+    <strong>{{ platform if platform and platform != 'Unknown' else 'Unbekannt' }}</strong>
+    <code>{{ identifier[:4] }}…</code>
+{% endmacro %}

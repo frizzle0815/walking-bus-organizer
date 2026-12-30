@@ -47,12 +47,19 @@ def require_admin(view):
                 return jsonify(error='Bitte erneut als Administrator anmelden.'), 401
             return redirect(url_for('main.management'))
         if api and request.method not in ('GET', 'HEAD') and request.headers.get('X-WB-Admin') != '1':
-            return jsonify(error='Ungültige Verwaltungsanfrage.'), 403
+            return jsonify(error='Ungültige Admin-Anfrage.'), 403
         return view(*args, **kwargs)
     return protected
 
 
-@bp.route('/verwaltung', methods=['GET', 'POST'])
+@bp.get('/verwaltung')
+def legacy_management():
+    return redirect(url_for('main.management'))
+
+
+# Auch bereits geöffnete Anmeldeformulare bleiben beim Update gültig.
+@bp.post('/verwaltung')
+@bp.route('/admin', methods=['GET', 'POST'])
 def management():
     password = os.environ.get('ADMIN_PASSWORD')
     if not password or not password.strip():
@@ -70,6 +77,7 @@ def management():
 
 
 @bp.post('/verwaltung/abmelden')
+@bp.post('/admin/abmelden')
 def management_logout():
     response = redirect(url_for('main.management'), code=303)
     response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='Strict')

@@ -38,7 +38,7 @@ async function worker({script = legacyURL + '?v=new', active = null, legacyCache
         if (target === '/companions') delete headers['X-WB-Shell'];
         return new Response('shell', {headers});
     };
-    const menuCache = {version: 'new', pages: ['/', '/admin', '/calendar', '/share', '/companions'], assets: []};
+    const menuCache = {version: 'new', pages: ['/', '/teilnehmer', '/calendar', '/share', '/companions'], assets: []};
     vm.runInNewContext(source, {
         self, menuCache, caches, fetch, URL, Request: class { constructor(url) { this.url = url; } }
     });
@@ -64,22 +64,24 @@ async function worker({script = legacyURL + '?v=new', active = null, legacyCache
 test('Preload is anonymous, requires explicit permission and preserves the push cache', async () => {
     const {calls, entries, deleted} = await worker();
     assert.ok(calls.every(({options}) => options.credentials === 'omit' && options.redirect === 'error'));
-    assert.deepEqual([...entries.keys()].sort(), ['/', '/admin', '/calendar', '/static/offline.html']);
+    assert.deepEqual([...entries.keys()].sort(), ['/', '/calendar', '/static/offline.html', '/teilnehmer']);
     assert.deepEqual(deleted, ['walking-bus-offline', 'walking-bus-menu-old']);
 });
 
 test('Only internal menu navigation uses the cache. Calendar refreshes after midnight', async () => {
     const {calls, entries, visit} = await worker();
     calls.length = 0;
-    assert.equal(await visit('/admin'), 'shell');
+    assert.equal(await visit('/teilnehmer'), 'shell');
     assert.equal(await visit('/calendar'), 'shell');
     assert.equal(calls.length, 0);
     entries.set('/calendar', new Response('yesterday', {headers: {'X-WB-Expires': '1'}}));
     assert.equal(await visit('/calendar'), 'shell');
     assert.equal(calls.length, 1);
-    assert.equal(await visit('/admin', {cache: 'reload'}), 'network');
+    assert.equal(await visit('/teilnehmer', {cache: 'reload'}), 'network');
     assert.equal(await visit('/', {referrer: ''}), 'network');
-    assert.equal(await visit('/admin?v=1'), 'network');
+    assert.equal(await visit('/teilnehmer?v=1'), 'network');
+    assert.equal(await visit('/admin'), undefined);
+    assert.equal(await visit('/verwaltung'), undefined);
     assert.equal(await visit('/pwa-login/example'), 'network');
     assert.equal(await visit('/notifications'), undefined);
     assert.equal(await visit('/api/stations'), undefined);

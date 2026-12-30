@@ -1,32 +1,15 @@
 {% extends "_management_base.html" %}
+{% from "_admin_ui.html" import heading %}
 {% block title %}Wetterdatenbank{% endblock %}
-{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/weather_database.css') }}">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/weather.css') }}">{% endblock %}
 {% block content %}
-    <h1>Wetterdatenbank</h1>
-    
-    <div class="data-container">
-        <button onclick="loadDatabaseInfo()" class="refresh-button">Refresh Data</button>
-        
-        <div class="stats-box">
-            <h2>Query Information</h2>
-            <div id="queryInfo"></div>
-        </div>
-        
-        <div class="stats-box">
-            <h2>Record Statistics</h2>
-            <div id="recordStats"></div>
-        </div>
-
-        <div class="stats-box">
-            <h2>Weather Calculations per Walking Bus</h2>
-            <div id="weatherCalculations"></div>
-        </div>
-        
-        <div class="stats-box">
-            <h2>Sample Records</h2>
-            <div id="sampleRecords"></div>
-        </div>
-    </div>
-
-    <script src="{{ url_for('static', filename='js/weather_database.js') }}"></script>
+{{ heading('database', 'Wetterdatenbank', 'Gespeicherte Prognosen aller Buslinien') }}
+<div class="d-flex flex-wrap gap-2">
+    <button id="refresh" class="btn btn-primary"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Ansicht aktualisieren</button>
+    <a class="btn btn-outline-primary" href="{{ url_for('main.weather') }}">Zum Wetter</a>
+</div>
+<p role="status" id="database-status"></p>
+<div id="database"></div>
+<script src="{{ url_for('static', filename='js/weather-display.js') }}"></script>
+<script src="{{ url_for('static', filename='js/weather_database.js') }}"></script>
 {% endblock %}

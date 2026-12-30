@@ -1,101 +1,91 @@
-async function updateWeather() {
-    const updateResult = document.getElementById('updateResult');
-    const lastUpdateSpan = document.getElementById('lastUpdate');
-    try {
-        const response = await adminFetch('/api/weather/update', {
-            method: 'POST'
-        });
-        const data = await response.json();
+const busSelect = document.getElementById('weather-bus');
+const calculationDetails = document.getElementById('calculationDetails');
+const lastUpdate = document.getElementById('lastUpdate');
+const updateResult = document.getElementById('updateResult');
+const updateButton = document.getElementById('weather-update');
+const clearButton = document.getElementById('weather-clear');
+let requestId = 0;
 
-        if (data.success) {
-            const now = new Date();
-            const formattedDate = now.toLocaleString();
-            lastUpdateSpan.innerHTML = `<span style="margin-left: 10px; color: #666;">Last update: ${formattedDate}</span>`;
-            updateResult.innerHTML = `<p class="success">${data.message}</p>`;
-        } else {
-            updateResult.innerHTML = `<p class="error">${data.message}</p>`;
-        }
-
-        loadCalculationDetails();
-    } catch (error) {
-        updateResult.innerHTML = `<p class="error">Error updating weather: ${error}</p>`;
+function forecastRow(day) {
+    const label = dayLabel(day.date);
+    if (!day.available) return weatherElement('p', label + ' · Keine Daten für die Fahrtzeit', 'record empty');
+    const {calculation_details: details, result} = day;
+    const row = weatherElement('details', null, 'record');
+    const summary = weatherElement('summary');
+    const heading = weatherElement('span', null, 'forecast-day');
+    if (/^[a-z0-9-]+$/.test(result.icon)) {
+        const icon = weatherElement('img');
+        icon.alt = '';
+        icon.src = '/static/icons/weather/' + result.icon + '.svg';
+        heading.append(icon);
     }
-}
-
-async function clearDatabase() {
-    if (!confirm('Are you sure you want to clear all weather data? This action cannot be undone.')) {
-        return;
-    }
-
-    const updateResult = document.getElementById('updateResult');
-    try {
-        const response = await adminFetch('/api/weather/clear', {
-            method: 'POST'
-        });
-        const data = await response.json();
-
-        if (data.success) {
-            updateResult.innerHTML = `<p class="success">${data.message}</p>`;
-            // Aktualisiere die Anzeige
-            loadCalculationDetails();
-            document.getElementById('lastUpdate').innerHTML = '';
-        } else {
-            updateResult.innerHTML = `<p class="error">${data.message}</p>`;
-        }
-    } catch (error) {
-        console.error('[DATABASE]Error clearing database:', error);
-        updateResult.innerHTML = `<p class="error">Error clearing database: ${error}</p>`;
-    }
+    const title = weatherElement('strong', label);
+    title.append(weatherElement('small', day.startTime + '–' + day.endTime + ' Uhr'));
+    heading.append(title);
+    const total = weatherElement('strong', measure(result.precipitation), 'text-end');
+    total.append(weatherElement('small', percent(result.pop)));
+    summary.append(heading, total);
+    const body = weatherElement('div', null, 'record-body');
+    body.append(facts([
+        ['Datenbasis', weatherTypes[details.coverage_type] || details.coverage_type],
+        ['Regen', measure(Math.max(0, result.precipitation - result.snow))],
+        ['Schnee', measure(result.snow) + ' Wasseräquivalent'],
+        ['Temperatur', measure(result.temperature_c, '°C')],
+        ['Wind', measure(result.wind_kmh, 'km/h')]
+    ]));
+    body.append(measurements('Berechnung für ' + label,
+        ['Uhrzeit', 'Intervall', 'Niederschlag', 'Risiko', 'Dauer', 'Anteil'],
+        details.records.map(r => [r.timestamp, weatherTypes[r.type], measure(r.value, unitFor(r.type)),
+            percent(r.pop), measure(r.minutes, 'min'), measure(r.contribution)])));
+    row.append(summary, body);
+    return row;
 }
 
 async function loadCalculationDetails() {
+    const current = ++requestId;
+    lastUpdate.textContent = '';
+    if (!busSelect.value) {
+        calculationDetails.textContent = 'Keine Buslinie eingerichtet.';
+        return;
+    }
+    calculationDetails.replaceChildren(weatherElement('p', 'Daten werden geladen …', 'empty'));
     try {
-        const select = document.getElementById('weather-bus');
-        const bus = select.value;
-        const response = await adminFetch('/api/weather/calculations?bus=' + bus);
-        if (!response.ok) return;
-        const data = await response.json();
-        if (select.value !== bus) return;
-
-        const lastUpdateSpan = document.getElementById('lastUpdate');
-        if (data.last_update) {
-            const lastUpdate = new Date(data.last_update);
-            lastUpdateSpan.innerHTML = `<span>Last weather update: ${lastUpdate.toLocaleString()}</span>`;
-        }
-
-        ['today', 'tomorrow', 'dayAfterTomorrow', 'dayAfterAfterTomorrow', 'dayAfterAfterAfterTomorrow', 'dayAfterAfterAfterAfterTomorrow'].forEach(day => {
-            const dayData = data[day];
-            const container = document.getElementById(day);
-
-            if (!dayData.available) {
-                container.textContent = `${dayData.date} · Keine Wetterdaten für das Fahrtfenster`;
-                return;
-            }
-            const {calculation_details: details, result} = dayData;
-            const percent = pop => pop == null ? '–' : Math.round(pop * 100) + '%';
-            const mm = value => value.toLocaleString('de-DE', {maximumFractionDigits: 5});
-            const rows = details.records.map(row => {
-                const unit = row.type === 'daily' ? 'mm/Tag' : 'mm/h';
-                return `${row.timestamp} · ${row.type} · ${mm(row.value)} ${unit} · ${percent(row.pop)}
-                    · ${row.minutes} min → ${mm(row.contribution)} mm`;
-            });
-            container.innerHTML = `
-                <h3>${dayData.date}</h3>
-                <p>${dayData.startTime}–${dayData.endTime} Uhr · ${details.coverage_type}</p>
-                <div class="calculation-step">
-                    <img src="/static/icons/weather/${result.icon}.svg" alt="" width="50" height="50">
-                    ${percent(result.pop)} · ${mm(result.precipitation)} mm insgesamt<br>
-                    Regen ${mm(result.precipitation - result.snow)} mm · Schnee ${mm(result.snow)} mm Wasseräquivalent
-                </div>
-                <div class="used-records">${rows.join('<br>')}</div>
-            `;
-        });
-    } catch (error) {
-        console.error('Error loading calculation details:', error);
+        const response = await adminFetch('/api/weather/calculations?bus=' + busSelect.value);
+        if (!response.ok) throw new Error();
+        const {last_update, ...days} = await response.json();
+        if (current !== requestId) return;
+        const sorted = Object.values(days).sort((a, b) => a.date.localeCompare(b.date));
+        calculationDetails.replaceChildren(...sorted.map(forecastRow));
+        lastUpdate.textContent = last_update
+            ? 'Letzter Abruf · ' + new Date(last_update).toLocaleString('de-DE')
+            : 'Keine Wetterdaten gespeichert.';
+    } catch {
+        if (current === requestId) calculationDetails.replaceChildren(
+            weatherElement('p', 'Berechnungen konnten nicht geladen werden.', 'empty'));
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('weather-bus').addEventListener('change', loadCalculationDetails);
-    loadCalculationDetails();  // Lädt nur die vorhandenen Berechnungen
-});
+async function changeWeather(action) {
+    const clear = action === 'clear';
+    if (clear && !confirm('Wetterdaten aller Buslinien unwiderruflich löschen?')) return;
+    updateButton.disabled = clearButton.disabled = true;
+    updateResult.className = 'text-body-secondary';
+    updateResult.textContent = clear ? 'Daten werden gelöscht …' : 'OpenWeather wird abgerufen …';
+    try {
+        const response = await adminFetch('/api/weather/' + action, {method: 'POST'});
+        const data = await response.json();
+        updateResult.textContent = data.message || data.error || 'Aktion fehlgeschlagen.';
+        updateResult.className = data.success ? 'text-success-emphasis'
+            : data.rate_limited ? 'text-body-secondary' : 'text-danger-emphasis';
+        await loadCalculationDetails();
+    } catch {
+        updateResult.textContent = 'Verbindung fehlgeschlagen. Bitte erneut versuchen.';
+        updateResult.className = 'text-danger-emphasis';
+    } finally {
+        updateButton.disabled = clearButton.disabled = false;
+    }
+}
+busSelect.addEventListener('change', loadCalculationDetails);
+updateButton.addEventListener('click', () => changeWeather('update'));
+clearButton.addEventListener('click', () => changeWeather('clear'));
+loadCalculationDetails();

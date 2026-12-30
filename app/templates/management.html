@@ -4,14 +4,14 @@
     <div class="d-flex align-items-center gap-3 mb-4">
         <img src="{{ url_for('static', filename='icons/walkbus-192.png') }}" width="66" height="66" alt="">
         <div>
-            <h1>Verwaltung</h1>
+            <h1>Admin</h1>
             <small class="text-body-secondary">Walking Bus · {{ app_version }}</small>
         </div>
     </div>
     {% if disabled %}
-        <p class="alert alert-secondary">Die Verwaltung ist deaktiviert. Im Webdienst ist kein Administrationspasswort eingerichtet.</p>
+        <p class="alert alert-secondary">Der Admin-Bereich ist deaktiviert. Im Webdienst ist kein Admin-Passwort eingerichtet.</p>
     {% elif tools %}
-        <nav class="tool-list" aria-label="Verwaltungsbereiche">
+        <nav class="tool-list" aria-label="Admin-Bereiche">
             {% for endpoint, icon, name, description in tools %}
             <a href="{{ url_for(endpoint) }}">
                 <i class="bi bi-{{ icon }}" aria-hidden="true"></i>
@@ -22,7 +22,7 @@
         </nav>
     {% else %}
         <form method="post" class="card p-3">
-            <label for="password" class="form-label fw-semibold">Administrationspasswort</label>
+            <label for="password" class="form-label fw-semibold">Admin-Passwort</label>
             <input id="password" name="password" class="form-control" type="password" autocomplete="current-password" required>
             {% if failed %}<p role="alert" class="text-danger mt-2 mb-0">Das Passwort stimmt nicht.</p>{% endif %}
             <button class="btn btn-primary mt-3" type="submit">Anmelden</button>

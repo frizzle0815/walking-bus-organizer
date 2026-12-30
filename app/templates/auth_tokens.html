@@ -1,187 +1,73 @@
 {% extends "_management_base.html" %}
+{% from "_admin_ui.html" import heading, stamp, device %}
 {% block title %}Zugänge{% endblock %}
 
-{% block content %}
-<div class="container mt-5">
-    {% for bus_id, tokens in tokens|groupby('walking_bus_id') %}
-    <div class="card mb-4">
-        <div class="card-header">
-            <h4>Walking Bus ID: {{ bus_id }}</h4>
-        </div>
-
-        <!-- Temp Tokens Section -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h4>Temporäre Login-Tokens</h4>
-            </div>
-            <div class="card-body">
-                <div class="table-responsive">
-                    <table class="table table-hover">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Token</th>
-                                <th>Walking Bus</th>
-                                <th>Typ</th>
-                                <th>Status</th>
-                                <th>Erstellt am</th>
-                                <th>Läuft ab am</th>
-                                <th>Erstellt von</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for token in temp_tokens if token.walking_bus_id == bus_id %}
-                            <tr class="{{ 'table-danger' if token.expiry < current_time }}">
-                                <td>{{ loop.index }}</td>
-                                <td>{{ token.id[:4] }}…</td>
-                                <td>{{ token.walking_bus_name }}</td>
-                                <td>
-                                    {% if token.is_pwa_token %}
-                                        <span class="badge bg-info">PWA Installation</span>
-                                    {% else %}
-                                        <span class="badge bg-primary">Share Link</span>
-                                    {% endif %}
-                                </td>
-                                <td>
-                                    {% if token.expiry > current_time %}
-                                        <span class="badge bg-success">Gültig</span>
-                                    {% else %}
-                                        <span class="badge bg-danger">Abgelaufen</span>
-                                    {% endif %}
-                                </td>
-                                <td>{{ token.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
-                                <td>{{ token.expiry.strftime('%d.%m.%Y %H:%M') }}</td>
-                                <td>
-                                    {% if token.token_identifier %}
-                                        {{ token.token_identifier[:4] }}...
-                                    {% else %}
-                                        <span class="text-muted">n.a.</span>
-                                    {% endif %}
-                                </td>
-                            </tr>
-                            {% else %}
-                            <tr>
-                                <td colspan="8" class="text-center">Keine temporären Tokens vorhanden</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-        
-        <!-- Active Tokens Section -->
-        <div class="card-body">
-            <h5 class="mb-3">Aktive Tokens ({{ tokens|selectattr('is_active', 'eq', true)|list|length }})</h5>
-            <div class="table-responsive">
-                <table class="table table-hover">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Token Identifier</th>
-                            <th>Client</th>
-                            <th>PWA Status</th>
-                            <th>User</th>
-                            <th>Erstellt am</th>
-                            <th>Zuletzt verwendet</th>
-                            <th>Läuft ab am</th>
-                            <th>Aktionen</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for token in tokens if token.is_active %}
-                        <tr>
-                            <td>{{ loop.index }}</td>
-                            <td>{{ token.token_identifier[:4] }}...</td>
-                            <td>{{ token.platform }}</td>
-                            <td>
-                                {% if token.is_pwa_installed %}
-                                    <i class="fas fa-check-circle text-success" title="Als App installiert"></i>
-                                {% else %}
-                                    <i class="fas fa-xmark-circle text-danger" title="Nicht als App installiert"></i>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% for sub in token.subscriptions %}
-                                    {% for participant in sub.participants %}
-                                        <span class="badge bg-info me-1">{{ participant }}</span>
-                                    {% endfor %}
-                                {% else %}
-                                    <span class="text-muted">Keine Abonnements</span>
-                                {% endfor %}
-                            </td>
-                            <td>{{ token.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
-                            <td>{{ token.last_used.strftime('%d.%m.%Y %H:%M') }}</td>
-                            <td>{{ token.expires_at.strftime('%d.%m.%Y %H:%M') }}</td>
-                            <td>
-                                <button class="btn btn-danger btn-sm" 
-                                        data-revoke="{{ url_for('main.revoke_auth_token', bus_id=bus_id, identifier=token.token_identifier) }}">
-                                    <i class="fas fa-ban"></i> Deaktivieren
-                                </button>
-                            </td>
-                        </tr>
-                        {% else %}
-                        <tr>
-                            <td colspan="5" class="text-center">Keine aktiven Tokens vorhanden</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- Inactive Tokens Section -->
-        <div class="card-body border-top">
-            <h5 class="mb-3">
-                <button class="btn btn-link p-0" type="button" data-bs-toggle="collapse" data-bs-target="#inactiveTokens{{ bus_id }}" aria-expanded="false">
-                    <i class="fas fa-chevron-right"></i> Inaktive Tokens
-                </button>
-            </h5>
-            
-            <div class="collapse" id="inactiveTokens{{ bus_id }}">
-                <div class="table-responsive">
-                    <table class="table table-hover">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Token Identifier</th>
-                                <th>Client</th>
-                                <th>PWA Status</th>
-                                <th>Erstellt am</th>
-                                <th>Deaktiviert am</th>
-                                <th>Grund</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for token in tokens if not token.is_active %}
-                            <tr>
-                                <td>{{ loop.index }}</td>
-                                <td>{{ token.token_identifier[:4] }}...</td>
-                                <td>{{ token.platform }}</td>
-                                <td>
-                                    {% if token.is_pwa_installed %}
-                                        <i class="fas fa-check-circle text-success" title="Als App installiert"></i>
-                                    {% else %}
-                                        <i class="fas fa-xmark-circle text-danger" title="Nicht als App installiert"></i>
-                                    {% endif %}
-                                </td>
-                                <td>{{ token.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
-                                <td>{{ token.invalidated_at.strftime('%d.%m.%Y %H:%M') if token.invalidated_at else '–' }}</td>
-                                <td>{{ token.invalidation_reason }}</td>
-                            </tr>
-                            {% else %}
-                            <tr>
-                                <td colspan="4" class="text-center">Keine inaktiven Tokens vorhanden</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
+{% macro access(token) %}
+<details class="record">
+    <summary>
+        <span>{{ device(token.platform, token.token_identifier) }}
+            <small>{% if token.is_active %}Zuletzt aktiv · {{ stamp(token.last_used) }}
+                   {% else %}{{ token.invalidation_reason }}{% endif %}</small>
+            {% for sub in token.subscriptions %}
+                {% for name in sub.participants %}<span class="pill">{{ name }}</span> {% endfor %}
+            {% endfor %}
+        </span>
+        <span class="pill {{ 'info' if token.is_pwa_installed }}">{{ 'App' if token.is_pwa_installed else 'Browser' }}</span>
+    </summary>
+    <div class="record-body">
+        <dl class="facts">
+            <dt>Erstellt</dt><dd>{{ stamp(token.created_at) }}</dd>
+            {% if token.is_active %}
+            <dt>Gültig bis</dt><dd>{{ stamp(token.expires_at) }}</dd>
+            <dt>Push-Abos</dt><dd>{{ token.subscriptions|length }}</dd>
+            {% else %}
+            <dt>Deaktiviert</dt><dd>{{ stamp(token.invalidated_at) }}</dd>
+            {% endif %}
+        </dl>
+        {% if token.is_active %}
+        <button class="btn btn-sm btn-outline-danger" data-revoke="{{ url_for('main.revoke_auth_token', bus_id=token.walking_bus_id, identifier=token.token_identifier) }}">
+            <i class="bi bi-slash-circle me-1" aria-hidden="true"></i> Zugang deaktivieren
+        </button>
+        {% endif %}
     </div>
-    {% endfor %}
-</div>
+</details>
+{% endmacro %}
 
+{% block content %}
+{{ heading('key', 'Zugänge', 'Anmeldungen und befristete Links je Buslinie') }}
+{% for bus in buses %}
+    {% set sessions = tokens|selectattr('walking_bus_id', 'eq', bus.id)|list %}
+    {% set active = sessions|selectattr('is_active')|list %}
+    {% set inactive = sessions|rejectattr('is_active')|list %}
+    {% set links = temp_tokens|selectattr('walking_bus_id', 'eq', bus.id)|list %}
+    <h2>{{ bus.name }} <small>Bus {{ bus.id }}</small></h2>
+    <section class="panel">
+        <h3>Aktive Zugänge <span class="pill good">{{ active|length }}</span></h3>
+        {% for token in active %}{{ access(token) }}
+        {% else %}<p class="empty">Keine aktiven Zugänge.</p>{% endfor %}
+        <details class="group">
+            <summary>Temporäre Links <span class="pill">{{ links|length }}</span></summary>
+            {% for token in links %}
+            <details class="record">
+                <summary>
+                    <span><strong>{{ 'PWA-Installation' if token.is_pwa_token else 'Login-Link' }}</strong> <code>{{ token.id[:4] }}…</code>
+                    <small>Gültig bis {{ stamp(token.expiry) }}</small></span>
+                    {% if token.expiry > current_time %}<span class="pill good">Gültig</span>
+                    {% else %}<span class="pill">Abgelaufen</span>{% endif %}
+                </summary>
+                <dl class="facts record-body">
+                    <dt>Erstellt</dt><dd>{{ stamp(token.created_at) }}</dd>
+                    <dt>Erstellt von</dt><dd>{{ token.token_identifier[:4] ~ '…' if token.token_identifier else '–' }}</dd>
+                </dl>
+            </details>
+            {% else %}<p class="empty">Keine temporären Links.</p>{% endfor %}
+        </details>
+        <details class="group">
+            <summary>Inaktive Zugänge <span class="pill">{{ inactive|length }}</span></summary>
+            {% for token in inactive %}{{ access(token) }}
+            {% else %}<p class="empty">Keine inaktiven Zugänge.</p>{% endfor %}
+        </details>
+    </section>
+{% else %}<p class="empty">Keine Buslinien vorhanden.</p>{% endfor %}
 <script src="{{ url_for('static', filename='js/auth_tokens.js') }}"></script>
 {% endblock %}

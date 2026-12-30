@@ -14,7 +14,7 @@ from .calendar import check_walking_bus_day
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock, valid_ids
 
 
-@bp.route("/admin")
+@bp.route("/teilnehmer")
 def admin():
     return render_template("admin.html")
 

@@ -102,7 +102,7 @@ def clear_weather_database():
 
         return jsonify({
             "success": True,
-            "message": f"Successfully deleted {weather_count} weather records and {calc_count} calculations",
+            "message": f"{weather_count} Wetterdatensätze und {calc_count} Berechnungen gelöscht.",
             "details": {
                 "weather_records": weather_count,
                 "calculations": calc_count
@@ -114,7 +114,7 @@ def clear_weather_database():
         db.session.rollback()
         return jsonify({
             "success": False,
-            "message": f"Error clearing database: {str(e)}"
+            "message": "Wetterdaten konnten nicht gelöscht werden."
         }), 500
 
 
@@ -163,8 +163,8 @@ def weather_debug():
 
     response = {
         'query_timeframe': {
-            'oldest': local_time(records[0].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records',
-            'newest': local_time(records[-1].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records'
+            'oldest': local_time(records[0].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else '–',
+            'newest': local_time(records[-1].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else '–'
         },
         'total_records': len(records),
         'types': {kind: sum(r.forecast_type == kind for r in records)

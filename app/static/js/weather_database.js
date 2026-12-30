@@ -1,99 +1,48 @@
-        async function loadDatabaseInfo() {
-            try {
-                const response = await adminFetch('/api/weather/debug');
-                const data = await response.json();
-                console.log('[WEATHER-DB] API Response:', data);
-                console.log('[WEATHER-DB] Timeframe:', data.query_timeframe);
+const refresh = document.getElementById('refresh');
+const database = document.getElementById('database');
+const feedback = document.getElementById('database-status');
 
-                // Update Query Info
-                document.getElementById('queryInfo').innerHTML = `
-                    <p>Query Start: ${data.query_timeframe.oldest}</p>
-                    <p>Query End: ${data.query_timeframe.newest}</p>
-                `;
+function databaseSection(title, content) {
+    const section = weatherElement('section', null, 'panel');
+    section.append(weatherElement('h3', title), content);
+    return section;
+}
 
-                // Update Statistics
-                document.getElementById('recordStats').innerHTML = `
-                    <p>Total Records: ${data.total_records}</p>
-                    <p>Minutely Records: ${data.types.minutely}</p>
-                    <p>15-Minute Records: ${data.types['15min']}</p>
-                    <p>Hourly Records: ${data.types.hourly}</p>
-                    <p>Daily Records: ${data.types.daily}</p>
-                `;
-
-                // Add Weather Calculations Table
-                let calcTableHtml = `
-                    <table class="weather-table">
-                        <thead>
-                            <tr>
-                                <th>Walking Bus ID</th>
-                                <th>Date</th>
-                                <th>Icon</th>
-                                <th>Precipitation</th>
-                                <th>Snow (water equivalent)</th>
-                                <th>PoP</th>
-                                <th>Calculation Type</th>
-                                <th>Last Updated</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                `;
-
-                if (data.weather_calculations) {
-                    data.weather_calculations.forEach(calc => {
-                        calcTableHtml += `
-                            <tr>
-                                <td>${calc.walking_bus_id || 'N/A'}</td>
-                                <td>${calc.date || 'N/A'}</td>
-                                <td>${calc.icon || 'N/A'}</td>
-                                <td>${calc.precipitation !== null ? calc.precipitation + ' mm' : 'N/A'}</td>
-                                <td>${calc.snow != null ? calc.snow + ' mm' : '–'}</td>
-                                <td>${calc.pop !== null ? (calc.pop * 100).toFixed(1) + '%' : 'N/A'}</td>
-                                <td>${calc.calculation_type || 'N/A'}</td>
-                                <td>${calc.last_updated ? calc.last_updated.replace('T', ' ').split('.')[0] : 'N/A'}</td>
-                            </tr>
-                        `;
-                    });
-                }
-
-                calcTableHtml += '</tbody></table>';
-                document.getElementById('weatherCalculations').innerHTML = calcTableHtml;
-
-                // Update Sample Records Table
-                let tableHtml = `
-                    <table class="weather-table">
-                        <thead>
-                            <tr>
-                                <th>Type</th>
-                                <th>Timestamp</th>
-                                <th>Precipitation</th>
-                                <th>Snow (water equivalent)</th>
-                                <th>PoP</th>
-                                <th>Icon</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                `;
-
-                data.sample_records.forEach(record => {
-                    tableHtml += `
-                        <tr>
-                            <td>${record.type}</td>
-                            <td>${record.timestamp.replace('T', ' ').split('.')[0]}</td>
-                            <td>${record.precipitation ?? '–'} ${record.type === 'daily' ? 'mm' : 'mm/h'}</td>
-                            <td>${record.snow == null ? '–' : record.snow + (record.type === 'daily' ? ' mm' : ' mm/h')}</td>
-                            <td>${record.pop !== null ? (record.pop * 100).toFixed(1) + '%' : 'N/A'}</td>
-                            <td>${record.weather_icon || 'N/A'}</td>
-                        </tr>
-                    `;
-                });
-
-                tableHtml += '</tbody></table>';
-                document.getElementById('sampleRecords').innerHTML = tableHtml;
-
-            } catch (error) {
-                console.error('Error loading database info:', error);
-            }
-        }
-
-        // Load data when page opens
-        document.addEventListener('DOMContentLoaded', loadDatabaseInfo);
+async function loadDatabaseInfo() {
+    refresh.disabled = true;
+    feedback.textContent = 'Daten werden geladen …';
+    try {
+        const response = await adminFetch('/api/weather/debug');
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        const stats = facts([
+            ['Von', data.query_timeframe.oldest],
+            ['Bis', data.query_timeframe.newest],
+            ['Gesamt', data.total_records],
+            ...['minutely', '15min', 'hourly', 'daily'].map(key => [weatherTypes[key], data.types[key]])
+        ]);
+        stats.classList.add('p-3');
+        const calculations = measurements('Gespeicherte Berechnungen',
+            ['Bus-ID', 'Datum', 'Niederschlag', 'Schnee (Wasser)', 'Risiko', 'Datenbasis', 'Symbol', 'Aktualisiert'],
+            data.weather_calculations.map(c => [
+                c.walking_bus_id, c.date, measure(c.precipitation), measure(c.snow), percent(c.pop),
+                weatherTypes[c.calculation_type] || c.calculation_type, c.icon, c.last_updated
+            ]));
+        const records = measurements('Gespeicherte Prognosen',
+            ['Zeitpunkt', 'Intervall', 'Niederschlag', 'Schnee (Wasser)', 'Risiko', 'Symbol'],
+            data.sample_records.map(r => [
+                r.timestamp, weatherTypes[r.type], measure(r.precipitation, unitFor(r.type)),
+                measure(r.snow, unitFor(r.type)), percent(r.pop), r.weather_icon
+            ]));
+        database.replaceChildren(databaseSection('Zeitraum und Datensätze', stats),
+            databaseSection('Berechnungen je Buslinie', calculations),
+            databaseSection('Nächste Prognosen · ' + data.sample_records.length, records));
+        feedback.textContent = '';
+    } catch {
+        feedback.textContent = 'Wetterdatenbank konnte nicht geladen werden.';
+    } finally {
+        refresh.disabled = false;
+    }
+}
+refresh.addEventListener('click', loadDatabaseInfo);
+loadDatabaseInfo();

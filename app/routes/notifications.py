@@ -38,8 +38,6 @@ def subscription_overview():
 
     walking_buses = WalkingBus.query.order_by(WalkingBus.id).all()
     grouped_subscriptions = {}
-    all_participants = {}
-    all_auth_tokens = {}
     grouped_logs = {}
 
     for bus in walking_buses:
@@ -54,21 +52,19 @@ def subscription_overview():
             p.id: p.name
             for p in Participant.query.filter_by(walking_bus_id=bus.id)
         }
-        all_participants.update(participants)
 
         # Get auth tokens for this bus
         auth_tokens = {
             t.token_identifier: t
             for t in AuthToken.query.filter_by(walking_bus_id=bus.id, is_active=True)
         }
-        all_auth_tokens.update(auth_tokens)
 
         # Process subscriptions
         subscription_data = []
         for sub in subscriptions:
-            token = all_auth_tokens.get(sub.token_identifier)
+            token = auth_tokens.get(sub.token_identifier)
             participant_names = [
-                all_participants.get(pid)
+                participants.get(pid, 'Gelöscht')
                 for pid in sub.participant_ids
             ]
 
@@ -103,7 +99,7 @@ def subscription_overview():
         for log in logs:
             # Set platform info
             if log.subscription:
-                current_token = log.subscription.get_current_auth_token()
+                current_token = auth_tokens.get(log.subscription.token_identifier)
                 client_info = current_token.client_info if current_token else 'Unknown'
                 log.platform = get_platform(client_info)
                 log.historical_endpoint = log.subscription.endpoint
@@ -255,7 +251,7 @@ def delete_push_subscription():
     identifier = session['token_identifier']
 
     if request.json.get('user_initiated'):
-        return jsonify(error='Bitte die Verwaltung verwenden.'), 403
+        return jsonify(error='Bitte den Admin-Bereich verwenden.'), 403
     WalkingBus.query.filter_by(id=walking_bus_id).with_for_update().one()
 
     # Handle system cleanup (scheduler worker)

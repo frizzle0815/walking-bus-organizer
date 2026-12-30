@@ -1,28 +1,30 @@
 {% extends "_management_base.html" %}
+{% from "_admin_ui.html" import heading %}
 {% block title %}Wetter{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/weather.css') }}">{% endblock %}
 {% block content %}
-    <h1>Wetter</h1>
-    <label for="weather-bus">Buslinie</label>
+{{ heading('cloud-sun', 'Wetter', 'OpenWeather One Call 4.0 · Prognose für die Fahrtzeit') }}
+<section class="panel p-3">
+    <label for="weather-bus" class="form-label fw-semibold">Buslinie</label>
     <select id="weather-bus" class="form-select">
         {% for bus in buses %}<option value="{{ bus.id }}">{{ bus.name }}</option>{% endfor %}
     </select>
-    
-    <div class="weather-data">
-        <h2>Weather Calculation Details</h2>
-        <button onclick="updateWeather()" class="update-button">Update Weather Data</button>
-        <button onclick="clearDatabase()" class="clear-button" style="background-color: #ff4444; color: white; margin-left: 10px;">Clear Database</button>
-        <span id="lastUpdate"></span>
-        <div id="updateResult"></div>
-        <div id="calculationDetails">
-            <div class="day-calculations" id="today"></div>
-            <div class="day-calculations" id="tomorrow"></div>
-            <div class="day-calculations" id="dayAfterTomorrow"></div>
-            <div class="day-calculations" id="dayAfterAfterTomorrow"></div>
-            <div class="day-calculations" id="dayAfterAfterAfterTomorrow"></div>
-            <div class="day-calculations" id="dayAfterAfterAfterAfterTomorrow"></div>
-        </div>
+    <small id="lastUpdate" class="d-block my-3"></small>
+    <div class="d-flex flex-wrap gap-2">
+        <button id="weather-update" class="btn btn-primary"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Wetter abrufen</button>
+        <a class="btn btn-outline-primary" href="{{ url_for('main.weather_database') }}">Wetterdatenbank</a>
     </div>
-
+    <div id="updateResult" role="status"></div>
+</section>
+<h2>Berechnungen</h2>
+<div id="calculationDetails" class="panel"><p class="empty">Daten werden geladen …</p></div>
+<details class="panel group">
+    <summary>Wetterdaten löschen</summary>
+    <div class="record-body">
+        <p>Entfernt die gespeicherten Wetterdaten und Berechnungen aller Buslinien.</p>
+        <button id="weather-clear" class="btn btn-outline-danger">Alle Wetterdaten löschen</button>
+    </div>
+</details>
+<script src="{{ url_for('static', filename='js/weather-display.js') }}"></script>
 <script src="{{ url_for('static', filename='js/weather.js') }}"></script>
 {% endblock %}

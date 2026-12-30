@@ -18,7 +18,7 @@ VERSION_FILE = ROOT / 'VERSION'
 APP_VERSION = VERSION_FILE.read_text(encoding='utf-8').strip() if VERSION_FILE.is_file() else ''
 PAGE_NAMES = {
     'main.index': 'Start',
-    'main.admin': 'Teilnehmer',
+    'main.admin': 'Teilnehmer',  # Historischer Endpunkt für /teilnehmer. /admin ist main.management.
     'main.companions': 'Begleiter',
     'main.calendar_view': 'Kalender',
     'main.notifications_view': 'Erinnerungen',

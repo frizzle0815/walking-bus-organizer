@@ -62,9 +62,9 @@ function page({motion = true, href = '/', storage = new Map(), type = 'navigate'
 function navigate(options = {}) {
     const storage = new Map();
     const source = page({storage});
-    assert.equal(source.click('/admin'), true);
+    assert.equal(source.click('/teilnehmer'), true);
     source.leave();
-    return page({storage, href: '/admin', ...options});
+    return page({storage, href: '/teilnehmer', ...options});
 }
 
 test('Menü und Inhalt animieren gemeinsam nach dem ersten Datenabruf', () => {
@@ -102,7 +102,7 @@ test('Nur der erste passende Aufruf im selben Tab animiert', () => {
     const p = page({storage});
     assert.equal(p.click('/'), false);
     assert.equal(p.closed(), true);
-    p.click('/admin', {ctrlKey: true});
+    p.click('/teilnehmer', {ctrlKey: true});
     p.leave();
     assert.equal(storage.size, 0);
     p.click('/companions');
@@ -118,12 +118,12 @@ test('Nur der erste passende Aufruf im selben Tab animiert', () => {
 
 test('Nur das gewählte Menüziel übernimmt den bisherigen Hintergrund', () => {
     const p = page();
-    assert.equal(p.keepsBackground('/admin'), false);
-    p.click('/admin');
-    assert.equal(p.keepsBackground('/admin'), true);
+    assert.equal(p.keepsBackground('/teilnehmer'), false);
+    p.click('/teilnehmer');
+    assert.equal(p.keepsBackground('/teilnehmer'), true);
     assert.equal(p.keepsBackground('/login'), false);
     p.menu.dispatchEvent(new Event('hide.bs.offcanvas'));
-    assert.equal(p.keepsBackground('/admin'), false);
+    assert.equal(p.keepsBackground('/teilnehmer'), false);
     p.click('/calendar');
     p.leave();
     assert.equal(p.keepsBackground('/calendar'), false);

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <title>{% block title %}Verwaltung{% endblock %} · Walking Bus</title>
+    <title>{% block title %}Admin{% endblock %} · Walking Bus</title>
     <script>
         document.documentElement.dataset.bsTheme = localStorage.getItem('theme') ||
             (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -13,8 +13,6 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-5.3.0/dist/css/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons-1.11.1/font/bootstrap-icons.min.css') }}">
     {% if request.endpoint != 'main.management' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fontawesome-free-6.5.1/css/all.min.css') }}">
-    <script src="{{ url_for('static', filename='vendor/bootstrap-5.3.0/dist/js/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/management.js') }}"></script>
     {% endif %}
     {% block styles %}{% endblock %}
@@ -26,15 +24,15 @@
         {% if request.endpoint == 'main.management' %}
         <strong>Walking Bus</strong>
         {% else %}
-        <a href="{{ url_for('main.management') }}"><i class="bi bi-chevron-left"></i> Verwaltung</a>
+        <a href="{{ url_for('main.management') }}"><i class="bi bi-chevron-left"></i> Admin</a>
         {% endif %}
         {% if tools or request.endpoint != 'main.management' %}
         <form method="post" action="{{ url_for('main.management_logout') }}">
-            <button type="submit" class="btn btn-sm btn-outline-secondary">Abmelden</button>
+            <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i> Abmelden</button>
         </form>
         {% endif %}
     </div>
 </header>
-<main class="container my-4">{% block content %}{% endblock %}</main>
+<main class="container admin-content">{% block content %}{% endblock %}</main>
 </body>
 </html>

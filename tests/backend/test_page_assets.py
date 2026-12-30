@@ -81,7 +81,7 @@ class PageAssets(AppCase):
         self.assertRegex(calendar.text, r'id="calendar-container" data-today="\d{4}-\d{2}-\d{2}"')
 
     def test_side_menu_routes_and_active_page(self):
-        paths = ['/', '/admin', '/companions', '/calendar', '/notifications', '/share']
+        paths = ['/', '/teilnehmer', '/companions', '/calendar', '/notifications', '/share']
         labels = ['Start', 'Teilnehmer', 'Begleiter', 'Kalender', 'Erinnerungen', 'Login-Link']
         for path, label in zip(paths, labels):
             with self.subTest(path=path), self.app.test_request_context(path):
@@ -161,7 +161,7 @@ class PageAssets(AppCase):
         config, _ = json.JSONDecoder().raw_decode(worker.text, assignment.end())
         for url in ['/api/live-state', '/api/check-auth-cookie']:
             self.assertEqual(self.client.get(url).headers['X-WB-Version'], config['version'])
-        self.assertEqual(config['pages'], ['/', '/admin', '/companions', '/calendar', '/share'])
+        self.assertEqual(config['pages'], ['/', '/teilnehmer', '/companions', '/calendar', '/share'])
         for url in config['assets']:
             self.assertRegex(url, r'^/static/(css|js)/[\w.-]+\?v=[0-9a-f]{16}$')
             with self.client.get(url) as asset:
@@ -178,7 +178,7 @@ class PageAssets(AppCase):
             self.assertNotIn('Set-Cookie', shell.headers)
             self.assertTrue(self.client.get(url).cache_control.no_store)
 
-        for url in ['/admin?token=example', '/api/check-auth-cookie', '/manifest?token=example']:
+        for url in ['/admin', '/verwaltung', '/teilnehmer?token=example', '/api/check-auth-cookie', '/manifest?token=example']:
             response = self.client.get(url, headers=headers)
             self.assertTrue(response.cache_control.no_store, url)
             self.assertNotIn('X-WB-Shell', response.headers)

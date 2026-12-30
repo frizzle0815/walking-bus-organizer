@@ -1,4 +1,5 @@
 {% extends "_management_base.html" %}
+{% from "_admin_ui.html" import heading %}
 {% block title %}Zeitplan{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/scheduler.css') }}">{% endblock %}
 {% macro next_run(job_id) %}
@@ -9,9 +10,9 @@
 {% endmacro %}
 {% block content %}
 <div class="scheduler mx-auto">
-    <div class="d-flex align-items-center justify-content-between gap-2">
-        <h1 class="h3 fw-bold mb-0">Zeitplan</h1>
-        <a class="btn btn-sm btn-outline-primary rounded-pill px-3" href="{{ url_for('main.scheduler_view') }}">
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+        {{ heading('clock', 'Zeitplan', 'System und Erinnerungen') }}
+        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.scheduler_view') }}">
             <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i> Aktualisieren
         </a>
     </div>

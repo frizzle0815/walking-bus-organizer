@@ -127,7 +127,7 @@ Trage unter **Environment variables** die ersten drei Werte ein. Die letzten bei
 | `WALKING_BUSES` | Zum Beispiel `1:Schulweg:DeinBuspasswort`. Ersetze den Namen und das Passwort. |
 | `SECRET_KEY` | Einen dauerhaften geheimen Schlüssel, z. B. erzeugt mit `openssl rand -hex 32`. |
 | `POSTGRES_PASSWORD` | Langes Datenbankpasswort aus Buchstaben und Ziffern, da es Teil einer URL ist. |
-| `ADMIN_PASSWORD` | Passwort für `/verwaltung`. Ohne Passwort bleibt die Verwaltung gesperrt. |
+| `ADMIN_PASSWORD` | Passwort für `/admin`. Ohne Passwort bleibt der Admin-Bereich gesperrt. |
 | `VAPID_EMAIL` | Deine Kontaktadresse für den Push-Dienst, z. B. `bus@beispiel.de`. |
 
 **Mehrere Linien** trennst du mit Kommas, etwa `1:Nord:PasswortA,2:Süd:PasswortB`. Behalte die Nummer jeder Linie bei. Vermeide Kommas und Doppelpunkte in Namen und Passwörtern.

@@ -2,10 +2,11 @@
 
 import os
 import time
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from app import auth, db
-from app.models import AuthToken, WalkingBus
+from app.models import AuthToken, TempToken, WalkingBus
 
 from .support import DatabaseCase
 
@@ -22,41 +23,51 @@ class ManagementTests(DatabaseCase):
         db.session.commit()
 
     def login(self):
-        result = self.client.post('/verwaltung', data={'password': self.password})
+        result = self.client.post('/admin', data={'password': self.password})
         self.assertEqual(result.status_code, 303)
-        self.assertEqual(result.location, '/verwaltung')
+        self.assertEqual(result.location, '/admin')
         self.assertIn('HttpOnly', result.headers['Set-Cookie'])
         self.assertIn('Secure', result.headers['Set-Cookie'])
         self.assertIn('SameSite=Strict', result.headers['Set-Cookie'])
 
     def test_access_and_menu(self):
-        for path in ['/', '/admin', '/companions', '/calendar', '/share', '/notifications']:
+        for path in ['/', '/teilnehmer', '/companions', '/calendar', '/share', '/notifications']:
             html = self.client.get(path).text
-            for link in self.pages + ['/verwaltung']:
+            for link in self.pages + ['/admin', '/verwaltung']:
                 self.assertNotIn(f'href="{link}"', html)
-        self.assertEqual(self.client.post('/verwaltung', data={'password': 'falsch'}).status_code, 401)
+        self.assertEqual(self.client.post('/admin', data={'password': 'falsch'}).status_code, 401)
         with patch.dict(os.environ, ADMIN_PASSWORD=''):
-            self.assertEqual(self.client.post('/verwaltung', data={'password': ''}).status_code, 503)
+            self.assertEqual(self.client.post('/admin', data={'password': ''}).status_code, 503)
         self.login()
-        home = self.client.get('/verwaltung')
+        home = self.client.get('/admin')
         self.assertTrue(home.cache_control.no_store)
         for path in self.pages:
             self.assertIn(f'href="{path}"', home.text)
             page = self.client.get(path)
             self.assertEqual(page.status_code, 200)
             self.assertTrue(page.cache_control.no_store)
-            self.assertIn('href="/verwaltung"', page.text)
+            self.assertIn('href="/admin"', page.text)
             self.assertNotIn('js/activity.js', page.text)
         self.assertEqual(self.client.get('/api/live-state').status_code, 401)
         self.assertEqual(self.client.get('/api/weather/debug').status_code, 200)
         self.assertEqual(self.client.post('/api/weather/clear').status_code, 403)
+
+    def test_legacy_admin_links_and_new_roster(self):
+        self.assertEqual(self.client.get('/verwaltung').location, '/admin')
+        self.assertIn('id="roster"', self.client.get('/teilnehmer').text)
+        self.assertNotIn('id="roster"', self.client.get('/admin').text)
+        result = self.client.post('/verwaltung', data={'password': self.password})
+        self.assertEqual(result.location, '/admin')
+        self.assertIn('href="/auth-tokens"', self.client.get('/admin').text)
+        self.assertEqual(self.client.post('/verwaltung/abmelden').location, '/admin')
+        self.assertNotIn('href="/auth-tokens"', self.client.get('/admin').text)
 
     def test_bus_login_cannot_administer(self):
         self.assertEqual(self.client.post('/login', data={'password': 'pw'}).status_code, 200)
         for path in self.pages:
             response = self.client.get(path)
             self.assertEqual(response.status_code, 302)
-            self.assertEqual(response.location, '/verwaltung')
+            self.assertEqual(response.location, '/admin')
         for method, paths in [
             ('POST', ['cleanup-tokens', 'notifications/broadcast', 'weather/clear', 'weather/update']),
             ('GET', ['weather/all', 'weather/calculations', 'weather/debug']),
@@ -67,9 +78,20 @@ class ManagementTests(DatabaseCase):
                 self.assertEqual(response.status_code, 401, path)
         self.assertEqual(self.client.get('/api/weather/get-calculations').status_code, 200)
         self.login()
-        self.client.post('/verwaltung/abmelden')
+        self.client.post('/admin/abmelden')
         self.assertEqual(self.client.get('/scheduler').status_code, 302)
         self.assertEqual(self.client.get('/api/live-state').status_code, 200)
+
+    def test_admin_lists_temporary_links_without_an_active_session(self):
+        db.session.add(TempToken(id='ABCD123456', walking_bus_id=17, walking_bus_name='Test',
+                                 bus_password_hash='hidden', created_by=17,
+                                 expiry=datetime.now() + timedelta(hours=1)))
+        db.session.commit()
+        self.login()
+        html = self.client.get('/auth-tokens').text
+        self.assertIn('ABCD…', html)
+        self.assertNotIn('ABCD123456', html)
+        self.assertIn('Keine aktiven Zugänge', html)
 
     def test_expiry_and_password_change(self):
         self.login()

@@ -1,268 +1,87 @@
 {% extends "_management_base.html" %}
+{% from "_admin_ui.html" import heading, stamp, device %}
 {% block title %}Push-Abos{% endblock %}
-
 {% block content %}
-<div class="container-fluid mt-4">
-
-    <!-- Broadcast Message -->
-    <div class="card mb-4">
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">Broadcast Nachricht</h5>
-        </div>
-        <div class="card-body">
-            <div class="mb-3">
-                <label for="broadcastTarget" class="form-label">Empfänger auswählen</label>
-                <select class="form-select mb-3" id="broadcastTarget">
-                    <option value="">Bitte auswählen</option>
-                    <option value="all">Alle Buslinien</option>
-                    {% for bus_id, bus_data in grouped_subscriptions.items() %}
-                        <option value="{{ bus_id }}">{{ bus_data.bus_name }} ({{ bus_data.subscriptions|length }} Geräte)</option>
-                    {% endfor %}
-                </select>
-                <label for="broadcastMessage" class="form-label">Nachricht an ausgewählte Geräte senden</label>
-                <textarea class="form-control" id="broadcastMessage" rows="3" placeholder="Geben Sie Ihre Nachricht ein..."></textarea>
-            </div>
-            <button id="sendBroadcast" class="btn btn-primary">
-                <i class="fas fa-broadcast-tower me-2"></i>Nachricht senden
-            </button>
-        </div>
+{{ heading('bell', 'Push-Abos', 'Geräte und Versand der letzten sieben Tage') }}
+<details class="panel group">
+    <summary><span><i class="bi bi-send me-2" aria-hidden="true"></i>Rundnachricht senden</span></summary>
+    <div class="record-body">
+        <label for="broadcastTarget" class="form-label">Empfänger</label>
+        <select class="form-select mb-3" id="broadcastTarget">
+            <option value="">Bitte auswählen</option>
+            <option value="all">Alle Buslinien</option>
+            {% for bus_id, bus in grouped_subscriptions.items() %}
+            <option value="{{ bus_id }}">{{ bus.bus_name }}</option>
+            {% endfor %}
+        </select>
+        <label for="broadcastMessage" class="form-label">Nachricht</label>
+        <textarea class="form-control mb-3" id="broadcastMessage" rows="3"></textarea>
+        <button id="sendBroadcast" class="btn btn-primary">Nachricht senden</button>
+        <p id="broadcastResult" role="status" class="mb-0"></p>
     </div>
-
-    <!-- Subscriptions -->
-
-    <h2 class="mt-5 mb-4">
-        <i class="fas fa-bell me-2"></i>
-        Aktive Geräte-Registrierungen
-    </h2>
-
-    {% for bus_id, bus_data in grouped_subscriptions.items() %}
-    <div class="card mb-4">
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">
-                {{ bus_data.bus_name }}
-                <small class="text-muted">(Bus ID: {{ bus_id }})</small>
-            </h5>
-            <span class="badge bg-primary">{{ bus_data.subscriptions|length }} Geräte</span>
-        </div>
-        <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-hover table-sm">
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Gerät/Browser</th>
-                            <th>Status</th>
-                            <th>Teilnehmer</th>
-                            <th>Erstellt</th>
-                            <th>Zuletzt aktiv</th>
-                            <th>Details</th>
-                            <th>Aktionen</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for sub in bus_data.subscriptions %}
-                        <tr>
-                            <td>
-                                <span class="badge bg-secondary">{{ sub.token_identifier[:4] }}</span>
-                            </td>
-                            <td>
-                                <i class="fas fa-mobile-alt me-2"></i>
-                                {{ sub['platform'] }}
-                            </td>
-                            <td>
-                                {% if not sub.session_valid %}
-                                    <span class="badge bg-secondary">Anmeldung abgelaufen</span>
-                                {% elif sub.is_active %}
-                                    <span class="badge bg-success">
-                                        <i class="fas fa-check-circle me-1"></i>
-                                        Aktiv
-                                    </span>
-                                {% else %}
-                                    <span class="badge bg-warning text-dark">
-                                        <i class="fas fa-pause-circle me-1"></i>
-                                        Pausiert
-                                        {% if sub.last_error_code %}
-                                            <br>
-                                            <small>
-                                                Fehler {{ sub.last_error_code }}
-                                                {% if sub.paused_at %}
-                                                    <br>
-                                                    Seit: {{ sub.paused_at.strftime('%d.%m.%Y %H:%M') }}
-                                                {% endif %}
-                                            </small>
-                                        {% endif %}
-                                    </span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% for participant in sub.participants %}
-                                    <span class="badge bg-info me-1">{{ participant }}</span>
-                                {% endfor %}
-                            </td>
-                            <td>{{ sub.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
-                            <td>
-                                {% if sub.last_used %}
-                                    {{ sub.last_used.strftime('%d.%m.%Y %H:%M') }}
-                                {% else %}
-                                    -
-                                {% endif %}
-                            </td>
-                            <td>
-                                <button class="btn btn-sm btn-outline-info" 
-                                        data-bs-toggle="collapse" 
-                                        data-bs-target="#details-{{ sub.id }}">
-                                    <i class="fas fa-info-circle"></i>
-                                </button>
-                            </td>
-                            <td>
-                                {% if not sub.is_active %}
-                                <button class="btn btn-sm btn-danger delete-subscription" 
-                                        data-delete="{{ url_for('main.remove_paused_subscription', subscription_id=sub.id) }}">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                                {% endif %}
-                            </td>
-                        </tr>
-                        <tr class="collapse" id="details-{{ sub.id }}">
-                            <td colspan="6">
-                                <div class="card card-body bg-body-tertiary">
-                                    <small>
-                                        <strong>Token ID:</strong> {{ sub.token_identifier }}<br>
-                                        <strong>Endpoint:</strong> {{ sub.endpoint }}
-                                    </small>
-                                </div>
-                            </td>
-                        </tr>
-
-                        {% endfor %}
-                    </tbody>
-                </table>
+</details>
+{% for bus_id, bus in grouped_subscriptions.items() %}
+    <h2>{{ bus.bus_name }} <small>Bus {{ bus_id }}</small></h2>
+    <section class="panel">
+        <h3>Geräte <span class="pill">{{ bus.subscriptions|length }}</span></h3>
+        {% for sub in bus.subscriptions %}
+        <details class="record">
+            <summary>
+                <span>{{ device(sub.platform, sub.token_identifier) }}
+                    <small>{{ sub.participants|join(', ') or 'Keine Teilnehmer' }}</small>
+                </span>
+                {% if not sub.session_valid %}<span class="pill bad">Abgelaufen</span>
+                {% elif sub.is_active %}<span class="pill good">Aktiv</span>
+                {% else %}<span class="pill warn">Pausiert</span>{% endif %}
+            </summary>
+            <div class="record-body">
+                <dl class="facts">
+                    <dt>Erstellt</dt><dd>{{ stamp(sub.created_at) }}</dd>
+                    <dt>Zuletzt aktiv</dt><dd>{{ stamp(sub.last_used) }}</dd>
+                    {% if not sub.is_active %}
+                    <dt>Pausiert seit</dt><dd>{{ stamp(sub.paused_at) }}</dd>
+                    <dt>Fehler</dt><dd>{{ sub.last_error_code or '–' }}</dd>
+                    {% endif %}
+                    <dt>Token-ID</dt><dd>{{ sub.token_identifier }}</dd>
+                    <dt>Endpunkt</dt><dd>{{ sub.endpoint }}</dd>
+                </dl>
+                {% if not sub.is_active %}
+                <button class="btn btn-sm btn-outline-danger delete-subscription"
+                    data-delete="{{ url_for('main.remove_paused_subscription', subscription_id=sub.id) }}">Gerät löschen</button>
+                {% endif %}
             </div>
-        </div>
-    </div>
-    {% endfor %}
-
-    <!-- Push Notification Logs -->
-
-    <h2 class="mt-5 mb-4">
-        <i class="fas fa-history me-2"></i>
-        Benachrichtigungsverlauf
-    </h2>
-    
-    {% for bus_id, bus_data in grouped_logs.items() %}
-    <div class="card mb-4">
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">
-                Push Benachrichtigungen für {{ bus_data.bus_name }}
-                <small class="text-muted">(Bus ID: {{ bus_id }})</small>
-            </h5>
-            <span class="badge bg-info">{{ bus_data.logs|length }} Einträge</span>
-        </div>
-        <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-hover table-sm">
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Zeitpunkt</th>
-                            <th>Teilnehmer</th>
-                            <th>Typ</th>
-                            <th>Versand</th>
-                            <th>Status</th>
-                            <th>Gerät</th>
-                            <th>Subscription Status</th>
-                            <th>Details</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for log in bus_data.logs %}
-                        <tr>
-                            <td>
-                                {% if log.subscription %}
-                                    <span class="badge bg-secondary">{{ log.subscription.token_identifier[:4] }}</span>
-                                {% else %}
-                                    <span class="badge bg-secondary">gelöscht</span>
-                                {% endif %}
-                            </td>
-                            <td>{{ log.timestamp.strftime('%d.%m.%Y %H:%M') }}</td>
-                            <td>
-                                {% if log.participant_names %}
-                                    {% for name in log.participant_names %}
-                                        <span class="badge bg-info me-1">{{ name }}</span>
-                                    {% endfor %}
-                                {% elif log.notification_type == 'broadcast' %}
-                                    <span class="badge bg-warning">Broadcast</span>
-                                {% else %}
-                                    <span class="badge bg-secondary">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                <span class="badge bg-secondary">{{ log.notification_type }}</span>
-                            </td>
-                            <td>
-                                {% if log.attempted_send %}
-                                    <span class="badge bg-primary">Versand versucht</span>
-                                {% else %}
-                                    <span class="badge bg-warning">Kein Versand notwendig</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if log.attempted_send %}
-                                    {% if log.success %}
-                                        <span class="badge bg-success">Angenommen ({{ log.status_code }})</span>
-                                    {% else %}
-                                        <span class="badge bg-danger">Fehler ({{ log.status_code or 'Verbindung' }})</span>
-                                    {% endif %}
-                                {% else %}
-                                    <span class="badge bg-secondary">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {{ log.platform }}
-                            </td>
-                            <td>
-                                {% if log.subscription_deleted_at %}
-                                    <span class="badge bg-danger">Gelöscht am {{ log.subscription_deleted_at.strftime('%d.%m.%Y %H:%M') }}</span>
-                                {% elif not log.subscription %}
-                                    <span class="badge bg-danger">Gelöscht</span>
-                                {% elif not log.subscription.is_active %}
-                                    <span class="badge bg-warning text-dark">Pausiert</span>
-                                {% else %}
-                                    <span class="badge bg-success">Aktiv</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                <button class="btn btn-sm btn-outline-info" 
-                                        data-bs-toggle="collapse" 
-                                        data-bs-target="#log-details-{{ log.id }}">
-                                    <i class="fas fa-info-circle"></i>
-                                </button>
-                            </td>
-                        </tr>
-                        <tr class="collapse" id="log-details-{{ log.id }}">
-                            <td colspan="8">
-                                <div class="card card-body bg-body-tertiary">
-                                    <small>
-                                        <strong>Nachricht:</strong> {{ log.notification_data.body }}<br>
-                                        {% if log.error_message %}
-                                            <strong>Fehler:</strong> {{ log.error_message }}<br>
-                                        {% endif %}
-                                        <strong>Endpoint:</strong> {{ log.historical_endpoint }}<br>
-                                        <strong>Gerät:</strong> {{ log.historical_client_info }}
-                                    </small>
-                                </div>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+        </details>
+        {% else %}<p class="empty">Keine Geräte registriert.</p>{% endfor %}
+    </section>
+    {% set logs = grouped_logs[bus_id].logs %}
+    <details class="panel group">
+        <summary>Versandprotokoll <span class="pill">{{ logs|length }}</span></summary>
+        {% for log in logs %}
+        {% set payload = log.notification_data or {} %}
+        {% set kind = {'broadcast': 'Rundnachricht', 'test': 'Test', 'schedule_reminder': 'Erinnerung'}.get(log.notification_type, log.notification_type or 'Nachricht') %}
+        <details class="record">
+            <summary>
+                <span><strong>{{ log.participant_names|join(', ') or payload.participant_name or kind }}</strong>
+                    <small>{{ stamp(log.timestamp) }} · {{ log.platform if log.platform != 'Unknown' else 'Unbekannt' }}
+                        {% if log.subscription %} · {{ log.subscription.token_identifier[:4] }}…{% endif %}</small>
+                </span>
+                {% if not log.attempted_send %}<span class="pill">Übersprungen</span>
+                {% elif log.success %}<span class="pill good">Angenommen ({{ log.status_code }})</span>
+                {% else %}<span class="pill bad">Fehler ({{ log.status_code or 'Verbindung' }})</span>{% endif %}
+            </summary>
+            <div class="record-body">
+                <dl class="facts">
+                    <dt>Typ</dt><dd>{{ kind }}</dd>
+                    <dt>{{ 'Nachricht' if log.attempted_send else 'Grund' }}</dt><dd class="message">{{ payload.body or payload.reason or '–' }}</dd>
+                    {% if log.error_message %}<dt>Fehler</dt><dd>{{ log.error_message }}</dd>{% endif %}
+                    <dt>Abo</dt><dd>{% if log.subscription_deleted_at %}Gelöscht am {{ stamp(log.subscription_deleted_at) }}
+                    {% elif not log.subscription %}Gelöscht{% elif not log.subscription.is_active %}Pausiert{% else %}Aktiv{% endif %}</dd>
+                    <dt>Endpunkt</dt><dd>{{ log.historical_endpoint if log.historical_endpoint != 'Unknown' else '–' }}</dd>
+                </dl>
             </div>
-        </div>
-    </div>
-    {% endfor %}
-    
-    
-</div>
+        </details>
+        {% else %}<p class="empty">Noch keine Einträge.</p>{% endfor %}
+    </details>
+{% else %}<p class="empty">Keine Buslinien vorhanden.</p>{% endfor %}
 <script src="{{ url_for('static', filename='js/subscriptions.js') }}"></script>
 {% endblock %}
-

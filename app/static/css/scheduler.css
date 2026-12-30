@@ -1,9 +1,6 @@
+.scheduler .admin-heading { margin-bottom: 0; }
 .scheduler { max-width: 46rem; font-variant-numeric: tabular-nums; }
-[data-bs-theme="dark"] .scheduler { --bs-secondary-color: #b6c6d6; }
-[data-bs-theme="dark"] .scheduler .btn-outline-primary { --bs-btn-color: #91beff; --bs-btn-border-color: #668fca; }
-.scheduler h2 { font-size: 1.07rem; font-weight: 700; margin: 1.6rem 0 .65rem; }
 .scheduler h3 { font-weight: 650; font-size: 1rem; margin: 0; padding: .85rem 1rem; background: var(--bs-tertiary-bg); }
-.job-list { background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: 16px; overflow: hidden; box-shadow: 0 3px 12px #112c4710; }
 .job-list > * + * { border-top: 1px solid var(--bs-border-color); }
 .job-list summary { list-style: none; cursor: pointer; }
 .job-list summary::-webkit-details-marker { display: none; }

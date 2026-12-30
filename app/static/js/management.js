@@ -4,6 +4,6 @@ async function adminFetch(url, options = {}) {
         ...options,
         headers: {...options.headers, 'X-WB-Admin': '1'}
     });
-    if (response.status === 401) window.location.replace('/verwaltung');
+    if (response.status === 401) window.location.replace('/admin');
     return response;
 }
