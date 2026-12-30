@@ -5,17 +5,18 @@ const {readApp} = require('./support');
 
 const source = readApp('static/js/companions.js');
 
-async function render(days, activeWeekdays) {
+async function render(days, activeWeekdays, companions, filter = 'all') {
     const nodes = {};
+    const handlers = {};
     const root = {
         querySelector(key) {
             if (key.startsWith(".calendar")) return null;
             return nodes[key] ??= {addEventListener() {}};
         },
         querySelectorAll() { return []; },
-        setAttribute() {}, addEventListener() {}
+        setAttribute() {}, addEventListener(key, fn) { handlers[key] = fn; }
     };
-    const page = {days, activeWeekdays, today: days[0].date, minCompanions: 1, companions: []};
+    const page = {days, activeWeekdays, today: days[0].date, minCompanions: 1, companions: companions ?? []};
     vm.runInNewContext(source, {
         document: {getElementById: () => root}, window: {addEventListener() {}},
         AbortController, URLSearchParams, setTimeout, clearTimeout,
@@ -23,6 +24,10 @@ async function render(days, activeWeekdays) {
         fetchWithAuth: async () => ({ok: true, json: async () => page})
     });
     await new Promise(setImmediate);
+    if (companions) {
+        handlers.click({target: {closest: () => ({dataset: {action: 'tab', key: 'people'}})}});
+        if (filter !== 'all') handlers.change({target: {id: 'peopleFilter', value: filter}});
+    }
     return nodes['#panel'].innerHTML;
 }
 
@@ -33,6 +38,30 @@ function twoWeeks() {
         isActive: i % 7 < 5, companions: [], plannedIds: []
     }));
 }
+
+test('Feste und individuelle Dienste stehen gemeinsam vor den Springern, jeweils A–Z', async () => {
+    const people = [
+        {id: 1, name: 'Zora', monday: true, wednesday: true, customSchedules: []},
+        {id: 2, name: 'Theo', is_substitute: true, customSchedules: []},
+        {id: 3, name: 'Änne', customSchedules: [{weekday: 4, interval_weeks: 2}]},
+        {id: 4, name: 'Ben', is_substitute: true, customSchedules: []},
+        {id: 5, name: 'Clara', tuesday: true, customSchedules: [{weekday: 4, interval_weeks: 3}]}
+    ];
+    const list = filter => render(twoWeeks(), weekdays, people, filter);
+    const ids = html => Array.from(html.matchAll(/data-action="person" data-id="(\d+)"/g), m => +m[1]);
+    const all = await list();
+    assert.deepEqual(ids(all), [3, 5, 1, 4, 2]);
+    assert.match(all, /Mit festen Tagen<span>3<\/span>/);
+    assert.match(all, /Springer<span>2<\/span>/);
+    assert.match(all, /Alle 2 Wochen/);
+    assert.equal((all.match(/class="weekStrip/g) || []).length, 3);
+    assert.deepEqual(ids(await list('regular')), [3, 5, 1]);
+    const spring = await list('spring');
+    assert.deepEqual(ids(spring), [4, 2]);
+    assert.doesNotMatch(spring, /id="group-regular"|weekStrip/);
+    assert.deepEqual(ids(await list('4')), [3, 5]);
+    assert.match(await list('3'), /Keine passenden Begleiter/);
+});
 
 test('Dienstplan trennt Absage, Ferien und offene Dienste und zeigt Notizen nur als Symbol', async () => {
     const days = twoWeeks();

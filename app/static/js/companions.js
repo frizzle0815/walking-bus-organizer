@@ -324,37 +324,53 @@
                 : p.rules.length === 1 && p.rules[0].every > 1
                   ? 'Alle ' + p.rules[0].every + ' Wochen'
                   : 'Individuell';
+        const strip = p.mode === 'spring' ? '' : `<span class="weekStrip ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}" aria-hidden="true">
+            ${columns.map((i) => `<b class="${hasDay(p, i) ? 'on' : ''}">${weekdays[i].slice(0, 2)}</b>`).join('')}
+        </span>`;
         return `<button class="line personLine" data-action="person" data-id="${p.id}" aria-label="${esc(p.name)}, ${schedule(p)}, bearbeiten">
  <span class="avatar ${p.mode}">${esc((Array.from(p.name)[0] || '').toUpperCase())}</span>
  <span class="flex1"><span class="name">${esc(p.name)}</span>${detail ? `<span class="desc">${detail}</span>` : ''}</span>
- <span class="weekStrip ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}" aria-hidden="true">${p.mode === 'spring' ? '<span class="reserve">Springer</span>' : columns.map((i) => `<b class="${hasDay(p, i) ? 'on' : ''}">${weekdays[i].slice(0, 2)}</b>`).join('')}</span>
- ${icon('edit')}</button>`;
+ ${strip}${icon('edit')}</button>`;
     }
 
     function peopleTab() {
         const columns = keys.flatMap((key, i) =>
             i < 5 || activeDays.includes(key) || people.some((p) => hasDay(p, i)) ? [i] : [],
         );
+        const groups = [
+            ['regular', 'Mit festen Tagen'],
+            ['spring', 'Springer'],
+        ];
         const choices = [
             ['all', 'Alle anzeigen'],
-            ['regular', 'Regelmäßig'],
-            ['spring', 'Springer'],
+            ...groups,
             ...columns.map((i) => [String(i), weekdays[i]]),
         ];
         if (!choices.some(([key]) => key === peopleFilter)) peopleFilter = 'all';
-        const visible = people.filter((p) => {
-            if (peopleFilter === 'all') return true;
-            if (peopleFilter === 'regular') return p.mode !== 'spring';
-            if (peopleFilter === 'spring') return p.mode === 'spring';
-            return hasDay(p, Number(peopleFilter));
-        });
+        // Nur die Übersicht gruppieren. Im Tageseditor bleibt die gemeinsame A–Z-Liste.
+        const visible = { regular: [], spring: [] };
+        const filterDay = Number(peopleFilter);
+        for (const p of people) {
+            const group = p.mode === 'spring' ? 'spring' : 'regular';
+            const matchesDay = Number.isInteger(filterDay) && hasDay(p, filterDay);
+            if (peopleFilter === 'all' || peopleFilter === group || matchesDay) visible[group].push(p);
+        }
+        const count = visible.regular.length + visible.spring.length;
+        const sections = groups.map(([key, label]) => {
+            const members = visible[key];
+            if (!members.length) return '';
+            return `<section class="peopleGroup ${key}" aria-labelledby="group-${key}">
+                <h3 id="group-${key}" class="flex">${icon(key === 'spring' ? 'swap' : 'calendar')}${label}<span>${members.length}</span></h3>
+                ${members.map((p) => personLine(p, columns)).join('')}
+            </section>`;
+        }).join('');
         return `<label class="peopleHead">Mindestanzahl pro Tag<select id="minimum">${numbers(6)
             .map((n) => option(n, n ? n + ' Begleiter' : 'Keine', minimum))
             .join('')}</select></label>
  <button class="primary wide personAdd" data-action="new">${icon('plus')}Begleiter anlegen</button>
- <div class="rosterCard"><div class="bar flex peopleBar">${icon('group')}<h2>Begleiter</h2><strong>${visible.length}</strong><span class="flex1"></span>
+ <div class="rosterCard"><div class="bar flex peopleBar">${icon('group')}<h2>Begleiter</h2><strong>${count}</strong><span class="flex1"></span>
  <select id="peopleFilter" aria-label="Begleiter filtern">${choices.map(([v, label]) => option(v, label, peopleFilter)).join('')}</select></div>
- ${visible.map((p) => personLine(p, columns)).join('') || '<p style="padding:18px">Keine passenden Begleiter.</p>'}</div>
+ ${sections || '<p style="padding:18px">Keine passenden Begleiter.</p>'}</div>
  <p class="note">Tippe auf einen Namen, um den Regelplan zu ändern.</p>`;
     }
 

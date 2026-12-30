@@ -398,13 +398,27 @@
     width: clamp(154px, 46vw, 220px);
     flex-shrink: 0;
 }
-#companions .reserve {
-    grid-column: 1/-1;
-    text-align: center;
+#companions .peopleGroup h3 {
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    font-weight: 700;
+    background: var(--grey);
+    color: var(--ink);
+}
+#companions .peopleGroup h3 i {
+    color: var(--wb-green-text);
+}
+#companions .peopleGroup.spring h3 i {
+    color: var(--blue);
+}
+#companions .peopleGroup h3 span {
+    margin-left: auto;
     color: var(--muted);
-    font-size: 0.82rem;
-    font-weight: 500;
-    line-height: 29px;
+}
+#companions .peopleGroup.spring .line {
+    min-height: 44px;
+    padding-block: 6px;
 }
 #companions .weekStrip b {
     border-radius: 6px;
