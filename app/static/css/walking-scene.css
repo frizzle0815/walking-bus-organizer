@@ -1,3 +1,9 @@
+/* Startseite, Live-Demo und Projektseite bleiben nativ scrollbar. */
+@media not (forced-colors: active) {
+    html { scrollbar-width: none; }
+    html::-webkit-scrollbar { display: none; }
+}
+
 /* Auf kurzen Seiten füllt der freie Platz über der Szene das Display. */
 body {
     display: flex;
