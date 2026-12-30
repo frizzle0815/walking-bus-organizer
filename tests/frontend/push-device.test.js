@@ -40,6 +40,18 @@ function setup() {
     return {context, calls, manager, handlers};
 }
 
+test('Push-Worker lädt bei der Installation nur lokale Symbole', async () => {
+    const {context, handlers} = setup();
+    const urls = [];
+    context.caches = {open: async () => ({add: async url => urls.push(url)})};
+    context.self.skipWaiting = async () => {};
+    let installation;
+    handlers.install({waitUntil(promise) { installation = promise; }});
+    await installation;
+    assert.ok(urls.length > 0);
+    for (const url of urls) assert.match(url, /^\/static\/icons\//);
+});
+
 test('Teilnehmerwechsel verwendet dasselbe Browser-Abo', async () => {
     const {context, calls} = setup();
     await context.page.subscribeUserToPush([1]);

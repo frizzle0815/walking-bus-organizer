@@ -40,6 +40,12 @@ FILE_VERSIONS = {
     for pattern in ('css/*.css', 'js/*.js') for path in STATIC.glob(pattern)
 }
 
+# Die Versionsnummer im Ordner gilt auch für relative Schriftpfade aus den Stylesheets.
+VENDOR_FILES = {
+    path.relative_to(STATIC).as_posix()
+    for path in (STATIC / 'vendor').rglob('*') if path.is_file()
+}
+
 PUSH_VERSION = sha256((STATIC / 'service-worker.js').read_bytes() +
                       (STATIC / 'js/push-device.js').read_bytes()).hexdigest()[:16]
 
@@ -73,8 +79,10 @@ def version_static_url(endpoint, values):
 @bp.after_app_request
 def cache_policy(response):
     if request.endpoint == 'static':
-        version = FILE_VERSIONS.get(request.view_args.get('filename'))
-        if version and request.args.get('v') == version and response.status_code == 200:
+        filename = request.view_args.get('filename')
+        version = FILE_VERSIONS.get(filename)
+        if response.status_code == 200 and (
+                filename in VENDOR_FILES or (version and request.args.get('v') == version)):
             response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
     elif request.blueprint == bp.name:
         if request.endpoint in ('main.live_state', 'main.check_auth'):

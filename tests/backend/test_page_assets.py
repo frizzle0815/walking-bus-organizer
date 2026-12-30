@@ -5,6 +5,7 @@ import re
 import struct
 from datetime import date, datetime
 from unittest.mock import patch
+from urllib.parse import urljoin
 
 from flask import render_template
 
@@ -21,6 +22,7 @@ class PageAssets(AppCase):
                         template, today='2027-01-03', tokens=[],
                         grouped_subscriptions={}, grouped_logs={}, system={}, groups={},
                         token_count=0, max_tokens=5)
+                    self.assertNotRegex(html, r'<(?:script|link)\b[^>]+(?:src|href)="(?:https?:)?//')
                     for url in re.findall(r'(?:src|href)="(/static/(?:css|js)/[^"]+)"', html):
                         if url.split('?')[0] in checked:
                             continue
@@ -32,6 +34,32 @@ class PageAssets(AppCase):
                         checked.add(url.split('?')[0])
         self.assertIn('/static/js/auth.js', checked)
         self.assertIn('/static/css/base.css', checked)
+
+    def test_bundled_libraries_and_icon_fonts_are_local_and_cacheable(self):
+        html = self.client.get('/').text
+        files = re.findall(r'(?:src|href)="(/static/vendor/[^"]+)"', html)
+        self.assertEqual({url.rsplit('/', 1)[1] for url in files}, {
+            'bootstrap.min.css', 'bootstrap.bundle.min.js', 'bootstrap-icons.min.css',
+            'all.min.css', 'axios.min.js', 'pwacompat.min.js',
+        })
+        fonts = set()
+        for url in files:
+            with self.client.get(url) as asset:
+                self.assertEqual(asset.status_code, 200, url)
+                self.assertTrue(asset.cache_control.immutable, url)
+                if url.endswith('.css'):
+                    for ref in re.findall(r"""url\(["']?([^"')]+)""", asset.text):
+                        if not ref.startswith('data:'):
+                            fonts.add(urljoin(url, ref))
+        self.assertTrue(any('bootstrap-icons.woff2' in font for font in fonts))
+        self.assertTrue(any('fa-solid-900.woff2' in font for font in fonts))
+        for url in fonts:
+            self.assertTrue(url.startswith('/static/vendor/'), url)
+            with self.client.get(url) as font:
+                self.assertEqual(font.status_code, 200, url)
+                self.assertTrue(font.cache_control.immutable, url)
+                if '.woff2' in url:
+                    self.assertEqual(font.data[:4], b'wOF2')
 
     def test_offline_fallback_is_self_contained(self):
         offline = self.client.get('/static/offline.html')

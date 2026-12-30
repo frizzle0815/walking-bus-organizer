@@ -1,18 +1,14 @@
 const STATIC_CACHE = 'walking-bus-static-v1';
 
 importScripts('/static/js/push-device.js');
-const CACHE_VERSION = 'v39'; // Increment this when you update your service worker
+const CACHE_VERSION = 'v40'; // Increment this when you update your service worker
 
 const PUSH_ICON = '/static/icons/walkbus-192.png';
 const PUSH_BADGE = '/static/icons/bus-simple-solid.png';
 const URLS_TO_CACHE = [
     PUSH_ICON,
     PUSH_BADGE,
-    '/static/icons/walkbus-512.png',
-    'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css',
-    'https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js',
-    'https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css'
+    '/static/icons/walkbus-512.png'
 ];
 
 // Installation handler
@@ -22,7 +18,7 @@ self.addEventListener('install', (event) => {
         Promise.all([
             caches.open(STATIC_CACHE).then(cache => {
                 console.log('[SW] Caching static resources');
-                // Ein nicht erreichbares CDN darf das Push-Update nicht blockieren.
+                // Ein fehlendes Symbol darf das Push-Update nicht blockieren.
                 return Promise.allSettled(URLS_TO_CACHE.map(url => cache.add(url)));
             }),
             self.skipWaiting()

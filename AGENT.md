@@ -18,7 +18,7 @@
 - **Main components**: `app/` (Flask app), `migrations/` (DB schema), `data/` (runtime data)
 - **Key modules**: `app/models.py` (SQLAlchemy ORM), `app/routes/` (HTTP endpoints), `app/services/` (business logic)
 - Register route modules in `app/routes/__init__.py` on the shared `main` blueprint. Keep endpoint names stable for `url_for`. The registration app has its own blueprint.
-- Per-page assets live in `app/static/css/` and `app/static/js/`. Keep page styles before base styles. The manifest bootstrap and dashboard recovery stay inline so they work before external scripts load.
+- Per-page assets live in `app/static/css/` and `app/static/js/`. Keep page styles before base styles. The manifest bootstrap and dashboard recovery stay inline so they work before the other scripts load.
 - `migrate.py` (Docker) and `migrate_and_run.py` (development) share `app/database_setup.py`. Only the development entry point may generate migrations. `run_migration.py` is a manual legacy table check.
 - **Real-time features**: Server-Sent Events (SSE), Redis pub/sub, push notifications
 - **PWA support**: Service worker, offline capability, mobile-first design
@@ -58,6 +58,7 @@
 - The live snapshot and cookie check return X-WB-Version. Use the versioned worker URLs with the existing scopes. Wait for saves before reloading. The one-time v1.07b exception in upgradeLegacyDashboard requires the unversioned worker, its old cache and a single dashboard window. That page reloads immediately on controllerchange and cannot signal a pending save. Verify the upgrade with a valid cookie, local backup, expired PWA installation link, token renewal and an existing subscription.
 
 ## Dependency updates and publication
+- The Walking Bus PWA and management pages ship browser dependencies from `app/static/vendor/`. Use the npm distributions of `axios`, `bootstrap`, `bootstrap-icons`, `@fortawesome/fontawesome-free` and `pwacompat` with their licenses. Copy the minified files and referenced fonts, omitting source maps and their links. Keep relative font paths. Always use a new versioned folder on updates and change the paths in `base.html` and `_management_base.html` because those URLs are cached as immutable. Vendored files require manual updates.
 - `requirements.txt` pins the direct and indirect Python packages. The test job and Dockerfile install with `--no-deps` and run `pip check`. Add any newly required package explicitly. Use the Python image pinned in the Dockerfile to verify the environment.
 - Run `python3 -m unittest discover -s .github/scripts` to check the Dependabot merge policy without accessing GitHub.
 - The image workflow tests pushes and pull requests with PostgreSQL 15. Only successful pushes outside Dependabot branches and manual dispatches publish images.
