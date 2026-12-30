@@ -784,38 +784,59 @@ globalThis.walkingScene = (() => {
         }
         startBlinks();
     }
+    const stations = document.getElementById('stations');
+    const showcase = stations?.dataset?.showcase === 'true';
+    let inView = !showcase || !('IntersectionObserver' in window);
+    let selectedDate, peekTimer, nextPeek, visitor, removalTimer;
+    let lastStation, lastChild, lastPosition;
+
     function render(date, forecast) {
         if (!date) return;
+        const dayChanged = selectedDate && selectedDate !== date;
+        selectedDate = date;
         current = conditions(date, forecast);
         requestAnimationFrame(paint);
-        planPeek();
+        planPeek(dayChanged);
     }
-    // Pro sichtbarem Besuch nur einmal würfeln. Tageswechsel, neue Wetterdaten
-    // und erneute Live-Verbindungen sind keine neuen Besuche.
-    const peekKey = 'walkingBus.lastPeek';
-    const peekPause = 15 * 60 * 1000;
-    let lastPeek = 0;
-    let peekTimer;
-    let visitor;
-    function onBreak() {
-        try {
-            lastPeek = Number(localStorage.getItem(peekKey)) || lastPeek;
-        } catch {
-            // Ohne Webspeicher gilt die Pause innerhalb der geöffneten Seite.
+
+    function regularDelay() {
+        return showcase ? 8000 + Math.random() * 4000 : 25000 + Math.random() * 25000;
+    }
+
+    function schedulePeek(delay) {
+        // Ein Tageswechsel darf ein geplantes Winken vorziehen, nie verzögern.
+        const due = Date.now() + delay;
+        if (peekTimer !== undefined && nextPeek <= due) return;
+        clearTimeout(peekTimer);
+        nextPeek = due;
+        peekTimer = setTimeout(peekOut, delay);
+    }
+
+    function planPeek(dayChanged = false) {
+        if (!stations || !current || !inView || document.hidden || reducedMotion.matches) return;
+        if (peekTimer === undefined) {
+            if (showcase) schedulePeek(600 + Math.random() * 600);
+            else schedulePeek(Math.random() < 0.6 ? 1000 + Math.random() * 2000 : regularDelay());
+        } else if (dayChanged && !showcase && Math.random() < 0.2) {
+            schedulePeek(1000 + Math.random() * 2000);
         }
-        const elapsed = Date.now() - lastPeek;
-        return elapsed >= 0 && elapsed < peekPause;
     }
-    function planPeek() {
-        if (peekTimer !== undefined || document.hidden) return;
-        peekTimer = null;
-        if (reducedMotion.matches || onBreak() || Math.random() >= 0.25) return;
-        peekTimer = setTimeout(peekOut, 1200 + Math.random() * 2300);
+
+    function stopPeeks() {
+        clearTimeout(peekTimer);
+        peekTimer = undefined;
+        clearTimeout(removalTimer);
+        visitor?.remove();
+        visitor = null;
     }
 
     function peekOut() {
-        if (document.hidden || reducedMotion.matches || onBreak()) return;
-        if (document.querySelector('.station-climber, dialog[open], .offcanvas.show, .offcanvas.showing')) return;
+        peekTimer = undefined;
+        if (document.hidden || reducedMotion.matches || !inView) return;
+        if (visitor || document.querySelector('.station-climber, dialog[open], .offcanvas.show, .offcanvas.showing')) {
+            schedulePeek(2000);
+            return;
+        }
         const headers = [...document.querySelectorAll('#stations [data-station-id] > .station-header')].filter(
             (header) => {
                 const { top, bottom, left, width } = header.getBoundingClientRect();
@@ -827,9 +848,23 @@ globalThis.walkingScene = (() => {
                 );
             },
         );
-        if (!headers.length) return;
-        const header = headers[Math.floor(Math.random() * headers.length)];
-        const who = Math.floor(Math.random() * people.length);
+        if (!headers.length) {
+            schedulePeek(stations.querySelector('.station-header') ? 2000 : regularDelay());
+            return;
+        }
+        const choices = headers.length > 1
+            ? headers.filter(header => header.parentElement.dataset.stationId !== lastStation)
+            : headers;
+        const header = choices[Math.floor(Math.random() * choices.length)];
+        lastStation = header.parentElement.dataset.stationId;
+        // Jeweils ein anderes Kind und mindestens 24 Prozentpunkte Abstand.
+        const who = lastChild === undefined
+            ? Math.floor(Math.random() * people.length)
+            : (lastChild + 1 + Math.floor(Math.random() * (people.length - 1))) % people.length;
+        lastChild = who;
+        lastPosition = lastPosition === undefined
+            ? Math.random() * 72
+            : (lastPosition + 24 + Math.random() * 24) % 72;
         const [shirt, , accent, skin] = people[who];
         const hand =
             l('M52 37L53 15', shirt, 12) +
@@ -844,29 +879,21 @@ globalThis.walkingScene = (() => {
         const node = document.createElement('span');
         node.className = 'station-visitor';
         node.setAttribute('aria-hidden', 'true');
-        node.style.left = 16 + Math.random() * 72 + '%';
+        node.style.left = 16 + lastPosition + '%';
         node.style.setProperty('--visit-duration', duration + 'ms');
         node.innerHTML = svg(grp('giggle', g(-7, 0, head, -7) + grp('hello', hand)), '-80 -62 160 91');
         visitor = node;
         header.append(node);
-        lastPeek = Date.now();
-        try {
-            localStorage.setItem(peekKey, String(lastPeek));
-        } catch {
-            // Die Animation funktioniert auch ohne dauerhaften Speicher.
-        }
-        setTimeout(() => {
+        removalTimer = setTimeout(() => {
             node.remove();
-            if (visitor === node) visitor = null;
+            visitor = null;
         }, duration + 200);
+        schedulePeek(regularDelay());
     }
 
     function stopAnimations() {
         stopBlinks();
-        clearTimeout(peekTimer);
-        peekTimer = undefined;
-        visitor?.remove();
-        visitor = null;
+        stopPeeks();
         document.querySelectorAll('.station-climber').forEach((node) => node.remove());
     }
     // Schirm und Ausrutscher sind bei jedem Wetter möglich. Bei Regen
@@ -904,8 +931,11 @@ globalThis.walkingScene = (() => {
             }
         });
         reducedMotion.addEventListener?.('change', () => {
-            if (reducedMotion.matches) stopBlinks();
-            else startBlinks();
+            if (reducedMotion.matches) stopAnimations();
+            else {
+                startBlinks();
+                planPeek();
+            }
         });
         new MutationObserver(paint).observe(document.documentElement, {
             attributes: true,
@@ -918,12 +948,27 @@ globalThis.walkingScene = (() => {
                 else stopBlinks();
             });
             observer.observe(host);
+            // Die Demo wird im iframe oft schon vor dem Scrollen geladen.
+            if (showcase) {
+                new IntersectionObserver(([entry]) => {
+                    inView = entry.isIntersecting;
+                    if (inView) planPeek();
+                    else stopPeeks();
+                }).observe(stations);
+            }
         }
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) stopAnimations();
-            else paint();
+            else {
+                paint();
+                planPeek();
+            }
         });
         window.addEventListener('pagehide', stopAnimations);
+        window.addEventListener('pageshow', () => {
+            startBlinks();
+            planPeek();
+        });
         if (typeof globalDailyStatus !== 'undefined' && globalDailyStatus) {
             render(globalDailyStatus.currentDate, globalDailyStatus.weather?.data);
         }

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const {readApp} = require('./support');
 
-function setup(random = Math.random) {
+function setup(random = Math.random, stations = null) {
     const timers = new Map();
     const events = {};
     const host = {
@@ -13,7 +13,7 @@ function setup(random = Math.random) {
     };
     const document = {
         documentElement: {dataset: {}},
-        getElementById: () => host,
+        getElementById: id => id === 'stations' ? stations : host,
         querySelectorAll: () => [],
         addEventListener(name, fn) { events[name] = fn; },
         createElement() {
@@ -26,7 +26,7 @@ function setup(random = Math.random) {
             return node;
         }
     };
-    const motion = {matches: false};
+    const motion = {matches: false, addEventListener(name, fn) { events.motion = fn; }};
     const context = {
         Math: Object.assign(Object.create(Math), {random}),
         document, window: {innerHeight: 700, addEventListener() {}}, matchMedia: () => motion,
@@ -68,7 +68,7 @@ test('Wind, Regen, Schnee und veraltete Daten wechseln das Motiv', () => {
 });
 
 test('Jedes Kind blinzelt unabhängig mit neu ausgeloster Pause', () => {
-    const rolls = [.8, .1, .4, .9, .2, .7, .3, .8, .1];
+    const rolls = [.8, .1, .4, .9, .2, .7, .8, .1];
     const {host, scene, document, timers, events} = setup(() => rolls.shift());
     const kids = Array.from({length: 6}, () => {
         const classes = new Set();
@@ -143,42 +143,61 @@ test('Kletterarten, Abrutschen und Schirmflug sind auch bei trockenem Wetter mö
     assert.equal(variant({wind_kmh: 30, stale: true}, .1), 'glide');
 });
 
-test('Nur ein Zufallsversuch je Besuch, auch bei Tageswechsel und neuen Wetterdaten', () => {
-    let count = 0;
-    const {scene, document, timers, events} = setup(() => count++ ? 0 : .25);
+test('Öffnen, Tageswechsel und Live-Daten teilen sich einen Timer ohne Besuchssperre', () => {
+    const rolls = [.6, .5, .2, .19, .5, .1, .9, .59, 0];
+    const {scene, document, timers, events} = setup(() => rolls.shift(), {});
     scene.render('2026-04-13');
+    assert.deepEqual([...timers.values()], [37500]);
     scene.render('2026-04-13', {precipitation: 1});
     scene.render('2026-04-14');
-    assert.equal(timers.size, 0);
+    assert.deepEqual([...timers.values()], [37500]);
+    scene.render('2026-04-15');
+    assert.deepEqual([...timers.values()], [2000]);
+    scene.render('2026-04-16');
+    assert.deepEqual([...timers.values()], [2000]);
     document.hidden = true;
     events.visibilitychange();
+    assert.equal(timers.size, 0);
     document.hidden = false;
     events.visibilitychange();
-    scene.render('2026-04-13');
-    assert.deepEqual([...timers.values()], [1200]);
-    document.hidden = true;
-    events.visibilitychange();
-    assert.equal(timers.size, 0);
+    scene.render('2026-04-16');
+    assert.deepEqual([...timers.values()], [1000]);
+    assert.equal(rolls.length, 0);
 });
 
-test('Nur sichtbare Schilder, das Kletterkind hat Vorrang und die Pause bleibt beim Zurückkehren erhalten', () => {
-    const {scene, document, timers, events} = setup(() => .1);
+function visits(showcase = false) {
+    const state = setup(() => .1, {dataset: {showcase: String(showcase)}});
+    const {scene, document, timers} = state;
     const shown = [];
-    function header(top) {
-        return {
-            getBoundingClientRect: () => ({top, bottom: top + 40, left: 30, width: 300}),
-            contains(item) { return item === this; },
-            append: node => shown.push({top, node})
-        };
-    }
-    const headers = [header(25), header(100), header(200), header(680)];
-    document.elementFromPoint = (x, y) => y < 50 ? headers[0] : headers[2];
+    const headers = [25, 100, 200, 680].map(top => ({
+        parentElement: {dataset: {stationId: String(top)}},
+        getBoundingClientRect: () => ({top, bottom: top + 40, left: 30, width: 300}),
+        contains(item) { return item === this; },
+        append: node => shown.push({top, node})
+    }));
+    document.elementFromPoint = (x, y) => headers.find(header => header.getBoundingClientRect().top === y - 2);
     document.querySelector = () => null;
     document.querySelectorAll = selector => selector.includes('station-header') ? headers : [];
     scene.render('2026-04-13');
-    const [appear] = timers.keys();
-    timers.delete(appear);
-    appear();
+    function run(delay) {
+        const callback = [...timers.keys()].find(fn => timers.get(fn) === delay);
+        assert.ok(callback, 'Timer für ' + delay + ' ms fehlt');
+        timers.delete(callback);
+        callback();
+    }
+    return {...state, shown, run};
+}
+
+test('Nur sichtbare Schilder, Dialoge und Kletterkind haben Vorrang, erneutes Öffnen ohne Sperre', () => {
+    const {scene, document, timers, events, shown, run} = visits();
+    document.querySelector = selector => selector.includes('dialog[open]');
+    run(1200);
+    document.querySelector = selector => selector.includes('.station-climber');
+    run(2000);
+    assert.equal(shown.length, 0);
+    document.querySelector = () => null;
+    document.elementFromPoint = () => document.querySelectorAll('.station-header')[2];
+    run(2000);
     assert.equal(shown.length, 1);
     assert.equal(shown[0].top, 200);
     const visitor = shown[0].node;
@@ -186,14 +205,30 @@ test('Nur sichtbare Schilder, das Kletterkind hat Vorrang und die Pause bleibt b
         assert.ok(visitor.innerHTML.includes(`class="${part}"`));
     }
     assert.equal(visitor.style['--visit-duration'], '5000ms');
-    assert.deepEqual([...timers.values()], [5200]);
+    assert.deepEqual([...timers.values()], [5200, 27500]);
     scene.climb({append() {}});
-    assert.ok(shown[0].node.removed);
-    timers.clear();
+    assert.ok(visitor.removed);
     document.hidden = true;
     events.visibilitychange();
     document.hidden = false;
     events.visibilitychange();
-    scene.render('2026-04-13');
-    assert.equal(timers.size, 0);
+    run(1200);
+    assert.equal(shown.length, 2);
 });
+
+for (const showcase of [false, true]) {
+    test((showcase ? 'Demo' : 'App') + ' wechselt regelmäßig Kind, Platz und Station', () => {
+        const {shown, run, motion, events, timers} = visits(showcase);
+        run(showcase ? 660 : 1200);
+        run(5200);
+        assert.ok(shown[0].node.removed);
+        run(showcase ? 8400 : 27500);
+        assert.deepEqual(shown.map(item => item.top), [100, 200]);
+        assert.notEqual(shown[0].node.innerHTML, shown[1].node.innerHTML);
+        assert.notEqual(shown[0].node.style.left, shown[1].node.style.left);
+        motion.matches = true;
+        events.motion();
+        assert.ok(shown[1].node.removed);
+        assert.equal(timers.size, 0);
+    });
+}
