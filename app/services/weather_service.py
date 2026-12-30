@@ -270,7 +270,8 @@ class WeatherService:
         db.session.execute(stmt.on_conflict_do_update(index_elements=keys, set_=values))
 
     def save_records(self, data):
-        cutoff = weather_day_start(get_current_date())
+        today = get_current_date()
+        cutoff = weather_day_start(today)
         updated = get_current_time().astimezone(timezone.utc).replace(tzinfo=None)
         rows = {}
         for kind in ('minutely', '15min', 'hourly', 'daily'):
@@ -284,6 +285,13 @@ class WeatherService:
                     # Ungültige Einzelwerte dürfen keine brauchbare Prognose überschreiben.
                     continue
                 rows[timestamp, kind] = dict(timestamp=timestamp, forecast_type=kind, created_at=updated, **values)
+        if data.get('daily'):
+            # Jenseits der 48 Stunden gibt es keine Viertelstundenwerte als Ersatz.
+            days = {local_time(stamp).date() for stamp, kind in rows if kind == 'daily'}
+            missing = {today + timedelta(days=i) for i in range(3, 6)} - days
+            if missing:
+                app.logger.warning("[WEATHER] OpenWeather 1day: Keine nutzbaren Tageswerte für %s",
+                                   ", ".join(map(str, sorted(missing))))
         self._upsert(Weather, list(rows.values()), ['timestamp', 'forecast_type'])
         return len(rows)
 

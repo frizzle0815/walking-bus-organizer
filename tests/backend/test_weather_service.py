@@ -12,6 +12,57 @@ from .bus_case import BusCase
 
 
 class WeatherServiceTests(BusCase):
+    @patch('app.services.weather_service.redis_client')
+    @patch('app.services.weather_service.requests.get')
+    def test_daily_forecast_uses_latest_fetch_after_timestamp_change(self, get, redis):
+        service = WeatherService()
+        days = [self.now + timedelta(days=i) for i in range(6)]
+
+        def daily(day, hour, pop):
+            return dict(dt=day.replace(hour=hour, minute=0).timestamp(),
+                        weather=[dict(id=500)], rain=12, pop=pop)
+
+        # Alte und neue Zeitreihen können denselben lokalen Tag mit
+        # unterschiedlichen Uhrzeiten kennzeichnen.
+        with patch('app.services.weather_service.get_current_time', return_value=self.now - timedelta(hours=4)):
+            service.save_records({'daily': [daily(day, 12, .1) for day in days]})
+            db.session.commit()
+        get.return_value.json.side_effect = [
+            dict(data=[dict(dt=self.now.timestamp(), precipitation=0)]),
+            dict(data=[dict(dt=day.replace(minute=m).timestamp(), weather=[dict(id=800)], pop=0)
+                       for day in days[:3] for m in (15, 30, 45)]),
+            dict(data=[daily(day, 0, .8) for day in days]),
+        ]
+        with patch('app.services.weather_service.get_current_time', return_value=self.now):
+            self.assertTrue(service.update_weather()['success'])
+        forecasts = self.client.get('/api/weather/get-calculations').json
+        live = self.client.get('/api/live-state').json['days']
+        for offset, day in enumerate(days):
+            date = day.date().isoformat()
+            with self.subTest(offset=offset):
+                data = forecasts[date]['data']
+                self.assertEqual(data, live[date]['weather']['data'])
+                self.assertFalse(data['stale'])
+                if offset >= 3:
+                    self.assertEqual(data['calculation_type'], 'daily')
+                    self.assertEqual(data['pop'], .8)
+                    self.assertEqual(data['last_updated'], self.now.isoformat())
+                    self.assertEqual(data['expires_at'], self.now.timestamp() + 7200)
+                elif offset > 0:
+                    self.assertEqual(data['calculation_type'], '15min')
+
+        # Erfolgreiche Kurzfristabrufe dürfen ausgefallene Tageswerte nicht auffrischen.
+        later = self.now + timedelta(hours=2)
+        with patch('app.services.weather_service.get_current_time', return_value=later), \
+                patch('app.routes.weather.get_current_time', return_value=later):
+            with self.assertLogs(self.app.logger, level='WARNING') as logs:
+                service.save_records({'daily': [daily(days[3], 12, .5), daily(days[4], 12, .6)]})
+            self.assertIn(str(days[5].date()), logs.output[0])
+            service.update_weather_calculations()
+            forecasts = self.client.get('/api/weather/get-calculations').json
+            self.assertEqual(forecasts[str(days[3].date())]['data']['pop'], .5)
+            self.assertTrue(forecasts[str(days[5].date())]['data']['stale'])
+
     def test_scene_weather_from_existing_forecast(self):
         tomorrow = self.now + timedelta(days=1)
         service = WeatherService()

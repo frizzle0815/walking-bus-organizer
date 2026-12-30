@@ -62,7 +62,12 @@ class Forecast:
             elif record.forecast_type == 'hourly' and record.total_precipitation is not None:
                 self.hours[record.timestamp] = record
             elif record.forecast_type == 'daily' and record.total_precipitation is not None:
-                self.days[local_time(record.timestamp).date()] = record
+                # Der Prognosezeitpunkt kann sich beim API-Wechsel verschieben.
+                # Für denselben lokalen Tag zählt der neueste erfolgreiche Abruf.
+                day = local_time(record.timestamp).date()
+                previous = self.days.get(day)
+                if previous is None or (record.created_at or datetime.min) > (previous.created_at or datetime.min):
+                    self.days[day] = record
 
     def calculate(self, date, schedule, now):
         weekday = WEEKDAY_MAPPING[date.weekday()]
