@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import jwt
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import auth, db
 from app.init_buses import init_walking_buses
@@ -38,6 +39,7 @@ class TokenLifecycle(DatabaseCase):
 
         init_walking_buses()
         self.client.set_cookie('auth_token', legacy)
+        self.assertEqual(self.client.get('/pwa-login/previous').location, '/')
         self.assertEqual(self.client.get('/api/check-auth-cookie').json['auth_token'], legacy)
         restored = self.app.test_client()
         self.assertTrue(restored.post('/api/check-auth-localstorage', json={'token': legacy}).json['success'])
@@ -161,6 +163,70 @@ class TokenLifecycle(DatabaseCase):
             token.expiry = datetime.now() - timedelta(seconds=1)
             db.session.commit()
             self.assertEqual(self.client.get('/api/temp-tokens').json['tokens'], [])
+
+    def test_pwa_install_from_share_link_without_browser_cookies_then_restart(self):
+        headers = {'Accept': 'application/json'}
+        link = self.client.get('/api/generate-temp-token').json['share_url']
+        browser = self.app.test_client()
+        self.assertTrue(browser.get(link, headers=headers).json['success'])
+        browser.post('/api/pwa-setup', json={'browser_token': 'Install'})
+        path = '/pwa-login/Install'
+
+        # Die frisch installierte App hat weder Cookies noch lokalen Speicher des Browsers.
+        installed = self.app.test_client()
+        self.assertIn('js/pwa-login.js', installed.get(path).text)
+        login = installed.get(path, headers=headers)
+        self.assertTrue(login.cache_control.no_store)
+        self.assertTrue(login.json['success'])
+        token = login.json['auth_token']
+        self.assertEqual(installed.get_cookie('auth_token').value, token)
+        self.assertIsNone(db.session.get(TempToken, 'Install'))
+
+        # Der verbrauchte Installationslink bleibt die Start-URL.
+        start = installed.get(path)
+        self.assertEqual((start.status_code, start.location), (302, '/'))
+        self.assertTrue(start.cache_control.no_store and start.cache_control.private)
+        self.assertFalse(any(value.startswith('auth_token=') for value in start.headers.getlist('Set-Cookie')))
+        self.assertEqual(installed.get('/api/check-auth-cookie').json['auth_token'], token)
+
+        installed.delete_cookie('auth_token')
+        self.assertIn('js/pwa-login.js', installed.get(path).text)
+        self.assertTrue(installed.post('/api/check-auth-localstorage', json={'token': token}).json['success'])
+        self.assertEqual(installed.get(path).location, '/')
+
+    def test_pwa_start_with_cookie_leaves_installation_and_activity_untouched(self):
+        self.client.post('/api/pwa-setup', json={'browser_token': 'Pending'})
+        yesterday = datetime.now() - timedelta(hours=12)
+        self.record.last_used = yesterday
+        db.session.commit()
+        start = self.client.get('/pwa-login/Pending')
+        self.assertEqual((start.status_code, start.location), (302, '/'))
+        self.assertIsNotNone(db.session.get(TempToken, 'Pending'))
+        self.assertTrue(self.record.is_active)
+        self.assertEqual(self.record.last_used, yesterday)
+        self.assertEqual(AuthToken.query.count(), 1)
+
+    def test_pwa_start_rejects_invalid_expired_and_inactive_cookies(self):
+        path = '/pwa-login/previous'
+        for token in ('broken', jwt.encode({'exp': 1}, auth.SECRET_KEY, algorithm='HS256')):
+            self.client.set_cookie('auth_token', token)
+            self.assertIn('js/pwa-login.js', self.client.get(path).text)
+        self.client.set_cookie('auth_token', self.token)
+        with patch.dict(os.environ, WALKING_BUSES='1:Default Bus:changed'):
+            self.assertIn('js/pwa-login.js', self.client.get(path).text)
+        self.record.last_used = datetime.now() - auth.INACTIVITY - timedelta(minutes=1)
+        db.session.commit()
+        self.assertIn('js/pwa-login.js', self.client.get(path).text)
+        self.record.last_used = datetime.now()
+        self.record.invalidate('Revoked')
+        db.session.commit()
+        self.assertIn('js/pwa-login.js', self.client.get(path).text)
+
+    def test_pwa_start_retries_in_browser_after_temporary_database_failure(self):
+        with patch('app.routes.pwa.valid_login_token', side_effect=SQLAlchemyError('unavailable')):
+            response = self.client.get('/pwa-login/previous')
+        self.assertIn('js/pwa-login.js', response.text)
+        self.assertEqual(self.client.get('/pwa-login/previous').location, '/')
 
     def test_pwa(self):
         browser = 'testpwa'

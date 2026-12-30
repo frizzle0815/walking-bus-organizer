@@ -5,15 +5,17 @@ import os
 from datetime import datetime, timedelta
 
 from flask import (
-    Response, current_app, jsonify, render_template, request, send_from_directory, session,
-    url_for,
+    Response, current_app, jsonify, redirect, render_template, request, send_from_directory,
+    session, url_for,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 from .. import get_current_time
 from ..auth import (
     cleanup_expired_auth_tokens, cleanup_expired_tokens, create_auth_token, current_credentials,
-    require_auth, token_usable,
+    require_auth, token_usable, valid_login_token,
 )
+from ..logging_utils import log_failure
 from ..models import AuthToken, TempToken, db
 
 from . import bp
@@ -111,6 +113,15 @@ def setup_pwa_token():
 @bp.route("/pwa-login/<token>")
 def pwa_login_route(token):
     if request.headers.get('Accept') != 'application/json':
+        # Die Start-URL bleibt auch nach Einlösen des Installationslinks bestehen.
+        try:
+            if valid_login_token(request.cookies.get('auth_token')):
+                return redirect(url_for('main.index'))
+        except SQLAlchemyError as error:
+            db.session.rollback()
+            log_failure(current_app.logger, 'PWA-Schnellstart fehlgeschlagen', error)
+
+        # Erst die lokale Sicherung prüfen, dann ggf. den Link per JSON einlösen.
         return render_template('pwa-login.html', hide_menu=True, title='Walking Bus')
 
     cleanup_expired_tokens()

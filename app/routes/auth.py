@@ -2,14 +2,13 @@
 
 from datetime import datetime
 
-import jwt
 from flask import current_app, jsonify, render_template, request, session, url_for
 
 from ..auth import (
-    LOCKOUT_TIME, MAX_ATTEMPTS, SECRET_KEY, TOKEN_VALIDITY_MINUTES, cleanup_expired_auth_tokens,
+    LOCKOUT_TIME, MAX_ATTEMPTS, TOKEN_VALIDITY_MINUTES, cleanup_expired_auth_tokens,
     cleanup_expired_tokens, cleanup_old_tokens, create_auth_token, current_credentials, generate_temp_token,
     get_active_temp_tokens, get_consistent_hash, get_remaining_lockout_time, is_ip_allowed,
-    login_attempts, record_activity, record_attempt, require_auth, token_usable, valid_until,
+    login_attempts, record_activity, record_attempt, require_auth, token_usable, valid_login_token, valid_until,
 )
 from ..init_buses import init_walking_buses
 from ..logging_utils import log_failure
@@ -195,61 +194,27 @@ def revoke_auth_token(bus_id, identifier):
 @bp.route('/api/check-auth-cookie', methods=['GET'])
 def check_auth():
     token = request.cookies.get('auth_token')
-    if not token:
+    if not valid_login_token(token):
         return jsonify({"authenticated": False})
 
-    try:
-        # Nur Validierung, kein neuer Token
-        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        token_record = AuthToken.query.get(token)
-
-        if not token_usable(token_record) or not current_credentials(
-                payload.get('walking_bus_id'), payload.get('bus_password_hash')):
-            return jsonify({"authenticated": False})
-
-        return jsonify({
-            "authenticated": True,
-            "auth_token": token,  # Bestehender Token
-            "redirect_url": "/"
-        })
-
-    except jwt.InvalidTokenError:
-        return jsonify({"authenticated": False})
+    return jsonify(authenticated=True, auth_token=token, redirect_url="/")
 
 
 @bp.route('/api/check-auth-localstorage', methods=['POST'])
 def validate_token():
     token = request.json.get('token')
-    if not token:
+    if not valid_login_token(token):
         return jsonify({"success": False})
 
-    try:
-        # Nur Validierung durchführen
-        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        token_record = AuthToken.query.get(token)
-
-        if not token_usable(token_record) or not current_credentials(
-                payload.get('walking_bus_id'), payload.get('bus_password_hash')):
-            return jsonify({"success": False})
-
-        response = jsonify({
-            "success": True,
-            "auth_token": token,  # Bestehender Token
-            "redirect_url": "/"
-        })
-
-        # Cookie wiederherstellen
-        response.set_cookie(
-            'auth_token',
-            token,
-            httponly=True,
-            secure=True,
-            samesite='Strict'
-        )
-        return response
-
-    except jwt.InvalidTokenError:
-        return jsonify({"success": False})
+    response = jsonify(success=True, auth_token=token, redirect_url="/")
+    response.set_cookie(
+        'auth_token',
+        token,
+        httponly=True,
+        secure=True,
+        samesite='Strict'
+    )
+    return response
 
 
 @bp.route("/login", methods=["GET", "POST"])

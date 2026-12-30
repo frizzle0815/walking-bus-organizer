@@ -218,6 +218,22 @@ def current_credentials(bus_id, password_hash):
     return False
 
 
+def valid_login_token(token):
+    """Prüft eine bestehende Anmeldung, ohne sie zu verlängern oder zu verändern."""
+    if not token:
+        return False
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
+    except jwt.InvalidTokenError:
+        return False
+
+    record = db.session.get(AuthToken, token)
+    return bool(token_usable(record)
+                and record.walking_bus_id == payload.get('walking_bus_id')
+                and record.token_identifier == payload.get('token_identifier')
+                and current_credentials(record.walking_bus_id, payload.get('bus_password_hash')))
+
+
 def require_auth(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):

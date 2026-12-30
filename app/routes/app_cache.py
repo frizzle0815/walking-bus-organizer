@@ -86,7 +86,8 @@ def cache_policy(response):
                 and response.status_code == 200 and response.mimetype == 'text/html'):
             response.headers['X-WB-Shell'] = VERSION
             response.headers['Cache-Control'] = 'private, no-cache'
-        elif response.mimetype == 'text/html' or request.path.startswith('/api/') or request.path == '/manifest':
+        elif (response.mimetype == 'text/html' or request.path.startswith('/api/')
+              or request.endpoint in ('main.manifest', 'main.pwa_login_route')):
             response.cache_control.private = True
             response.cache_control.no_store = True
     return response

@@ -18,7 +18,7 @@ class LoginTests(BusCase):
             self.assertNotIn('id="loginForm"', self.client.get('/login').text)
 
     def test_pwa_start_shows_the_login_landscape_without_menu(self):
-        response = self.client.get('/pwa-login/Example123')
+        response = self.app.test_client().get('/pwa-login/Example123')
         self.assertTrue(response.cache_control.no_store)
         self.assertIn('class="login-bus"', response.text)
         self.assertIn('js/pwa-login.js', response.text)
