@@ -3,35 +3,149 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Walking Bus Organizer – Walking Bus für den Schulweg organisieren</title>
-  <meta name="description" content="Der Walking Bus Organizer unterstützt Eltern und Schulen dabei, Walking-Bus-Linien, Begleitpersonen, Haltestellen und Anmeldungen für den gemeinsamen Schulweg zu organisieren.">
+  <title>Walking Bus organisieren – kostenlose App für den Schulweg</title>
+  <meta name="description" content="Mit dem Walking Bus Organizer planen Eltern und Schulen den Schulweg zu Fuß. Zusagen, Haltestellen und Begleitdienste in einer App. Jetzt die Demo ausprobieren.">
   <meta name="google-site-verification" content="XSgWf0ctbrwPjZhyeUf3PafiWOoJKrDXJPVWfH2-k-M">
   <link rel="canonical" href="__SITE_URL__">
+  <link rel="icon" href="assets/bus.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#fcf5ea">
+  <meta name="robots" content="max-image-preview:large">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Walking Bus Organizer">
-  <meta property="og:description" content="Walking-Bus-Linien, Begleitpersonen und Anmeldungen für den gemeinsamen Schulweg organisieren.">
+  <meta property="og:locale" content="de_DE">
+  <meta property="og:site_name" content="Walking Bus Organizer">
+  <meta property="og:title" content="Walking Bus organisieren – die App für euren Schulweg">
+  <meta property="og:description" content="Wer läuft mit, wer begleitet die Kinder und wer ist schon da? Probiert den Walking Bus Organizer mit einer Beispielgruppe aus.">
   <meta property="og:url" content="__SITE_URL__">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="Walking Bus Organizer">
-  <meta name="twitter:description" content="Eine Webanwendung zur Organisation von Walking-Bus-Linien und gemeinsamen Schulwegen.">
-  <meta name="theme-color" content="#414141">
+  <meta property="og:image" content="__SITE_URL__assets/walking-bus-organizer.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Walking Bus Organizer – vier Kinder laufen mit ihrer Begleiterin zur Schule.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Walking Bus organisieren – die App für euren Schulweg">
+  <meta name="twitter:description" content="Gemeinsam zu Fuß zur Schule. Mit kostenloser App für Zusagen, Haltestellen und Begleitdienste.">
+  <meta name="twitter:image" content="__SITE_URL__assets/walking-bus-organizer.jpg">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": ["WebApplication", "SoftwareSourceCode"],
+    "name": "Walking Bus Organizer",
+    "url": "__SITE_URL__",
+    "description": "Kostenlose, selbst gehostete Web-App für Eltern und Schulen zur Organisation eines Walking Bus mit Haltestellen, Teilnahme und Dienstplan.",
+    "image": "__SITE_URL__assets/walking-bus-organizer.jpg",
+    "inLanguage": "de",
+    "applicationCategory": "EducationalApplication",
+    "operatingSystem": "Android, iOS, Windows, macOS, Linux",
+    "browserRequirements": "Webbrowser mit JavaScript",
+    "codeRepository": "__REPOSITORY_URL__",
+    "license": "__REPOSITORY_URL__/blob/main/LICENSE",
+    "isAccessibleForFree": true,
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
+    "featureList": ["Zu- und Absagen", "Anwesenheit je Haltestelle", "Dienstplan für Begleitpersonen", "Kalender", "Push-Erinnerungen", "Wettervorhersage"]
+  }
+  </script>
+  <script src="demo.js" defer></script>
 </head>
-<body>
-  <main>
-    <h1>Walking Bus Organizer</h1>
-    <p>Der Walking Bus Organizer ist eine Webanwendung für Eltern und Schulen, die gemeinsame Schulwege als Walking Bus organisieren möchten. Er hilft dabei, Walking-Bus-Linien, Haltestellen, Begleitpersonen und Anmeldungen an einem Ort zu verwalten.</p>
+<body id="oben">
+  <a class="skip" href="#inhalt">Zum Inhalt</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#oben"><img src="assets/bus.svg" width="57" height="46" alt=""><span>Walking Bus <b>Organizer</b></span></a>
+      <a class="github" aria-label="GitHub" href="__REPOSITORY_URL__">
+        <svg width="21" height="21" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 3.86c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.39.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        GitHub <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10"/></svg>
+      </a>
+      <button type="button" class="menu" aria-label="Menü" aria-expanded="false" aria-controls="nav" hidden>
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <nav aria-label="Hauptmenü" id="nav">
+        <a href="#funktionen">Funktionen</a>
+        <a href="#demo">App-Demo</a>
+        <a href="#einrichtung">Einrichtung</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </div>
+  </header>
+  <main id="inhalt">
+    <section class="hero" aria-labelledby="titel">
+      <img class="landscape" src="assets/schulweg.webp" width="1983" height="793" alt="Vier Kinder mit Schulranzen laufen gemeinsam mit einer Begleiterin zur Schule." fetchpriority="high">
+      <div class="wrap">
+        <div class="intro">
+          <h1 id="titel">Walking Bus <br><span>organisieren<svg fill="#ffbe2f" viewBox="0 0 450 26" preserveAspectRatio="none" aria-hidden="true"><path d="M6 17Q168-6 345 6Q434 11 447 18Q432 21 410 18Q215 2 7 25Q-2 23 6 17Z"/><path d="M93 19Q233 4 391 18Q413 20 419 24Q263 10 92 22Z"/></svg></span></h1>
+          <p>Mit der kostenlosen App für Eltern und Schulen plant ihr den Schulweg zu Fuß. Seht auf einen Blick, wer mitläuft, wer begleitet und wer schon da ist.</p>
+          <div class="actions">
+            <a class="button primary" href="#demo"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z" fill="currentColor" stroke-width="1.4"/></svg>Demo testen</a>
+            <a class="button secondary" href="#einrichtung">App einrichten <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="wrap features" id="funktionen" aria-label="Funktionen der Walking Bus App">
+      <article><i aria-hidden="true"></i><h2>Zu- und Absagen</h2><p>Wählt feste Lauftage und ändert die Teilnahme bei Bedarf im Kalender.</p></article>
+      <article><i aria-hidden="true"></i><h2>Begleitdienst</h2><p>Seht im Dienstplan, wer die Kinder begleitet und wann noch jemand fehlt.</p></article>
+      <article><i aria-hidden="true"></i><h2>Haltestellen</h2><p>Hakt an jeder Station ab, wer da ist. Ist die Gruppe komplett, wird die Station blau.</p></article>
+      <article><i aria-hidden="true"></i><h2>Wetter &amp; Hinweise</h2><p>Prüft das Wetter für eure Laufzeit und teilt Notizen oder Absagen mit der Gruppe.</p></article>
+    </section>
 
-    <h2>Funktionen</h2>
-    <ul>
-      <li>Walking-Bus-Linien und Haltestellen verwalten</li>
-      <li>Begleitpersonen und ihre Verfügbarkeit koordinieren</li>
-      <li>Zu- und Absagen sowie die Zuordnung von Kindern organisieren</li>
-      <li>Eine Registrierungsanwendung für neue Teilnehmende bereitstellen</li>
-      <li>Wetterinformationen, Ferienkalender und Push-Benachrichtigungen nutzen</li>
-    </ul>
-
-    <p>Die Anwendung wird mit Docker betrieben und kann beispielsweise auf einer Synology DiskStation mit Portainer installiert werden.</p>
-    <p><a href="__REPOSITORY_URL__">Quellcode und Installationsanleitung auf GitHub</a></p>
+    <section id="demo" class="demo">
+      <div class="wrap pair">
+        <div class="instructions">
+          <p class="label">Interaktive Demo</p>
+          <h2>Wer ist schon da?</h2>
+          <p>Es ist 7:30 Uhr an der Kastanie. Drei Kinder wollen mitlaufen. Probiert aus, wie ihr die Gruppe vor dem Losgehen abzählt.</p>
+          <ol>
+            <li>Tippt auf den <strong>Namen</strong> eines angemeldeten Kindes, wenn es da ist. Der blaue Haken bestätigt die Ankunft.</li>
+            <li>Hat sich der Plan geändert? Mit dem <strong>grünen Haken</strong> sagt ihr ab, mit dem <strong>roten Kreuz</strong> wieder zu.</li>
+          </ol>
+          <p class="small">Die Demo nutzt erfundene Namen und speichert keine Eingaben.</p>
+        </div>
+        <div class="try">
+          <div class="station" role="group" aria-labelledby="station-title">
+            <div class="stop">
+              <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V6Q5 3 8 3h8q3 0 3 3v12H5Zm0-7h14M7 18v3m10-3v3M8 14.5h1m6 0h1"/></svg>
+              <strong id="station-title">An der Kastanie</strong><span>07:30</span>
+            </div>
+            <div class="kids">
+              <div><button disabled>Mia</button><button disabled aria-label="Mia abmelden">✓</button></div>
+              <div><button disabled>Finn</button><button disabled aria-label="Finn abmelden">✓</button></div>
+              <div class="absent"><button disabled>Emma</button><button disabled aria-label="Emma anmelden">×</button></div>
+              <div><button disabled>Leo</button><button disabled aria-label="Leo abmelden">✓</button></div>
+            </div>
+            <div class="progress"><span role="status">0 von 3 Kindern da</span><button type="button" class="reset" disabled>Zurücksetzen</button></div>
+          </div>
+          <noscript>Für die interaktive Demo bitte JavaScript aktivieren.</noscript>
+        </div>
+      </div>
+    </section>
+    <section class="wrap setup" id="einrichtung">
+      <p class="label">Von Eltern für Eltern</p>
+      <h2>So startet ihr euren Walking Bus</h2>
+      <p>Beim Walking Bus, auch Laufbus genannt, gehen Kinder gemeinsam mit Erwachsenen zu Fuß zur Schule. Wie bei einem Schulbus gibt es feste Haltestellen und Uhrzeiten. Die Kinder schließen sich unterwegs an.</p>
+      <ol>
+        <li><h3>Route festlegen</h3><p>Geht den Weg gemeinsam ab. Wählt sichere Treffpunkte, prüft die Gehzeiten und sprecht ab, wie viele Erwachsene mitgehen.</p></li>
+        <li><h3>App einrichten</h3><p>Eine Person aus eurer Gruppe oder der Schule betreibt die App auf einem eigenen Server mit Docker und HTTPS. Die Anleitung zeigt die Einrichtung mit Portainer auf einer Synology DiskStation.</p></li>
+        <li><h3>Familien einladen</h3><p>Tragt Haltestellen, Kinder und Begleitpersonen ein. Über einen zeitlich begrenzten Login-Link öffnen die Eltern eure App direkt im Browser.</p></li>
+      </ol>
+      <a class="button primary" href="__REPOSITORY_URL__#installation-mit-portainer">Zur Installationsanleitung <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>
+    </section>
+    <section class="faq" id="faq">
+      <div class="wrap">
+        <p class="label">Häufige Fragen</p>
+        <h2>Gut zu wissen</h2>
+        <details><summary>Wie bekommen wir Zugang zur Walking-Bus-App?</summary><p>Fragt die Person, die euren Walking Bus organisiert, nach der Webadresse und einem Login-Link. Jede Gruppe hat ihre eigene Adresse. Hier auf der Projektseite könnt ihr die Demo ausprobieren.</p></details>
+        <details><summary>Was kostet der Walking Bus Organizer?</summary><p>Die App ist kostenlos und <a href="__REPOSITORY_URL__">Open Source</a>. Für den Server, die Internetadresse und den optionalen Wetterdienst können Kosten entstehen. Die Familien brauchen kein eigenes Hosting.</p></details>
+        <details><summary>Funktioniert die App auf Android und iPhone?</summary><p>Ja. Ihr könnt sie im Browser öffnen und über „Zum Home-Bildschirm“ oder „App installieren“ als Web-App hinzufügen. Auf dem iPhone nutzt ihr dazu das Teilen-Menü in Safari. Für Push-Erinnerungen auf dem iPhone braucht ihr die installierte Web-App und iOS 16.4 oder neuer.</p></details>
+        <details><summary>Wie organisiert man Vertretungen und Ferien?</summary><p>Im Dienstplan tragt ihr regelmäßige Begleitpersonen ein und könnt für einzelne Tage eine Vertretung auswählen. Ferien und Feiertage hängen von der eingestellten Region ab. Im Kalender könnt ihr einzelne Fahrten absagen oder zusätzlich aktivieren.</p></details>
+        <details><summary>Wo liegen die Daten der Kinder?</summary><p>Die Teilnehmerlisten liegen in der Datenbank eurer eigenen Installation. Alle mit Zugang zu eurer Gruppe können die Liste sehen. Verwendet möglichst nur Vornamen oder Spitznamen und teilt Einladungslinks ausschließlich innerhalb der Gruppe.</p></details>
+        <details><summary>Kann eine Schule mehrere Linien verwalten?</summary><p>Ja. Ihr könnt mehrere Walking-Bus-Linien mit eigenen Zugangsdaten, Haltestellen und Dienstplänen anlegen. Über eine optionale Registrierungs-App können neue Familien ihr Interesse anmelden.</p></details>
+      </div>
+    </section>
   </main>
+  <footer>
+    <div class="wrap"><a class="brand" href="#oben"><img src="assets/bus.svg" width="44" height="36" alt="">Walking Bus Organizer</a>
+      <a href="__REPOSITORY_URL__">GitHub</a><a href="__REPOSITORY_URL__/blob/main/LICENSE">Lizenz</a><a href="#oben">Nach oben ↑</a>
+    </div>
+  </footer>
 </body>
 </html>
