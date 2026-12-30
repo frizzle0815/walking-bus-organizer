@@ -19,7 +19,8 @@ class PageAssets(AppCase):
                 with self.subTest(template=template):
                     html = render_template(
                         template, today='2027-01-03', tokens=[],
-                        grouped_subscriptions={}, grouped_logs={}, grouped_jobs={}, token_count=0, max_tokens=5)
+                        grouped_subscriptions={}, grouped_logs={}, system={}, groups={},
+                        token_count=0, max_tokens=5)
                     for url in re.findall(r'(?:src|href)="(/static/(?:css|js)/[^"]+)"', html):
                         if url.split('?')[0] in checked:
                             continue

@@ -1,60 +1,101 @@
 {% extends "_management_base.html" %}
 {% block title %}Zeitplan{% endblock %}
-
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/scheduler.css') }}">{% endblock %}
+{% macro next_run(job_id) %}
+    {% if not snapshot %}Unbekannt
+    {% elif job_id not in jobs %}Nicht gemeldet
+    {% elif jobs[job_id] is none %}Pausiert
+    {% else %}{{ berlin(jobs[job_id]) }}{% endif %}
+{% endmacro %}
 {% block content %}
-<div class="container mt-4">
-    <h2>Active Scheduler Jobs</h2>
-    
-    {% for bus_id, bus_data in grouped_jobs.items()|sort %}
-    <div class="card mb-4">
-        <div class="card-header">
-            <h3>{{ bus_data.bus_name }}</h3>
-        </div>
-        <div class="card-body">
-            <div class="table-responsive">
-            <table class="table">
-                <thead>
-                    <tr>
-                        <th>Day</th>
-                        <th>Function</th>
-                        <th>Arguments</th>
-                        <th>Next Run</th>
-                        <th>Technical Details</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for job in bus_data.jobs %}
-                    <tr>
-                        <td>{{ job.day }}</td>
-                        <td>
-                            <code>send_walking_bus_notifications()</code>
-                            <small class="d-block text-muted">{{ 'Nur bei Sonderfahrt' if job.type == 'extra_day_check' else 'Erinnerung 55 Minuten vor dem Start' }}</small>
-                        </td>
-                        <td>
-                            <code>bus_id={{ bus_data.bus_id }}</code>
-                        </td>
-                        <td>{{ job.next_run.strftime('%d.%m.%Y %H:%M') if job.next_run else 'Not scheduled' }}</td>
-                        <td>
-                            <details>
-                                <summary>Show Details</summary>
-                                <small>
-                                    <div>Job ID: {{ job.id }}</div>
-                                    <div>Type: {{ job.type }}</div>
-                                    <div>File: scheduler_worker.py</div>
-                                </small>
-                            </details>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-            </div>
-        </div>
+<div class="scheduler mx-auto">
+    <div class="d-flex align-items-center justify-content-between gap-2">
+        <h1 class="h3 fw-bold mb-0">Zeitplan</h1>
+        <a class="btn btn-sm btn-outline-primary rounded-pill px-3" href="{{ url_for('main.scheduler_view') }}">
+            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i> Aktualisieren
+        </a>
     </div>
+    {% if snapshot %}
+    <p class="small text-body-secondary mt-2">Stand {{ berlin(snapshot.at) }} Uhr · Berlin</p>
     {% else %}
-    <div class="alert alert-info">
-        No active scheduler jobs found.
+    <p class="alert alert-warning mt-3">Keine aktuelle Rückmeldung vom Scheduler. Angezeigt werden die vorgesehenen Aufgaben und gespeicherten Erinnerungen. Bitte Scheduler und Redis prüfen.</p>
+    {% endif %}
+
+    <h2>Systemaufgaben</h2>
+    <div class="job-list">
+        {% for key, (title, icon, interval) in system.items() %}
+        {% set result = snapshot.results.get(key) if snapshot else none %}
+        <details class="system-job">
+            <summary>
+                <span class="job-icon"><i class="bi bi-{{ icon }}" aria-hidden="true"></i></span>
+                <span class="job-title"><strong>{{ title }}</strong><small>{{ interval }}{% if key == 'weather-refresh' and snapshot %} · Abruf frühestens alle {{ snapshot.weather_minutes }} Min.{% endif %}</small></span>
+                <span class="job-time"><small>{{ 'Nächste Prüfung' if key in ['weather-refresh', 'holiday-refresh'] else 'Nächste Ausführung' }}</small>{{ next_run(key) }}</span>
+                {% if result %}
+                <span class="job-result {{ 'text-success-emphasis' if result.ok else 'text-danger-emphasis' }}">
+                    <i class="bi {{ 'bi-check-circle' if result.ok else 'bi-exclamation-triangle' }}" aria-hidden="true"></i>
+                    {{ result.message }} <span class="text-nowrap">· {{ berlin(result.at, compact=true) }}</span>
+                </span>
+                {% endif %}
+                <i class="bi bi-chevron-down expand" aria-hidden="true"></i>
+            </summary>
+            <div class="job-detail">
+                {% if key == 'weather-refresh' %}
+                Die letzte Meldung bleibt bis zum nächsten Abruf durch den Scheduler sichtbar. Manuelle und automatische Abrufe teilen sich das Warteintervall.
+                <a href="{{ url_for('main.weather') }}">Wetterdaten ansehen</a>
+                {% elif key == 'holiday-refresh' %}
+                Prüft stündlich, ob Ferien und Feiertage für den aktuellen Monat bereits abgerufen wurden. Nach einem Fehler folgt der nächste Versuch in einer Stunde.
+                {% elif key == 'database-cleanup' %}
+                <ul class="mb-1">
+                    <li>Alte Teilnahmen, Wetter- und Kalenderdaten entfernen</li>
+                    <li>Abgelaufene temporäre Zugänge löschen</li>
+                    <li>Inaktive oder abgelaufene Anmeldetokens deaktivieren</li>
+                    <li>Alte deaktivierte Anmeldetokens löschen</li>
+                    <li>Veraltete Push-Abos entfernen</li>
+                    <li>Alte Versandprotokolle löschen</li>
+                </ul>
+                {% elif key == 'roster-cleanup' %}
+                Entfernt vergangene Dienste und abgelaufene Sonderpläne. Die aktuelle Woche bleibt erhalten.
+                {% elif key == 'schedule-sync' %}
+                Gleicht die Erinnerungen mit den Fahrplänen aller Buslinien ab. Änderungen können einen früheren Abgleich auslösen.
+                {% endif %}
+                <code class="d-block mt-1">{{ key }}</code>
+            </div>
+        </details>
+        {% endfor %}
     </div>
+
+    {% if snapshot and snapshot.tests %}
+    <h2>Geplante Testnachrichten</h2>
+    <div class="job-list">
+        {% for test in snapshot.tests %}
+        <div class="job-row"><strong>{{ names.get(test.bus, 'Bus ' ~ test.bus) }}</strong>
+            <span>{{ berlin(test.due) if test.due else 'Pausiert' }}</span>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <h2>Erinnerungen</h2>
+    <p class="small text-body-secondary">Prüfung 55 Minuten vor dem Start der jeweiligen Fahrt.</p>
+    {% for bus_id, group in groups.items()|sort %}
+    <section class="job-list mb-3">
+        <h3><i class="bi bi-bell me-2" aria-hidden="true"></i>{{ names.get(bus_id, 'Bus ' ~ bus_id) }}</h3>
+        {% for job in group %}
+        <details>
+            <summary class="job-row">
+                <span><strong>{{ job.day }}</strong>
+                    <small>{{ 'Nur bei Sonderfahrt' if job.type == 'extra_day_check' else 'Regelmäßige Fahrt' }}</small>
+                </span>
+                <span class="job-time">{{ next_run(job.id) }}</span>
+                <i class="bi bi-chevron-down expand" aria-hidden="true"></i>
+            </summary>
+            <div class="job-detail">Bus-ID {{ bus_id }} · <code>{{ job.id }}</code><br>
+                <code>send_walking_bus_notifications()</code> · {{ job.type }}</div>
+        </details>
+        {% endfor %}
+    </section>
+    {% else %}
+    <p>Keine Erinnerungen geplant.</p>
     {% endfor %}
 </div>
 {% endblock %}

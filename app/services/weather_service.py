@@ -234,7 +234,8 @@ class WeatherService:
         try:
             if not self.reserve_request():
                 remaining = redis_client.ttl(self.RATE_LIMIT_KEY)
-                return dict(success=False, skipped=True, message=f"Nächster Abruf in {remaining} Sekunden")
+                return dict(success=False, skipped=True, rate_limited=True,
+                            message=f"Nächster Abruf in {remaining} Sekunden")
             data = self.fetch_weather_data()
             # Rohdaten und alle Fahrten gemeinsam übernehmen. Frühere Minuten
             # der laufenden Fahrt bleiben auch nach dem nächsten Abruf erhalten.
@@ -245,6 +246,8 @@ class WeatherService:
         except requests.RequestException as exc:
             # The request URL contains the API key.
             code = exc.response.status_code if exc.response is not None else type(exc).__name__
+            if code in (401, 403):
+                return dict(success=False, message=f"OpenWeather-Zugriff abgelehnt ({code})")
             return dict(success=False, message=f"OpenWeather nicht erreichbar ({code})")
         except Exception as exc:
             db.session.rollback()

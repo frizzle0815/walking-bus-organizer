@@ -1,13 +1,16 @@
 """Fahrplan und Scheduler-Übersicht."""
 
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from flask import current_app, jsonify, render_template, request
 from redis.exceptions import RedisError
 
 from .. import WEEKDAY_MAPPING, redis_client
 from ..auth import require_auth
-from ..models import SchedulerJob, WalkingBusSchedule, db
+from ..models import SchedulerJob, WalkingBus, WalkingBusSchedule, db
+from ..services.scheduler_status import MAINTENANCE, read_status
 from ..services.weather_service import WeatherService
 
 from . import bp
@@ -15,50 +18,44 @@ from .management import require_admin
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock
 
 
+BERLIN = ZoneInfo('Europe/Berlin')
+DAY_NAMES = ('Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag')
+
+
 @bp.route("/scheduler")
 @require_admin
 def scheduler_view():
-    # Define day order mapping
-    day_order = {
-        'Monday': 0,
-        'Tuesday': 1,
-        'Wednesday': 2,
-        'Thursday': 3,
-        'Friday': 4,
-        'Saturday': 5,
-        'Sunday': 6
-    }
+    snapshot = read_status(redis_client)
+    jobs = snapshot['jobs'] if snapshot else {}
+    names = dict(db.session.query(WalkingBus.id, WalkingBus.name).all())
+    saved = {row.job_id: row for row in SchedulerJob.query.all()}
+    groups = {}
+    system = {**MAINTENANCE, 'schedule-sync': ('Fahrpläne abgleichen', 'arrow-repeat', 'Minütlich und bei Änderungen')}
+    days = {day: index for index, day in WEEKDAY_MAPPING.items()}
 
-    # Get all scheduler jobs from database
-    jobs = SchedulerJob.query.order_by(SchedulerJob.next_run_time).all()
+    # Der Worker kennt den aktuellen Folgetermin nach jeder Ausführung.
+    # Die DB enthält nur die beim Anlegen gespeicherte erste Ausführung.
+    for key in (jobs if snapshot else saved):
+        if key in system:
+            continue
+        row = saved.get(key)
+        day = key.rsplit('_', 1)[-1]
+        if not row or day not in days:
+            system[key] = (key, 'clock', 'Weitere Aufgabe')
+            continue
+        groups.setdefault(row.walking_bus_id, []).append(dict(
+            id=key, type=row.job_type, day=DAY_NAMES[days[day]], order=days[day]))
+    for group in groups.values():
+        group.sort(key=lambda job: job['order'])
 
-    # Group jobs by walking bus
-    grouped_jobs = {}
-    for job in jobs:
-        if job.walking_bus_id not in grouped_jobs:
-            grouped_jobs[job.walking_bus_id] = {
-                'bus_name': job.walking_bus.name,
-                'bus_id': job.walking_bus_id,
-                'jobs': []
-            }
+    def berlin(timestamp, compact=False):
+        local = datetime.fromtimestamp(timestamp, BERLIN)
+        if compact and local.date() == datetime.fromtimestamp(snapshot['at'], BERLIN).date():
+            return local.strftime('%H:%M:%S')
+        return local.strftime('%d.%m.%Y · %H:%M:%S')
 
-        # Parse job_id to get day info (format: notify_bus_1_monday)
-        day = job.job_id.split('_')[-1].capitalize()
-
-        grouped_jobs[job.walking_bus_id]['jobs'].append({
-            'id': job.job_id,
-            'day': day,
-            'day_order': day_order[day], # Add numeric order value
-            'next_run': job.next_run_time,
-            'type': job.job_type,
-            'function_name': 'send_walking_bus_notifications',
-            'function_description': 'Erinnerung 55 Minuten vor dem Start'
-        })
-
-        # Sort jobs by day_order
-        grouped_jobs[job.walking_bus_id]['jobs'].sort(key=lambda x: x['day_order'])
-
-    return render_template('scheduler.html', grouped_jobs=grouped_jobs)
+    return render_template('scheduler.html', snapshot=snapshot, system=system, jobs=jobs, groups=groups,
+                           names=names, berlin=berlin)
 
 
 def schedule_days(schedule):
@@ -124,10 +121,9 @@ def update_schedule():
 
     # Nur bearbeitete Wochentage vergleichen. Bei Konflikten bleibt der gesamte Plan unverändert.
     current = schedule_days(schedule)
-    names = ('Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag')
     for index, day in WEEKDAY_MAPPING.items():
         if day in updates and current[day] not in (previous[day], data[day]):
-            return jsonify(error=f"Der {names[index]} wurde inzwischen geändert. "
+            return jsonify(error=f"Der {DAY_NAMES[index]} wurde inzwischen geändert. "
                                  "Nichts gespeichert. Bitte den aktuellen Fahrplan prüfen."), 409
     for day, (active, start, end) in updates.items():
         setattr(schedule, day, active)

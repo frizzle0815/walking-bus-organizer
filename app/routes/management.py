@@ -16,7 +16,7 @@ LIFETIME = 30 * 24 * 60 * 60
 TOOLS = (
     ('main.list_auth_tokens', 'key', 'Zugänge', 'Anmeldetokens prüfen und deaktivieren'),
     ('main.subscription_overview', 'bell', 'Push-Abos', 'Geräte, Versandprotokoll und Rundnachrichten'),
-    ('main.scheduler_view', 'clock', 'Zeitplan', 'Geplante Erinnerungen je Buslinie'),
+    ('main.scheduler_view', 'clock', 'Zeitplan', 'Wetter, Ferien, Bereinigung und Erinnerungen'),
     ('main.weather', 'cloud-sun', 'Wetter', 'Prognosen und Berechnungen je Buslinie'),
     ('main.weather_database', 'database', 'Wetterdatenbank', 'Gespeicherte Messwerte und Vorhersagen'),
 )

@@ -10,6 +10,7 @@ from apscheduler.executors.pool import ProcessPoolExecutor
 from apscheduler.jobstores.base import JobLookupError
 from datetime import datetime, timedelta
 from app.services.weather_service import WeatherService
+from app.services.scheduler_status import JOB_EVENTS, SchedulerStatus
 from app.services.holiday_service import HolidayService
 import time
 import pytz
@@ -29,6 +30,7 @@ logger.addHandler(logging.StreamHandler())
 
 # Global scheduler instance
 scheduler = None
+status = SchedulerStatus()
 
 
 def cleanup_database(app):
@@ -44,20 +46,26 @@ def cleanup_database(app):
         ("Push-Abos gelöscht", PushService.cleanup_expired_subscriptions),
         ("Push-Protokolle gelöscht", PushService.cleanup_old_logs),
     )
+    failures = 0
     with app.app_context():
         for label, cleanup in tasks:
             try:
                 result = cleanup()
                 logger.info("[Bereinigung] %s: %s", label, result)
             except Exception as exc:
+                failures += 1
                 db.session.rollback()
                 log_failure(logger, f"[Bereinigung] Fehler bei {label}", exc)
+    if failures:
+        return False, f'{failures} von {len(tasks)} Schritten fehlgeschlagen'
+    return True, f'Alle {len(tasks)} Schritte abgeschlossen'
 
 
 def cleanup_roster(app):
     with app.app_context():
         counts = cleanup_companion_schedules()
         logger.info("[Bereinigung] Begleiterpläne gelöscht: %s", counts)
+        return True, f'{sum(counts.values())} Einträge gelöscht'
 
 
 def refresh_holidays(app):
@@ -65,8 +73,11 @@ def refresh_holidays(app):
         try:
             if HolidayService().update_holiday_cache():
                 logger.info("Ferien und Feiertage aktualisiert")
+                return True, 'Daten aktualisiert'
+            return True, 'Daten für diesen Monat aktuell'
         except Exception as exc:
             log_failure(logger, "Ferienabruf fehlgeschlagen. Nächster Versuch in einer Stunde.", exc)
+            return False, 'Abruf fehlgeschlagen'
 
 
 def refresh_weather(app):
@@ -74,6 +85,9 @@ def refresh_weather(app):
         result = WeatherService().update_weather()
         if not result.get('skipped'):
             (logger.info if result['success'] else logger.warning)(result['message'])
+            return result['success'], result['message']
+        if not result.get('rate_limited'):
+            return False, result['message']
 
 
 def init_scheduler(app):
@@ -105,6 +119,7 @@ def init_scheduler(app):
         )
     
         # Lokaler Job ohne serialisierte Flask-Instanz im persistenten Jobstore.
+        scheduler.add_listener(status.completed, JOB_EVENTS)
         scheduler.add_jobstore('memory', alias='maintenance')
         scheduler.add_executor('threadpool', alias='maintenance', max_workers=2)
         scheduler.add_job(
@@ -141,7 +156,8 @@ def sync_schedules(app, known):
             schedules = WalkingBusSchedule.query.all()
         except SQLAlchemyError as exc:
             log_failure(logger, "Fahrpläne nicht abrufbar. Erneuter Abgleich in einer Minute.", exc)
-            return
+            return False
+        success = True
         for schedule in schedules:
             bus_id = schedule.walking_bus_id
             # Auch an freien Tagen zur hinterlegten Zeit auf eine Sonderfahrt prüfen.
@@ -180,13 +196,16 @@ def sync_schedules(app, known):
                 known[bus_id] = starts
             except Exception as exc:
                 db.session.rollback()
+                success = False
                 known.pop(bus_id, None)
                 log_failure(logger, f"Fahrplan für Bus {bus_id} konnte nicht abgeglichen werden", exc)
+        return success
 
 
 def listen_for_updates(app):
     # The maintenance jobs run independently, even during a Redis outage.
     known = {}
+    weather_minutes = WeatherService().interval // 60
     next_check = 0
     delay = 1
     while True:
@@ -196,8 +215,13 @@ def listen_for_updates(app):
                 next_check = 0  # Re-read the DB after each reconnect.
                 while True:
                     if time.monotonic() >= next_check:
-                        sync_schedules(app, known)
+                        ok = sync_schedules(app, known)
                         next_check = time.monotonic() + 60
+                        status.record('schedule-sync', bool(ok), 'Abgeglichen' if ok else 'Abgleich fehlgeschlagen')
+                        status.changed.set()
+                    if scheduler and status.changed.is_set():
+                        next_sync = time.time() + max(0, next_check - time.monotonic())
+                        status.publish(scheduler, redis_client, next_sync, weather_minutes)
                     message = pubsub.get_message(timeout=min(10, max(0, next_check - time.monotonic())))
                     delay = 1
                     if not message or message['type'] != 'message':
@@ -207,6 +231,7 @@ def listen_for_updates(app):
                     elif message['channel'] == b'test_notification_requests':
                         try:
                             handle_test_notification(app, json.loads(message['data'])['job_key'])
+                            status.changed.set()
                         except (KeyError, ValueError, TypeError):
                             logger.warning("Ungültige Testbenachrichtigung verworfen")
         except (RedisError, OSError):

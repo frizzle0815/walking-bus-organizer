@@ -24,7 +24,9 @@ class PushSchedulerTests(PushCase):
         db.session.commit()
         with patch.object(worker, 'cleanup_past_days', side_effect=RuntimeError('test')), \
                 self.assertLogs('scheduler', level='ERROR'):
-            worker.cleanup_database(self.app)
+            ok, message = worker.cleanup_database(self.app)
+        self.assertFalse(ok)
+        self.assertIn('1 von 6', message)
         db.session.expire_all()
         self.assertEqual([t.id for t in TempToken.query.filter_by(walking_bus_id=92)], ['valid-pwa'])
         self.assertEqual(PushNotificationLog.query.filter_by(subscription_id=sub.id).count(), 1)
