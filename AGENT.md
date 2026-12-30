@@ -1,5 +1,9 @@
 # Walking Bus Organizer - Agent Guidelines
 
+## Branch workflow
+- By default, commit and push completed, tested changes to `develop` without asking again so the user can test them in Portainer.
+- Push or merge into `main` only with the user's separate, explicit approval for that change.
+
 ## Commands
 - **Run**: `flask run` or `python migrate_and_run.py`
 - **Docker**: `docker-compose up`  
