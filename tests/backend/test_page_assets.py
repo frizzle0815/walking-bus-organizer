@@ -65,12 +65,14 @@ class PageAssets(AppCase):
         offline = self.client.get('/static/offline.html')
         self.assertEqual(offline.status_code, 200)
         self.assertNotIn('<script src=', offline.text)
-        self.assertIn('function showSavedToday()', offline.text)
-        self.assertIn('function showSavedToday()', self.client.get('/').text)
+        self.assertIn('function showSavedToday(', offline.text)
+        self.assertIn('function showSavedToday(', self.client.get('/').text)
 
     def test_dashboard_startup_order(self):
         with self.app.test_request_context('/'):
             html = render_template('index.html')
+        self.assertNotIn('loading-overlay', html)
+        self.assertNotIn('Lade Walking Bus', html)
         sequence = ['js/auth.js', 'js/activity.js', 'function showLoadError',
                     'js/live-state.js', 'js/index.js', 'js/base.js']
         positions = [html.index(marker) for marker in sequence]

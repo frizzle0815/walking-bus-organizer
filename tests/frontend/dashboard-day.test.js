@@ -13,7 +13,7 @@ function dashboard() {
     const window = {addEventListener: listen};
     let now = '2026-09-07T21:59:00Z';
     const ctx = loadDashboard({
-        document, window, retryLoad: {}, initialLoadTimer: 0, clearTimeout() {},
+        document, window, retryLoad: {}, finishInitialLoad() {},
         Date: class extends Date { constructor() { super(now); } },
         LiveState: class { constructor(view) { this.view = view; } start() {} }
     });

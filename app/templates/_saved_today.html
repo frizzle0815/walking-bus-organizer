@@ -20,7 +20,7 @@
 </style>
 <script>
     // Beide Ersatzansichten funktionieren ohne weitere Skript- oder Netzabrufe.
-    function showSavedToday() {
+    function showSavedToday(status = 'Nur Lesen') {
         const list = document.getElementById('saved-today');
         list.replaceChildren();
         try {
@@ -33,7 +33,7 @@
                 saved.date !== today) return;
 
             const label = document.createElement('p');
-            label.textContent = saved.time ? 'Stand ' + saved.time + ' Uhr · Nur Lesen' : 'Nur Lesen';
+            label.textContent = saved.time ? 'Stand ' + saved.time + ' Uhr · ' + status : status;
             list.append(label);
             // Alte Speicherstände vermischen Busausfall und individuelle Absagen.
             if (saved.notice || saved.runsToday !== true) {

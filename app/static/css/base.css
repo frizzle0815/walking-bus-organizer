@@ -36,6 +36,9 @@ link[rel="manifest"] { --pwacompat-splash-font: 650 20px system-ui, sans-serif; 
 
     .connection-indicator.reconnecting {
         color: #ff922b;
+    }
+
+    .connection-indicator.reconnecting.fa-spinner {
         animation: spin 1s infinite linear;
     }
 

@@ -6,23 +6,14 @@
 {% endblock %}
 
 {% block content %}
-<div id="loading-overlay" class="loading-overlay">
-    <div class="spinner-container">
-        <div class="spinner-border text-primary" role="status">
-            <span class="visually-hidden">Lade Daten...</span>
-        </div>
-        <div class="mt-3 text-primary">Lade Walking Bus...</div>
-    </div>
-</div>
-
 <div class="container-fluid px-0 py-0 content-container">
     <div id="load-error" hidden>
         <div class="alert alert-warning text-center">
             <div role="status">Aktuelle Daten sind gerade nicht verfügbar.</div>
             <button type="button" class="btn btn-primary mt-2" id="retry-load">Erneut versuchen</button>
         </div>
-        <div id="saved-today"></div>
     </div>
+    <div id="saved-today"></div>
     <div id="stations"></div>
 </div>
 
@@ -72,16 +63,32 @@
     const retryLoad = document.getElementById('retry-load');
     function reloadPage() { location.reload(); }
     retryLoad.onclick = reloadPage;
+    const savedToday = document.getElementById('saved-today');
+    const loadError = document.getElementById('load-error');
+    const previewTimer = setTimeout(() => {
+        showSavedToday('Aktualisierung läuft');
+        if (!savedToday.childElementCount) savedToday.textContent = 'Aktuelle Daten werden geladen …';
+    }, 2000);
+    const initialLoadTimer = setTimeout(showLoadError, 5000);
+
+    function finishInitialLoad() {
+        clearTimeout(previewTimer);
+        clearTimeout(initialLoadTimer);
+        loadError.hidden = true;
+        savedToday.replaceChildren();
+    }
+
     function showLoadError() {
+        // Auch bei einem frühen Fehler darf die Vorschau die Warnung nicht ablösen.
+        clearTimeout(previewTimer);
+        clearTimeout(initialLoadTimer);
         if (retryLoad.onclick === reloadPage && document.readyState === 'complete') {
             document.querySelector('#load-error [role="status"]').textContent =
                 'Die Startseite konnte nicht vollständig geladen werden. Bitte lade die Seite neu.';
         }
-        document.getElementById('loading-overlay').style.display = 'none';
-        document.getElementById('load-error').hidden = false;
+        loadError.hidden = false;
         showSavedToday();
     }
-    const initialLoadTimer = setTimeout(showLoadError, 5000);
 </script>
 <script src="{{ url_for('static', filename='js/live-state.js') }}"></script>
 <script src="{{ url_for('static', filename='js/index.js') }}"></script>

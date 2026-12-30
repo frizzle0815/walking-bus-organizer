@@ -190,7 +190,7 @@ const live = new LiveState({
     },
     indicate(state, participantId) {
         const icon = document.querySelector('.connection-indicator');
-        const spinner = state === 'saving' || state === 'reconnecting';
+        const spinner = state === 'saving' || (state === 'reconnecting' && live.snapshot);
         icon.className = 'fas connection-indicator ' + (spinner ? 'fa-spinner ' : 'fa-circle ') + state;
         updateLocks(participantId);
         if (participantId === undefined) updateStationProgress();
@@ -201,10 +201,7 @@ const live = new LiveState({
         serverTime = snapshot.time;
         showDay(manualDay || snapshot.today);
         storeToday(snapshot);
-        clearTimeout(initialLoadTimer);
-        document.getElementById('load-error').hidden = true;
-        document.getElementById('saved-today').replaceChildren();
-        document.getElementById('loading-overlay').style.display = 'none';
+        finishInitialLoad();
         if (!pwaInitialized) {
             pwaInitialized = true;
             window.revealMenuPage?.();

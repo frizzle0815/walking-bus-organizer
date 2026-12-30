@@ -77,3 +77,75 @@ test('Offline bleiben Absagen, alte Daten und persönliche Teilnahme unterscheid
     context.showSavedToday();
     assert.equal(list.children.length, 0);
 });
+
+function initialLoad(t, saved = true) {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const warning = {hidden: true};
+    const list = {
+        replaceChildren() { this.textContent = ''; this.childElementCount = 0; },
+        append(element) { this.textContent += element.textContent; this.childElementCount++; }
+    };
+    list.replaceChildren();
+    const elements = {'load-error': warning, 'saved-today': list, 'retry-load': {}};
+    const storage = {
+        auth_token: 'a.' + btoa(JSON.stringify({token_identifier: 'me', exp: 9999999999})),
+        walkingBusToday: JSON.stringify({
+            owner: 'me', date: new Date().toLocaleDateString('sv-SE'), time: '07:15',
+            runsToday: true, stations: []
+        })
+    };
+    if (!saved) delete storage.walkingBusToday;
+    const context = vm.createContext({
+        setTimeout, clearTimeout, atob, localStorage: {getItem: key => storage[key]},
+        document: {getElementById: id => elements[id], createElement: () => ({})}
+    });
+    vm.runInContext(inlineScript('_saved_today.html', 'showSavedToday'), context);
+    vm.runInContext(inlineScript('index.html', 'showLoadError'), context);
+    return {warning, list, tick: ms => t.mock.timers.tick(ms),
+        finish: context.finishInitialLoad, fail: context.showLoadError};
+}
+
+test('Schneller Start bleibt auch nach Ablauf der beiden Fristen ohne Hinweis', t => {
+    const {tick, finish, warning, list} = initialLoad(t);
+    tick(600);
+    assert.equal(list.textContent, '');
+    assert.ok(warning.hidden);
+    finish();
+    tick(5000);
+    assert.equal(list.textContent, '');
+    assert.ok(warning.hidden);
+});
+
+test('Nach zwei Sekunden erscheint der gespeicherte Stand, nach fünf die Warnung', t => {
+    const {tick, finish, warning, list} = initialLoad(t);
+    tick(1999);
+    assert.equal(list.textContent, '');
+    tick(1);
+    assert.equal(list.textContent, 'Stand 07:15 Uhr · Aktualisierung läuft');
+    tick(2999);
+    assert.ok(warning.hidden);
+    tick(1);
+    assert.equal(warning.hidden, false);
+    assert.equal(list.textContent, 'Stand 07:15 Uhr · Nur Lesen');
+    finish();
+    assert.ok(warning.hidden);
+    assert.equal(list.textContent, '');
+});
+
+test('Ohne Tagesdaten bleibt der dezente Hinweis nur bis zum Live-Stand sichtbar', t => {
+    const {tick, finish, warning, list} = initialLoad(t, false);
+    tick(2100);
+    assert.equal(list.textContent, 'Aktuelle Daten werden geladen …');
+    finish();
+    tick(3000);
+    assert.equal(list.textContent, '');
+    assert.ok(warning.hidden);
+});
+
+test('Früher Verbindungsfehler zeigt sofort die Warnung und verhindert spätere Ladehinweise', t => {
+    const {tick, fail, warning, list} = initialLoad(t);
+    fail();
+    assert.equal(warning.hidden, false);
+    tick(2100);
+    assert.equal(list.textContent, 'Stand 07:15 Uhr · Nur Lesen');
+});
