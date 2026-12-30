@@ -1,10 +1,7 @@
 {% extends "_login_base.html" %}
 
 {% block access_panel %}
-<div id="pwa-start" role="status">
-    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-    <span class="visually-hidden">Walking Bus wird geöffnet …</span>
-</div>
+<div id="pwa-start" role="status" class="visually-hidden">Walking Bus wird geöffnet …</div>
 <section class="access-card" id="pwa-expired" role="alert" hidden>
     <h2>Bitte melde dich erneut an</h2>
     <p>Du kannst dein Passwort oder einen neuen Login-Link verwenden.</p>

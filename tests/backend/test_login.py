@@ -22,6 +22,8 @@ class LoginTests(BusCase):
         self.assertTrue(response.cache_control.no_store)
         self.assertIn('class="login-bus"', response.text)
         self.assertIn('js/pwa-login.js', response.text)
+        self.assertIn('id="pwa-start" role="status" class="visually-hidden"', response.text)
+        self.assertNotIn('spinner-border', response.text)
         self.assertNotIn('id="app-menu"', response.text)
         self.assertNotIn('id="install-hint"', response.text)
 
