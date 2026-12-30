@@ -55,7 +55,7 @@ function demoSnapshot() {
     const data = {
       ...schedule, icon: ['clear-day', 'rain', 'wind', 'partly-cloudy-day'][i % 4],
       precipitation: i % 4 === 1 ? 0.6 : 0, pop: i % 4 === 1 ? 0.85 : 0,
-      temperature_c: 16, calculation_type: i === 0 ? 'minutely' : 'hourly'
+      temperature_c: 16, calculation_type: i === 0 ? 'minutely' : i === 1 ? '15min' : 'daily'
     };
     days[date] = {
       currentDate: date, schedule, isWalkingBusDay: active, stateReason: reason,

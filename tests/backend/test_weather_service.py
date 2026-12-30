@@ -2,7 +2,7 @@ import os
 from datetime import datetime, time, timedelta, timezone
 from unittest.mock import Mock, patch
 
-from requests import HTTPError
+from requests import HTTPError, Timeout
 
 from app import db, TIMEZONE, WEEKDAY_MAPPING
 from app.models import Participant, Weather, WeatherCalculation
@@ -141,35 +141,131 @@ class WeatherServiceTests(BusCase):
     @patch('app.services.weather_service.requests.get')
     def test_weather_job_and_shared_limit(self, get, redis):
         from app.scheduler_worker import refresh_weather
-        redis.set.side_effect = [True, False]
+        redis.set.side_effect = [True, True, False]
         def record(hour):
             timestamp = datetime.combine(self.now.date(), time(hour), tzinfo=TIMEZONE).timestamp()
             return dict(dt=timestamp, weather=[dict(id=800, icon='01d')], pop=0)
         expired = dict(record(7), dt=record(7)['dt'] - 86400)
-        get.return_value.json.return_value = dict(hourly=[expired, record(7)], daily=[record(12)])
+        quarters = [dict(record(7), dt=record(7)['dt'] + 60 * m, snow={'1h': 1.2},
+                         temp=-2, wind_speed=5, pop=.4) for m in (15, 30, 45)]
+        get.return_value.json.side_effect = [
+            dict(data=[dict(dt=record(8)['dt'], precipitation=0)]),
+            dict(data=[expired, *quarters]),
+            dict(data=[record(12)]),
+        ]
         self.assertEqual(self.client.get('/api/live-state').status_code, 200)
         get.assert_not_called()
-        refresh_weather(self.app)
-        redis.set.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, '1', nx=True, ex=600)
+        with patch('app.services.weather_service.get_current_time', return_value=self.now):
+            refresh_weather(self.app)
+        redis.set.assert_any_call(WeatherService.RATE_LIMIT_KEY, '1', nx=True, ex=600)
+        redis.set.assert_any_call(WeatherService.LONG_RANGE_KEY, '1', nx=True, ex=3600)
         with patch.dict(os.environ, ADMIN_PASSWORD='Admin-Test'):
             admin = self.app.test_client()
             admin.post('/verwaltung', data={'password': 'Admin-Test'})
             self.assertTrue(admin.post('/api/weather/update', headers={'X-WB-Admin': '1'}).json['skipped'])
-        get.assert_called_once()
+            self.assertEqual(len(admin.get('/api/weather/all').json['15min']), 3)
+            self.assertEqual(admin.get('/api/weather/debug').json['types']['15min'], 3)
+        self.assertEqual(get.call_count, 3)
         redis.publish.assert_called_once()
         calculation = WeatherCalculation.query.filter_by(walking_bus_id=73, date=self.now.date()).one()
-        self.assertEqual(calculation.calculation_type, 'hourly')
+        self.assertEqual(calculation.calculation_type, '15min')
+        self.assertAlmostEqual(calculation.snow, .8)
+        self.assertEqual((calculation.temperature_c, calculation.wind_kmh), (-2, 18))
         self.assertEqual(self.client.get('/api/live-state').json['days'][self.date]['weather']['data']['icon'],
                          calculation.icon)
         before = Weather.query.count()
-        self.assertEqual(before, 2)
+        self.assertEqual(before, 5)
         redis.set.side_effect = None
         with patch.object(WeatherService, 'update_weather_calculations', side_effect=ValueError), \
                 self.assertLogs(self.app.logger, level='ERROR'):
-            get.return_value.json.return_value = dict(hourly=[record(8)], daily=[record(12)])
+            get.return_value.json.side_effect = [dict(data=[dict(dt=record(9)['dt'], precipitation=1)]),
+                                                 dict(data=[record(8)]), dict(data=[record(12)])]
             self.assertFalse(WeatherService().update_weather()['success'])
         self.assertEqual(Weather.query.count(), before)
         redis.publish.assert_called_once()
+
+    @patch('app.services.weather_service.redis_client')
+    @patch('app.services.weather_service.requests.get')
+    def test_v4_bounded_pagination_and_short_refresh(self, get, redis):
+        service = WeatherService()
+        redis.set.side_effect = [True, False]
+
+        def page(cursor):
+            return dict(data=[dict(dt=cursor)], next=f'https://example.org/?start={cursor + 1}&appid=external')
+
+        get.return_value.json.side_effect = [page(1), page(2), page(9), page(3), page(4), page(5),
+                                             page(1), page(2)]
+        full = service.fetch_weather_data()
+        self.assertEqual([row['dt'] for row in full['15min']], [2, 3, 4, 5])
+        self.assertEqual(full['daily'], [dict(dt=9)])
+        short = service.fetch_weather_data()
+        self.assertEqual(short['15min'], [dict(dt=2)])
+        self.assertFalse(short['daily'])
+        calls = get.call_args_list
+        self.assertEqual([c.args[0].split('/')[-1] for c in calls],
+                         ['1min', '15min', '1day', '15min', '15min', '15min', '1min', '15min'])
+        self.assertEqual([c.kwargs['params'].get('start') for c in calls[3:6]], [3, 4, 5])
+        for c in calls:
+            self.assertTrue(c.args[0].startswith('https://api.openweathermap.org/data/4.0/onecall/timeline/'))
+            self.assertEqual(c.kwargs['params']['appid'], 'test')
+            self.assertEqual(c.kwargs['params']['units'], 'metric')
+            self.assertFalse(c.kwargs['allow_redirects'])
+
+    @patch('app.services.weather_service.redis_client')
+    @patch('app.services.weather_service.requests.get')
+    def test_partial_outage_and_invalid_records_keep_cached_forecast(self, get, redis):
+        service = WeatherService()
+        stamp = self.now.replace(minute=15).timestamp()
+        quarter = dict(dt=stamp, weather=[dict(id=500)], rain={'1h': 2})
+        service.save_records({'15min': [quarter]})
+        db.session.commit()
+        get.return_value.json.side_effect = [
+            Timeout('private-url'),
+            dict(data=[None, dict(quarter, rain={'1h': -1}), dict(quarter, weather=[]), dict(quarter, weather=[None])]),
+            dict(data=[dict(dt=stamp, weather=[dict(id=601)], snow=24, pop=.7)])]
+        with self.assertLogs(self.app.logger, level='WARNING') as logs:
+            self.assertTrue(service.update_weather()['success'])
+        self.assertNotIn('private-url', str(logs.output))
+        self.assertEqual(Weather.query.filter_by(forecast_type='15min').one().total_precipitation, 2)
+        self.assertEqual(Weather.query.filter_by(forecast_type='daily').one().snow, 24)
+        redis.publish.reset_mock()
+        get.return_value.json.side_effect = [dict(data=[]), dict(data=[dict(quarter, pop=2)]), {}]
+        with self.assertLogs(self.app.logger, level='WARNING'):
+            self.assertFalse(service.update_weather()['success'])
+        redis.publish.assert_not_called()
+
+    def test_daily_totals_and_explicit_hourly_rates(self):
+        day = datetime(2027, 3, 28, 12, tzinfo=TIMEZONE)
+        record = dict(dt=day.timestamp(), weather=[dict(id=600)], snow={'1h': 1}, rain=2)
+        with patch('app.services.weather_service.get_current_date', return_value=day.date()):
+            WeatherService().save_records({'daily': [record]})
+        cached = Weather.query.one()
+        self.assertEqual((cached.total_precipitation, cached.snow), (25, 23))
+
+    @patch('app.services.weather_service.redis_client')
+    @patch('app.services.weather_service.requests.get')
+    def test_second_page_throttled_stops_pagination_and_hides_api_key(self, get, redis):
+        page = Mock(status_code=200)
+        page.json.return_value = dict(data=[{'dt': 1}], next='?start=2')
+        limited = Mock(status_code=429, headers={})
+        limited.raise_for_status.side_effect = HTTPError('secret-url', response=limited)
+        get.side_effect = [page, page, page, limited]
+        result = WeatherService().update_weather()
+        self.assertFalse(result['success'])
+        self.assertIn('429', result['message'])
+        self.assertNotIn('secret-url', result['message'])
+        self.assertEqual(get.call_count, 4)
+        redis.expire.assert_called_once_with(WeatherService.RATE_LIMIT_KEY, 3600)
+        redis.publish.assert_not_called()
+
+    def test_expiry_tracks_the_refresh_interval_at_fetch_time(self):
+        service = WeatherService()
+        updated = self.now.astimezone(timezone.utc).replace(tzinfo=None)
+        for kind, offset, minutes in [('15min', 0, 20), ('15min', 1, 120), ('daily', 0, 120),
+                                      ('combined-daily', 2, 120), ('minutely', 0, 20)]:
+            row = WeatherCalculation(date=self.now.date() + timedelta(days=offset),
+                                     calculation_type=kind, last_updated=updated)
+            self.assertEqual(service.expires_at(row, time(7, 30)), self.now.timestamp() + minutes * 60)
 
     @patch('app.services.weather_service.redis_client')
     @patch('app.services.weather_service.requests.get')

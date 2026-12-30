@@ -65,6 +65,9 @@ test('Flocke, Schneeregen und kleine Mengen bleiben in der kompakten Wetteranzei
     assert.match(info.innerHTML, /100%/);
     assert.match(info.innerHTML, /<0,01mm/);
     assert.match(detail.textContent, /Wasseräquivalent/);
+    ctx.renderWeather(header, {...weather, calculation_type: '15min'}, '2026-09-08');
+    assert.match(detail.textContent, /15-Minuten-Prognose/);
+    assert.match(info.innerHTML, /30%/);
     ctx.renderWeather(header, {...weather, precipitation_type: 'mixed', snow: .2, precipitation: .5,
         calculation_type: 'daily'}, '2026-09-08');
     assert.match(info.innerHTML, /route-sleet/);

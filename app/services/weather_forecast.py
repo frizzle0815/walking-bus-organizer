@@ -53,10 +53,12 @@ class Forecast:
     """Ein gemeinsamer Index pro Aktualisierung für alle Busse und Tage."""
 
     def __init__(self, records):
-        self.minutes, self.hours, self.days = {}, {}, {}
+        self.minutes, self.quarters, self.hours, self.days = {}, {}, {}, {}
         for record in records:
             if record.forecast_type == 'minutely' and record.precipitation is not None:
                 self.minutes[record.timestamp] = record
+            elif record.forecast_type == '15min' and record.total_precipitation is not None:
+                self.quarters[record.timestamp] = record
             elif record.forecast_type == 'hourly' and record.total_precipitation is not None:
                 self.hours[record.timestamp] = record
             elif record.forecast_type == 'daily' and record.total_precipitation is not None:
@@ -87,14 +89,16 @@ class Forecast:
         cursor = first
         while cursor < stop:
             minute = self.minutes.get(cursor)
-            hour = self.hours.get(cursor.replace(minute=0))
-            context = hour or daily
+            # Bis zum Ablauf vorhandener 3.0-Daten bleiben Stundenwerte als Ersatz verfügbar.
+            interval = (self.quarters.get(cursor.replace(minute=cursor.minute // 15 * 15))
+                        or self.hours.get(cursor.replace(minute=0)))
+            context = interval or daily
             if minute:
                 record = minute
                 amount = minute.precipitation / 60
-            elif hour:
-                record = hour
-                amount = hour.total_precipitation / 60
+            elif interval:
+                record = interval
+                amount = interval.total_precipitation / 60
             elif daily:
                 record = daily
                 amount = daily.total_precipitation / day_minutes
@@ -103,10 +107,8 @@ class Forecast:
                 return None
             used[record] += 1
             amounts.append(amount)
-            # OpenWeather trennt Regen und Schnee erst in der Stundenprognose.
+            # Minutenwerte enthalten nur die Summe. Schneeanteil aus dem passenden Intervall.
             snow_amounts.append(amount * _snow_fraction(context))
-            # Auch bei Minutenprognosen stammen Wind und Temperatur aus der
-            # passenden Stunde. Bei Lücken den Tageswert verwenden.
             if context:
                 for values, field in ((temperatures, 'temperature_c'), (winds, 'wind_kmh')):
                     value = getattr(context, field)

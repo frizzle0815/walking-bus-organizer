@@ -266,13 +266,13 @@ class PushService:
         statuses = {row.participant_id: row.status for row in today(CalendarStatus).filter(
             CalendarStatus.participant_id.in_(ids)
         ).order_by(CalendarStatus.id.desc())}
+        start = getattr(schedule, f'{weekday}_start')
         if kind != 'HOLIDAY':
             weather = today(WeatherCalculation).first()
-            if weather and get_current_time().timestamp() >= WeatherService().expires_at(weather):
+            if weather and get_current_time().timestamp() >= WeatherService().expires_at(weather, start):
                 weather = None
             note = today(DailyNote).first()
 
-        start = getattr(schedule, f'{weekday}_start')
         reminders = {}
         pending = deque()
         for sub in subscriptions:

@@ -27,6 +27,35 @@ class WeatherForecastTests(TestCase):
         now = self.now - timedelta(days=1) if before else self.now
         return Forecast(rows).calculate(self.now.date(), self.plan, now)
 
+    def quarter(self, index, rate, pop, snow=0):
+        return Weather(timestamp=self.start + timedelta(minutes=index * 15 - 5),
+                       forecast_type='15min', total_precipitation=rate, snow=snow, pop=pop)
+
+    def test_quarter_rates_are_per_hour_and_only_overlapping_minutes_count(self):
+        self.plan.monday_end = time(7, 45)
+        first = self.quarter(0, 6, .35)
+        second = self.quarter(1, 4, .6, snow=4)
+        first.temperature_c, second.temperature_c = 5, 0
+        first.wind_kmh, second.wind_kmh = 9, 22
+        result = self.calculate(first, second, self.quarter(2, 60, 1), self.hourly(0, 80, 1), before=True)
+        details = result['calculation_details']
+        self.assertEqual(details['coverage_type'], '15min')
+        self.assertEqual([r['minutes'] for r in details['records']], [10, 15])
+        self.assertEqual([r['contribution'] for r in details['records']], [1, 1])
+        data = result['result']
+        self.assertEqual((data['precipitation'], data['snow'], data['pop']), (2, 1, .6))
+        self.assertEqual((data['temperature_c'], data['wind_kmh']), (2, 22))
+
+    def test_minutes_override_quarters_but_use_their_snow_fraction(self):
+        minutes = [self.minute(i, 0) for i in range(10)]
+        minutes[0].precipitation = 6
+        rows = [self.quarter(0, 4, .3, snow=2), self.quarter(1, 4, .5, snow=4)]
+        self.assertIsNone(self.calculate(*minutes, *rows))
+        data = self.calculate(*minutes, *rows, self.hourly(0, 0, 0))['result']
+        self.assertAlmostEqual(data['precipitation'], 1.1)
+        self.assertAlmostEqual(data['snow'], 1.05)
+        self.assertEqual(data['pop'], 1)
+
     def test_temperature_and_peak_wind_only_during_ride(self):
         self.plan.monday_start, self.plan.monday_end = time(7, 50), time(8, 20)
         hours = [self.hourly(i, 0, 0) for i in range(3)]

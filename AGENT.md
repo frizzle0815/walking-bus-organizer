@@ -48,7 +48,7 @@
 - Keep the dashboard read-only until the snapshot and SSE stream agree. Disable proxy buffering for `/stream`. Preserve the offline view and PWA login on reconnect.
 - The scheduler handles weather and holidays. Manual and scheduled weather requests share the Redis rate limit. Calendar requests read from the database.
 - The large calendar starts with 12 months and appends one month per request. OpenHolidays covers 24 months plus the previous month for overlapping holidays.
-- Weather timestamps use naive UTC. Forecast totals cover the local start time up to, but excluding, the end time. Minute and hourly rates are in mm/h, daily totals in mm. Snow is part of the total and is expressed as water equivalent. Recalculate from cached records on schedule changes.
+- Weather timestamps use naive UTC. Forecast totals cover the local start time up to, but excluding, the end time. One Call 4.0 fetches 1min and the first 15min page per interval, plus up to three more 15min pages and 1day hourly (384 requests/day by default). Minute, quarter-hour and cached legacy hourly rates are in mm/h, daily totals in mm. Snow is part of the total and is expressed as water equivalent. Recalculate from cached records on schedule changes.
 - Daily cleanup at 03:00 Europe/Berlin keeps notes, overrides and holidays for both the current month and the current Monday–Sunday week. Participation, attendance and weather expire daily.
 - Roster cleanup runs on Mondays at 03:00 Europe/Berlin. Keep the current week's assignments and expired custom plans for read-only display. Keep open-ended plans. Both cleanup jobs also catch up at startup.
 

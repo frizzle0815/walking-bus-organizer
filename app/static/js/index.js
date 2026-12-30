@@ -1249,8 +1249,9 @@ function renderWeather(header, data, date) {
     toggle.ariaLabel = `${label}, ${percent}, ${amount} mm. Wetterdetails`;
     const resolution = {
         minutely: 'Minutenprognose',
+        '15min': '15-Minuten-Prognose, anteilig',
         hourly: 'Stundenprognose, anteilig',
-        combined: 'Minuten- und Stundenprognose',
+        combined: 'Kombinierte Prognose',
         'combined-daily': 'Prognose mit anteiligen Tageswerten',
         daily: 'Grobe Schätzung aus dem Tageswert'
     }[source] || 'Prognose';

@@ -1,9 +1,11 @@
 from ..logging_utils import log_failure
-from .. import WEEKDAY_MAPPING, get_current_time, get_current_date, redis_client
+from .. import TIMEZONE, WEEKDAY_MAPPING, get_current_time, get_current_date, redis_client
 from ..models import db, Weather, WeatherCalculation, WalkingBusSchedule
 from .cleanup_service import weather_day_start
-from .weather_forecast import Forecast
+from .weather_forecast import Forecast, local_time
 from datetime import datetime, timedelta, timezone
+from math import isfinite
+from urllib.parse import parse_qs, urlsplit
 from flask import current_app as app
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -132,13 +134,16 @@ WEATHER_ICON_MAP = {
 
 class WeatherService:
     RATE_LIMIT_KEY = "weather_api_last_call"
+    LONG_RANGE_KEY = "weather_api_long_range"
     MIN_INTERVAL = 600
+    # 48 Stunden zu je vier Viertelstunden, maximal 50 Werte pro Seite.
+    QUARTER_PAGES = 4
 
     def __init__(self):
         self.api_key = os.environ.get('OPENWEATHER_API_KEY')
         self.lat = os.environ.get('WEATHER_LAT')
         self.lon = os.environ.get('WEATHER_LON')
-        self.base_url = "https://api.openweathermap.org/data/3.0/onecall"
+        self.base_url = "https://api.openweathermap.org/data/4.0/onecall/timeline"
 
         try:
             minutes = int(os.getenv('WEATHER_UPDATE_INTERVAL_MINUTES', '10'))
@@ -146,30 +151,30 @@ class WeatherService:
             minutes = 10
         self.interval = max(self.MIN_INTERVAL, minutes * 60)
 
-    def expires_at(self, calculation):
+    def expires_at(self, calculation, start):
         # Zwei ausgebliebene Aktualisierungen. last_updated ist UTC ohne tzinfo.
-        updated = calculation.last_updated
-        return updated.replace(tzinfo=timezone.utc).timestamp() + 2 * self.interval if updated else 0
+        if not calculation.last_updated:
+            return 0
+        updated = calculation.last_updated.replace(tzinfo=timezone.utc).timestamp()
+        long_range = calculation.calculation_type in ('daily', 'combined-daily')
+        if calculation.calculation_type == '15min' and start:
+            # Die erste Seite enthält mindestens zwölf Stunden ab Abruf.
+            departure = datetime.combine(calculation.date, start, tzinfo=TIMEZONE)
+            long_range = departure.timestamp() - updated >= 12 * 3600
+        interval = self.interval
+        if long_range:
+            # Bei z.B. 45 Minuten erfolgt der nächste große Abruf nach 90 Minuten.
+            interval *= (3600 + interval - 1) // interval
+        return updated + 2 * interval
 
     def reserve_request(self):
         # Shared by the scheduler and the manual button. Failed calls count too.
         return redis_client.set(self.RATE_LIMIT_KEY, '1', nx=True, ex=self.interval)
 
-    def fetch_weather_data(self):
-        """Fetches weather data from OpenWeatherMap API with rate limiting"""
-        app.logger.info("[WEATHER] Starting weather data fetch")
-        
-        params = {
-            'lat': self.lat,
-            'lon': self.lon,
-            'exclude': 'current,alerts',
-            'lang': 'de',
-            'units': 'metric',
-            'appid': self.api_key
-        }
-        app.logger.debug(f"[WEATHER] Request parameters: lat={self.lat}, lon={self.lon}")
-
-        response = requests.get(self.base_url, params=params, timeout=(5, 15))
+    def _fetch_page(self, timeline, **extra):
+        params = dict(lat=self.lat, lon=self.lon, lang='de', units='metric', appid=self.api_key, **extra)
+        response = requests.get(f'{self.base_url}/{timeline}', params=params,
+                                timeout=(5, 15), allow_redirects=False)
         if response.status_code == 429:
             retry = response.headers.get('Retry-After', '')
             try:
@@ -184,6 +189,45 @@ class WeatherService:
         response.raise_for_status()
         return response.json()
 
+    def fetch_weather_data(self):
+        """One Call 4.0: zwei kurze Abrufe, stündlich bis zu vier weitere."""
+        data = {'minutely': [], '15min': [], 'daily': []}
+
+        def read(timeline, kind, **params):
+            try:
+                page = self._fetch_page(timeline, **params)
+                if not isinstance(page, dict) or not isinstance(page.get('data'), list) or not page['data']:
+                    raise ValueError
+                data[kind].extend(page['data'])
+                return page.get('next')
+            except (requests.RequestException, ValueError) as exc:
+                response = getattr(exc, 'response', None)
+                if response is not None and response.status_code in (401, 403, 429):
+                    raise
+                # Bei Teilausfällen bleiben die übrigen Zeitreihen nutzbar.
+                code = response.status_code if response is not None else type(exc).__name__
+                app.logger.warning("[WEATHER] OpenWeather %s unavailable (%s)", timeline, code)
+                return None
+
+        read('1min', 'minutely')
+        link = read('15min', '15min')
+        if redis_client.set(self.LONG_RANGE_KEY, '1', nx=True, ex=3600):
+            read('1day', 'daily')
+            previous = 0
+            for _ in range(self.QUARTER_PAGES - 1):
+                if not isinstance(link, str) or not link:
+                    break
+                # Nur den Cursor übernehmen. Host und API-Schlüssel bleiben lokal vorgegeben.
+                try:
+                    start = int(parse_qs(urlsplit(link).query)['start'][0])
+                except (KeyError, ValueError):
+                    break
+                if start <= previous:
+                    break
+                previous = start
+                link = read('15min', '15min', start=start)
+        return data
+
     def update_weather(self):
         if not (self.api_key and self.lat and self.lon):
             return dict(success=False, skipped=True, message="Wetterdienst nicht konfiguriert")
@@ -192,12 +236,10 @@ class WeatherService:
                 remaining = redis_client.ttl(self.RATE_LIMIT_KEY)
                 return dict(success=False, skipped=True, message=f"Nächster Abruf in {remaining} Sekunden")
             data = self.fetch_weather_data()
-            if not any(data.get(kind) for kind in ('minutely', 'hourly', 'daily')):
-                return dict(success=False, message="Unvollständige Wetterdaten")
-
             # Rohdaten und alle Fahrten gemeinsam übernehmen. Frühere Minuten
             # der laufenden Fahrt bleiben auch nach dem nächsten Abruf erhalten.
-            self.save_records(data)
+            if not self.save_records(data):
+                return dict(success=False, message="Unvollständige Wetterdaten")
             self.update_weather_calculations()
             db.session.commit()
         except requests.RequestException as exc:
@@ -228,41 +270,64 @@ class WeatherService:
         cutoff = weather_day_start(get_current_date())
         updated = get_current_time().astimezone(timezone.utc).replace(tzinfo=None)
         rows = {}
-        for kind in ('minutely', 'hourly', 'daily'):
+        for kind in ('minutely', '15min', 'hourly', 'daily'):
             for item in data.get(kind) or []:
-                timestamp = datetime.fromtimestamp(item['dt'], timezone.utc).replace(tzinfo=None)
-                if timestamp < cutoff:
-                    continue
-                row = dict(timestamp=timestamp, forecast_type=kind, created_at=updated,
-                           precipitation=None, total_precipitation=None, snow=None,
-                           weather_icon=None, pop=None, temperature_c=None, wind_kmh=None)
-                if kind == 'minutely':
-                    rate = item.get('precipitation')
-                    if rate is None:
+                try:
+                    timestamp = datetime.fromtimestamp(item['dt'], timezone.utc).replace(tzinfo=None)
+                    if timestamp < cutoff:
                         continue
-                    row.update(precipitation=rate, pop=float(rate > 0))
-                else:
-                    condition = item['weather'][0]
-                    night = kind == 'hourly' and condition.get('icon', '').endswith('n')
-                    period = 'night' if night else 'day'
-                    icon = WEATHER_ICON_MAP[period].get(str(condition['id']), f'overcast-{period}')
-                    if kind == 'hourly':
-                        rain = (item.get('rain') or {}).get('1h', 0)
-                        snow = (item.get('snow') or {}).get('1h', 0)
-                    else:
-                        rain = item.get('rain', 0)
-                        snow = item.get('snow', 0)
-                    # One Call liefert im Tageswert die Temperatur je Tagesabschnitt.
-                    temperature = item.get('temp')
-                    if isinstance(temperature, dict):
-                        temperature = temperature.get('morn', temperature.get('day'))
-                    wind = item.get('wind_speed')
-                    row.update(temperature_c=temperature, wind_kmh=wind * 3.6 if wind is not None else None)
-                    # Auch bei gerundeten 0 mm kann die API ein Risiko melden.
-                    row.update(total_precipitation=rain + snow, snow=snow,
-                               pop=item.get('pop'), weather_icon=icon)
-                rows[timestamp, kind] = row
+                    values = self._weather_values(kind, item, timestamp)
+                except (KeyError, TypeError, IndexError, ValueError, OverflowError, OSError):
+                    # Ungültige Einzelwerte dürfen keine brauchbare Prognose überschreiben.
+                    continue
+                rows[timestamp, kind] = dict(timestamp=timestamp, forecast_type=kind, created_at=updated, **values)
         self._upsert(Weather, list(rows.values()), ['timestamp', 'forecast_type'])
+        return len(rows)
+
+    @staticmethod
+    def _weather_values(kind, item, timestamp):
+        def number(value, minimum=None):
+            if type(value) not in (int, float) or not isfinite(value) or (minimum is not None and value < minimum):
+                raise ValueError
+            return value
+
+        if kind == 'minutely':
+            rate = number(item['precipitation'], 0)
+            return dict(precipitation=rate, pop=float(rate > 0), total_precipitation=None,
+                        snow=None, weather_icon=None, temperature_c=None, wind_kmh=None)
+
+        condition = item['weather'][0]
+        if not isinstance(condition, dict) or not str(condition.get('id', '')).isdigit():
+            raise ValueError
+        period = 'night' if kind != 'daily' and str(condition.get('icon', '')).endswith('n') else 'day'
+        icon = WEATHER_ICON_MAP[period].get(str(condition['id']), f'overcast-{period}')
+
+        def amount(field):
+            if field not in item:
+                return 0
+            # 15-Minuten- und alte Stundenwerte sind Raten in mm/h, Tageswerte Summen.
+            value = item[field]
+            if kind != 'daily':
+                return number(value['1h'], 0)
+            if isinstance(value, dict):
+                # Die 4.0-Feldreferenz nennt auch für Tageswerte die Variante mit 1h.
+                day = local_time(timestamp).date()
+                duration = weather_day_start(day + timedelta(days=1)) - weather_day_start(day)
+                return number(value['1h'], 0) * (duration / timedelta(hours=1))
+            return number(value, 0)
+
+        rain, snow = amount('rain'), amount('snow')
+        temperature = item.get('temp')
+        if isinstance(temperature, dict):
+            temperature = temperature.get('morn', temperature.get('day'))
+        wind = item.get('wind_speed')
+        pop = item.get('pop')
+        if pop is not None and number(pop, 0) > 1:
+            raise ValueError
+        return dict(precipitation=None, total_precipitation=rain + snow, snow=snow,
+                    pop=pop, weather_icon=icon,
+                    temperature_c=number(temperature) if temperature is not None else None,
+                    wind_kmh=number(wind, 0) * 3.6 if wind is not None else None)
 
     @staticmethod
     def forecast_for_dates(first, stop):

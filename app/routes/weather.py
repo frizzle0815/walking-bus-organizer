@@ -43,7 +43,7 @@ def weather_for_dates(bus_id, dates):
         if calc.date == now.date() and end and now.time() >= end:
             expires = datetime.combine(calc.date + timedelta(days=1), datetime.min.time(), tzinfo=now.tzinfo).timestamp()
         else:
-            expires = service.expires_at(calc)
+            expires = service.expires_at(calc, start)
         stale = now.timestamp() >= expires
         pop = None if stale else calc.pop
         if not stale and calc.date == now.date() and start and now.time() >= start and calc.precipitation is not None:
@@ -121,22 +121,16 @@ def clear_weather_database():
 @bp.route('/api/weather/all')
 @require_admin
 def get_all_weather():
-    minutely_data = Weather.query.filter_by(forecast_type='minutely').order_by(Weather.timestamp).all()
-    hourly_data = Weather.query.filter_by(forecast_type='hourly').order_by(Weather.timestamp).all()
-
-    return jsonify({
-        'minutely': [{
-            'timestamp': record.timestamp.isoformat() + 'Z',
-            'precipitation': record.precipitation
-        } for record in minutely_data],
-        'hourly': [{
-            'timestamp': record.timestamp.isoformat() + 'Z',
-            'total_precipitation': record.total_precipitation,
-            'snow': record.snow,
-            'pop': record.pop,
-            'weather_icon': record.weather_icon
-        } for record in hourly_data]
-    })
+    data = {'minutely': [], '15min': [], 'hourly': []}
+    for record in Weather.query.filter(Weather.forecast_type.in_(data.keys())).order_by(Weather.timestamp):
+        item = dict(timestamp=record.timestamp.isoformat() + 'Z')
+        if record.forecast_type == 'minutely':
+            item.update(precipitation=record.precipitation)
+        else:
+            item.update(total_precipitation=record.total_precipitation, snow=record.snow,
+                        pop=record.pop, weather_icon=record.weather_icon)
+        data[record.forecast_type].append(item)
+    return jsonify(data)
 
 
 @bp.route('/api/weather/calculations')
@@ -173,11 +167,8 @@ def weather_debug():
             'newest': local_time(records[-1].timestamp).strftime('%Y-%m-%d %H:%M:%S %Z') if records else 'No records'
         },
         'total_records': len(records),
-        'types': {
-            'minutely': len([r for r in records if r.forecast_type == 'minutely']),
-            'hourly': len([r for r in records if r.forecast_type == 'hourly']),
-            'daily': len([r for r in records if r.forecast_type == 'daily'])
-        },
+        'types': {kind: sum(r.forecast_type == kind for r in records)
+                  for kind in ('minutely', '15min', 'hourly', 'daily')},
         'sample_records': [{
             'type': r.forecast_type,
             'timestamp': local_time(r.timestamp).strftime('%Y-%m-%d %H:%M:%S %Z'),

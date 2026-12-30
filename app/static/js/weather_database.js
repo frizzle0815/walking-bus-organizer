@@ -15,6 +15,7 @@
                 document.getElementById('recordStats').innerHTML = `
                     <p>Total Records: ${data.total_records}</p>
                     <p>Minutely Records: ${data.types.minutely}</p>
+                    <p>15-Minute Records: ${data.types['15min']}</p>
                     <p>Hourly Records: ${data.types.hourly}</p>
                     <p>Daily Records: ${data.types.daily}</p>
                 `;

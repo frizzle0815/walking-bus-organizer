@@ -140,10 +140,10 @@ Für Ferien und Feiertage ist **Nordrhein-Westfalen** voreingestellt. Ändere da
 | --- | --- |
 | `HOLIDAY_COUNTRY` | Land, voreingestellt ist `DE` für Deutschland. |
 | `HOLIDAY_SUBDIVISION` | Bundesland, z. B. `NW` für NRW oder `BY` für Bayern. |
-| `OPENWEATHER_API_KEY` | Für die Wetteranzeige benötigst du einen Schlüssel für die OpenWeather One Call API 3.0 und beide Koordinaten. |
+| `OPENWEATHER_API_KEY` | Für die Wetteranzeige benötigst du einen Schlüssel für die OpenWeather One Call API 4.0 und beide Koordinaten. |
 | `WEATHER_LAT` | Breitengrad der Schule, z. B. `50.65`. |
 | `WEATHER_LON` | Längengrad der Schule, z. B. `6.78`. |
-| `WEATHER_UPDATE_INTERVAL_MINUTES` | Abstand zwischen Wetterabrufen in Minuten. Vorgabe und Minimum sind `10`. |
+| `WEATHER_UPDATE_INTERVAL_MINUTES` | Kurzfristige Prognosen alle `10` Minuten (Vorgabe und Minimum), weiter entfernte höchstens einmal pro Stunde. |
 | `LOGIN_LINK_VALIDITY_MINUTES` | Ein Login-Link gilt `60` Minuten. |
 | `AUTH_TOKEN_INACTIVITY_DAYS` | Nach `45` Tagen ohne Nutzung ist eine neue Anmeldung nötig. |
 | `AUTH_TOKEN_RETENTION_DAYS` | Deaktivierte Zugänge werden nach `90` Tagen gelöscht. |
