@@ -4,6 +4,7 @@ from datetime import datetime
 
 from flask import current_app, jsonify, render_template, request, session, url_for
 
+from .. import TIMEZONE
 from ..auth import (
     LOCKOUT_TIME, MAX_ATTEMPTS, TOKEN_VALIDITY_MINUTES, cleanup_expired_auth_tokens,
     cleanup_expired_tokens, cleanup_old_tokens, create_auth_token, current_credentials, generate_temp_token,
@@ -110,7 +111,7 @@ def auth_activity():
 @bp.route("/auth-tokens")
 @require_admin
 def list_auth_tokens():
-    tokens = AuthToken.query.order_by(AuthToken.last_used.desc()).all()
+    tokens = AuthToken.query.order_by(AuthToken.last_used.desc().nulls_last()).all()
     temp_tokens = TempToken.query.order_by(TempToken.created_at.desc()).all()
 
     # Get all participants for name lookup
@@ -140,13 +141,18 @@ def list_auth_tokens():
         'Password changed or bus removed': 'Passwort geändert oder Bus entfernt',
         'Token identifier mismatch': 'Abweichende Token-ID',
     }
+    current_time = datetime.now()
+    today = current_time.astimezone(TIMEZONE).date()
     enhanced_tokens = []
     for token in tokens:
+        # last_used wird mit datetime.now() in Serverzeit gespeichert.
+        last_used = token.last_used.astimezone(TIMEZONE) if token.last_used else None
         token_dict = {
             'token_identifier': token.token_identifier,
             'platform': get_platform(token.client_info),
             'created_at': token.created_at,
-            'last_used': token.last_used,
+            'last_used': last_used,
+            'days_since_use': max(0, (today - last_used.date()).days) if last_used else None,
             'expires_at': valid_until(token),
             'is_active': token_usable(token),
             'invalidated_at': token.invalidated_at if not token.is_active else valid_until(token),
@@ -158,12 +164,10 @@ def list_auth_tokens():
         }
         enhanced_tokens.append(token_dict)
 
-    current_time = datetime.now()
-
     return render_template(
         "auth_tokens.html",
         tokens=enhanced_tokens,
-        buses=WalkingBus.query.order_by(WalkingBus.name).all(),
+        buses=WalkingBus.query.order_by(WalkingBus.id).all(),
         temp_tokens=temp_tokens,
         current_time=current_time
     )

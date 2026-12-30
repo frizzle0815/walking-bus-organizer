@@ -6,8 +6,13 @@
 <details class="record">
     <summary>
         <span>{{ device(token.platform, token.token_identifier) }}
-            <small>{% if token.is_active %}Zuletzt aktiv · {{ stamp(token.last_used) }}
-                   {% else %}{{ token.invalidation_reason }}{% endif %}</small>
+            {% if not token.is_active %}<small>{{ token.invalidation_reason }}</small>{% endif %}
+            {% if token.last_used %}
+                <small>Zuletzt aktiv · {% if token.days_since_use == 0 %}heute{% elif token.days_since_use == 1 %}gestern{% else %}vor {{ token.days_since_use }} Tagen{% endif %}</small>
+                <small>{{ stamp(token.last_used) }}</small>
+            {% else %}
+                <small>Keine Aktivität erfasst</small>
+            {% endif %}
             {% for sub in token.subscriptions %}
                 {% for name in sub.participants %}<span class="pill">{{ name }}</span> {% endfor %}
             {% endfor %}

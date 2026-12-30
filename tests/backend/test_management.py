@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
-from app import auth, db
+from app import TIMEZONE, auth, db
 from app.models import AuthToken, TempToken, WalkingBus
 
 from .support import DatabaseCase
@@ -92,6 +92,25 @@ class ManagementTests(DatabaseCase):
         self.assertIn('ABCD…', html)
         self.assertNotIn('ABCD123456', html)
         self.assertIn('Keine aktiven Zugänge', html)
+
+    def test_access_order_and_activity_by_local_calendar_day(self):
+        db.session.add_all([WalkingBus(id=i, name=name, password='pw') for i, name in
+                            [(10, 'Allee'), (2, 'Mitte'), (1, 'Zentrum')]])
+        db.session.commit()
+        midnight = datetime.now(TIMEZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+        for i, when in enumerate([midnight - timedelta(days=7), midnight, midnight - timedelta(minutes=1)]):
+            db.session.add(AuthToken(id=str(i), walking_bus_id=1, token_identifier=f'test{i}',
+                                     last_used=when.astimezone().replace(tzinfo=None), is_active=i != 0))
+        db.session.commit()
+        self.login()
+        with patch('app.routes.auth.datetime') as clock:
+            clock.now.return_value = midnight.astimezone().replace(tzinfo=None)
+            html = self.client.get('/auth-tokens').text
+        headings = [html.index(f'<small>Bus {i}</small>') for i in (1, 2, 10, 17)]
+        self.assertEqual(headings, sorted(headings))
+        activity = [html.index('Zuletzt aktiv · ' + label) for label in ('heute', 'gestern', 'vor 7 Tagen')]
+        self.assertEqual(activity, sorted(activity))
+        self.assertIn(midnight.strftime('%d.%m.%Y · %H:%M'), html)
 
     def test_expiry_and_password_change(self):
         self.login()
