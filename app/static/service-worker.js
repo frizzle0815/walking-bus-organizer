@@ -1,7 +1,7 @@
 const STATIC_CACHE = 'walking-bus-static-v1';
 
 importScripts('/static/js/push-device.js');
-const CACHE_VERSION = 'v40'; // Increment this when you update your service worker
+const CACHE_VERSION = 'v41'; // Increment this when you update your service worker
 
 const PUSH_ICON = '/static/icons/walkbus-192.png';
 const PUSH_BADGE = '/static/icons/bus-simple-solid.png';
@@ -136,44 +136,50 @@ self.addEventListener('notificationclick', (event) => {
     // Any other action (like 'okay') just closes the notification with no further action
 });
 
-// Separate function for status toggle logic
+async function participationRequest(url, options) {
+    const response = await fetchWithAuth(url, options);
+    if (response.status === 401) throw new Error('Anmeldung prüfen');
+    if (response.status === 404) throw new Error('Teilnehmer nicht gefunden');
+    if (response.status === 409) {
+        const {error} = await response.json();
+        throw new Error(error || 'Fahrt oder Status geändert');
+    }
+    if (!response.ok) throw new Error('Server nicht verfügbar');
+    return response.json();
+}
+
 async function handleStatusToggle(data) {
     if (!data) return;
-    
-    const { participantId, date, participantName, currentStatus: originalStatus } = data;
-    const intendedStatus = !originalStatus;
-    
+    const {participantId, date, participantName, currentStatus} = data;
+    const status = !currentStatus;
+    const url = `/api/participation/${participantId}`;
+    let title = 'Status geändert';
     let body;
     try {
-        // Get current status first
-        const currentStatusResponse = await fetchWithAuth(`/api/participation/${participantId}/status?date=${date}`);
-        if (!currentStatusResponse.ok) throw new Error('Status nicht verfügbar');
-        const { status: actualCurrentStatus, version } = await currentStatusResponse.json();
-        
-        // Only update if current status doesn't match intended status
-        if (actualCurrentStatus !== intendedStatus) {
-            const response = await fetchWithAuth(`/api/participation/${participantId}`, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    date: date,
-                    version,
-                    status: intendedStatus
-                })
-            });
-
-            if (!response.ok) {
-                throw new Error('Status update failed');
-            }
+        let version = data.version;
+        // Bereits zugestellte ältere Erinnerungen enthalten noch keine Version.
+        if (version == null) {
+            const current = await participationRequest(`${url}/status?date=${date}`);
+            version = current.version;
         }
-
-        body = intendedStatus ? 'Jetzt angemeldet.' : 'Jetzt abgemeldet.';
-    } catch {
-        body = 'Änderung fehlgeschlagen. Bitte in der App prüfen.';
+        // Der Server prüft die Version unter der Bussperre. Gleiche Zielwerte
+        // sind idempotent, spätere Änderungen werden nicht überschrieben.
+        if (!Number.isSafeInteger(version) || typeof currentStatus !== 'boolean') {
+            throw new Error('Veraltete Erinnerung');
+        }
+        const result = await participationRequest(url, {
+            method: 'PATCH',
+            body: JSON.stringify({date, version, status})
+        });
+        if (!result.success || result.status_today !== status) throw new Error('Status unbestätigt');
+        body = `${participantName} ist jetzt: ${status ? 'Angemeldet ✅' : 'Abgemeldet ❌'}`;
+    } catch (error) {
+        title = 'Fehler ⚠️';
+        const reason = error instanceof TypeError ? 'Verbindung unterbrochen'
+            : error instanceof SyntaxError ? 'Antwort unklar' : error.message;
+        body = `${participantName} · ${reason}. Bitte in der App prüfen.\n${self.location.host}`;
     }
-    await self.registration.showNotification(participantName, {
+    await self.registration.showNotification(title, {
         body,
         icon: PUSH_ICON,
         badge: PUSH_BADGE,
@@ -182,28 +188,19 @@ async function handleStatusToggle(data) {
     });
 }
 
-async function fetchWithAuth(url, options = {}) {
-    console.log('[SW][FETCH] Starting authenticated request');
-    
-    const response = await fetch(url, {
+function fetchWithAuth(url, options = {}) {
+    return fetch(url, {
         ...options,
-        credentials: 'include',  // This ensures cookies are sent with the request
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        cache: 'no-store',
         headers: {
             ...options.headers,
             'Accept': 'application/json',
             'Content-Type': 'application/json'
         }
     });
-
-    if (response.status === 401) {
-        // Ein Hintergrundabruf ohne Cookie sagt nichts über die Anmeldung
-        // der offenen Seite aus (z. B. während einer Token-Erneuerung).
-        throw new Error('[SW][FETCH] Authentication failed');
-    }
-
-    return response;
 }
-
 
 let pendingSync;
 function checkAndRestoreSubscription() {

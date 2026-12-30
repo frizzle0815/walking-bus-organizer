@@ -52,8 +52,8 @@ class PushDeliveryTests(PushCase):
         sent = {}
         for call in transport.call_args_list:
             payload = json.loads(call.kwargs['data'])
-            self.assertEqual(payload['title'], 'Demo · angemeldet')
-            self.assertEqual(payload['body'], 'Start 07:20 · Regen 0,70 mm\nTest-Hinweis')
+            self.assertEqual(payload['title'], 'Walking Bus Erinnerung')
+            self.assertEqual(payload['body'], 'Demo ist für heute angemeldet ✅\nStarker Regen erwartet 🌧️ (0,70 mm)\nHinweis: Test-Hinweis')
             sent.setdefault(call.kwargs['subscription_info']['endpoint'], []).append(payload)
         self.assertEqual(len(sent), 2)
         for messages in sent.values():

@@ -25,7 +25,7 @@ function setup() {
     const context = vm.createContext({
         console, btoa, URL, importScripts() {},
         document: new EventTarget(),
-        self: {registration, addEventListener(type, fn) { handlers[type] = fn; }},
+        self: {registration, location: new URL("https://wb-eu-test.example/static/service-worker.js"), addEventListener(type, fn) { handlers[type] = fn; }},
         Notification: {permission: 'granted'},
         fetch: async (url, options) => {
             if (options.method === 'POST') calls.push(JSON.parse(options.body));
@@ -144,25 +144,57 @@ test('Push zeigt je Kind eine eigene Meldung mit App-Bild und öffnet die Starts
     assert.ok(focused);
 });
 
-test('Direkte Abmeldung bestätigt den aktuellen Stand oder weist auf einen Fehler hin', async () => {
+test('Direktaktion bleibt auf der installierten Domain und braucht nur einen Aufruf', async () => {
+    for (const host of ['wb-eu-test.example', 'wb-eu-test2.example']) {
+        const {context, handlers} = setup();
+        context.self.location = new URL('https://' + host + '/static/service-worker.js');
+        const shown = [], requests = [];
+        context.self.registration.showNotification = async (title, options) => shown.push({title, ...options});
+        context.fetch = async (url, options) => {
+            const payload = JSON.parse(options.body);
+            requests.push({url: new URL(url, context.self.location).href, options, payload});
+            return {ok: true, json: async () => ({success: true, status_today: payload.status})};
+        };
+        for (const currentStatus of [true, false]) {
+            const data = {participantId: 7, participantName: 'Mia', date: '2026-09-07', currentStatus, version: 0};
+            let pending;
+            handlers.notificationclick({action: 'toggle_status', notification: {data, close() {}},
+                waitUntil(promise) { pending = promise; }});
+            await pending;
+            const {url, options, payload} = requests.at(-1);
+            assert.equal(url, 'https://' + host + '/api/participation/7');
+            assert.equal(options.method, 'PATCH');
+            assert.equal(options.mode, 'same-origin');
+            assert.equal(options.credentials, 'same-origin');
+            assert.deepEqual(payload, {status: !currentStatus, date: data.date, version: 0});
+            assert.equal(shown.at(-1).title, 'Status geändert');
+            assert.equal(shown.at(-1).body, currentStatus ? 'Mia ist jetzt: Abgemeldet ❌' : 'Mia ist jetzt: Angemeldet ✅');
+        }
+        assert.equal(requests.length, 2);
+    }
+});
+
+test('Ältere Erinnerungen lesen zuerst den aktuellen Stand. Fehler nennen Grund und Installation', async () => {
     const {context} = setup();
     const shown = [];
     context.self.registration.showNotification = async (title, options) => shown.push({title, ...options});
     const data = {participantId: 7, participantName: 'Mia', date: '2026-09-07', currentStatus: true};
     let patch;
-    context.fetchWithAuth = async (_, options) => {
-        if (!options) return {ok: true, json: async () => ({status: true, version: 3})};
+    context.fetch = async (url, options) => {
+        if (!options.method) return {ok: true, json: async () => ({status: true, version: 3})};
         patch = JSON.parse(options.body);
-        return {ok: true};
+        return {ok: true, json: async () => ({success: true, status_today: false})};
     };
     await context.handleStatusToggle(data);
     assert.deepEqual(patch, {status: false, date: data.date, version: 3});
-    assert.equal(shown[0].title, 'Mia');
-    assert.equal(shown[0].body, 'Jetzt abgemeldet.');
-    context.fetchWithAuth = async () => ({ok: false});
-    await context.handleStatusToggle(data);
-    assert.match(shown[1].body, /fehlgeschlagen/);
-    assert.equal(shown[1].icon, '/static/icons/walkbus-192.png');
+    assert.equal(shown[0].body, 'Mia ist jetzt: Abgemeldet ❌');
+    for (const [status, reason] of [[401, 'Anmeldung'], [404, 'Teilnehmer'], [409, 'Fahrt beendet'], [503, 'Server']]) {
+        context.fetch = async () => ({ok: false, status, json: async () => ({error: 'Fahrt beendet'})});
+        await context.handleStatusToggle({...data, version: 1});
+        assert.ok(shown.at(-1).body.includes(reason));
+        assert.match(shown.at(-1).body, /wb-eu-test.example/);
+        assert.equal(shown.at(-1).title, 'Fehler ⚠️');
+    }
 });
 
 test('A background 401 during activation cannot log out an open PWA or unsubscribe it', async () => {

@@ -132,7 +132,7 @@ class WeatherServiceTests(BusCase):
             self.assertEqual(response['pop'], .45)
             self.assertEqual(response['precipitation_type'], 'snow')
         cached = WeatherCalculation.query.filter_by(walking_bus_id=73, date=tomorrow).one()
-        payload = PushService._reminder(db.session.get(Participant, 100), tomorrow, True, None, cached, None, time(7, 20))
+        payload = PushService._reminder(db.session.get(Participant, 100), tomorrow, True, None, cached, None, version=0)
         self.assertIn('Schnee', payload['body'])
         self.assertNotIn('Regen', payload['body'])
         get.assert_not_called()

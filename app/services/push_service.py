@@ -42,7 +42,7 @@ def get_vapid_config():
 
 
 VAPID_CONFIG = get_vapid_config()
-REMINDER_BODY_LIMIT = 84
+REMINDER_DETAIL_LIMIT = 180
 
 
 def _preview(text, limit):
@@ -56,27 +56,21 @@ def _preview(text, limit):
     return head.rstrip() + '…'
 
 
-def notification_title(name, status):
-    name = ' '.join(name.split())
-    # Auch bei ähnlichen langen Namen das Ende und den Status sichtbar lassen.
-    if len(name) > 20:
-        name = name[:12].rstrip() + '…' + name[-7:].lstrip()
-    return f'{name} · {status}'
-
-
 def _weather_summary(weather):
     if not weather or weather.precipitation is None:
         return ''
     total = weather.precipitation
     if not total:
-        return f'Niederschlag {weather.pop * 100:.0f} %' if weather.pop else 'Trocken'
+        return (f'Niederschlag möglich ({weather.pop:.0%})' if weather.pop
+                else 'Kein Niederschlag vorhergesagt')
     kind = precipitation_kind(total, weather.snow, weather.icon)
     amount = '<0,01' if total < 0.01 else f'{total:.2f}'.replace('.', ',')
     if kind == 'snow':
-        return f'Schnee {amount} mm Wasser'
+        return f'Schnee erwartet ❄️ ({amount} mm Wasseräquivalent)'
     if kind == 'mixed':
-        return f'Regen und Schnee {amount} mm'
-    return f'Regen {amount} mm'
+        return f'Regen und Schnee erwartet 🌨️ ({amount} mm insgesamt)'
+    label = 'Starker Regen' if total > 0.5 else 'Leichter Regen'
+    return f'{label} erwartet 🌧️ ({amount} mm)'
 
 
 class PushService:
@@ -123,7 +117,7 @@ class PushService:
                     'endpoint': device.endpoint,
                     'keys': {'p256dh': device.p256dh, 'auth': device.auth}
                 },
-                data=json.dumps(notification),
+                data=json.dumps(notification, ensure_ascii=False),
                 vapid_private_key=VAPID_CONFIG['private_key'],
                 vapid_claims={
                     'sub': self.vapid_claims_sub,
@@ -187,34 +181,33 @@ class PushService:
         return deleted_count
 
     @staticmethod
-    def _reminder(participant, target_date, is_attending, bus_override, weather_info, daily_note, start):
+    def _reminder(participant, target_date, is_attending, bus_override, weather_info, daily_note, *, version):
         cancelled = bus_override and not bus_override.is_active
-        status = 'angemeldet' if is_attending else 'abgemeldet'
         if cancelled:
-            status = 'Bus abgesagt'
-            summary = _preview(bus_override.reason or 'Kein Walking Bus', REMINDER_BODY_LIMIT)
+            lines = ['❌ Heute kein Walking Bus ❌']
+            if bus_override.reason:
+                lines.append('Grund: ' + _preview(bus_override.reason, REMINDER_DETAIL_LIMIT))
         else:
-            summary = f'Start {start:%H:%M}'
+            status = 'angemeldet ✅' if is_attending else 'abgemeldet ❌'
+            lines = [f'{participant.name} ist für heute {status}']
             weather = _weather_summary(weather_info)
             if weather:
-                summary += f' · {weather}'
-
-        # Zwei kurze Zeilen. Die vollständige Notiz bleibt auf der Startseite.
+                lines.append(weather)
         detail = daily_note.note if daily_note else None
         if not detail and bus_override and not cancelled:
             detail = bus_override.reason
-        remaining = REMINDER_BODY_LIMIT - len(summary) - 1
-        if detail and remaining >= 20:
-            summary += '\n' + _preview(detail, remaining)
+        if detail:
+            lines.append('Hinweis: ' + _preview(detail, REMINDER_DETAIL_LIMIT))
 
         return {
-            'title': notification_title(participant.name, status),
-            'body': summary,
+            'title': 'Walking Bus Erinnerung',
+            'body': '\n'.join(lines),
             'data': {
                 'type': 'schedule_reminder',
                 'participantId': participant.id,
                 'participantName': participant.name,
                 'currentStatus': is_attending,
+                'version': version,
                 'date': target_date.isoformat()
             },
             'tag': f'schedule-reminder-{participant.id}-{int(time.time())}',
@@ -263,7 +256,7 @@ class PushService:
             Participant.station_id.is_not(None)
         )}
         # Match the live view if legacy data contains duplicate entries.
-        statuses = {row.participant_id: row.status for row in today(CalendarStatus).filter(
+        statuses = {row.participant_id: row for row in today(CalendarStatus).filter(
             CalendarStatus.participant_id.in_(ids)
         ).order_by(CalendarStatus.id.desc())}
         start = getattr(schedule, f'{weekday}_start')
@@ -282,7 +275,8 @@ class PushService:
                 if not person:
                     continue
                 normal = getattr(person, weekday, True)
-                attending = statuses.get(pid, normal)
+                entry = statuses.get(pid)
+                attending = entry.status if entry else normal
                 if not normal and not attending:
                     reason = {'reason': f'Keine Teilnahme am {weekday}'}
                 elif kind == 'HOLIDAY':
@@ -291,7 +285,8 @@ class PushService:
                 else:
                     if pid not in reminders:
                         reminders[pid] = self._reminder(
-                            person, target_date, attending, override, weather, note, start
+                            person, target_date, attending, override, weather, note,
+                            version=entry.revision if entry else 0
                         )
                     messages.append(reminders[pid])
                     continue

@@ -3,7 +3,7 @@ from app.startup import check_settings
 from app import create_app, db, get_current_time, redis_client, WEEKDAY_MAPPING
 from app.models import WalkingBusSchedule, SchedulerJob, Participant, PushSubscription
 from app.services.cleanup_service import cleanup_companion_schedules, cleanup_past_days
-from app.services.push_service import PushService, notification_title
+from app.services.push_service import PushService
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.executors.pool import ProcessPoolExecutor
@@ -316,8 +316,8 @@ def send_test_notifications(walking_bus_id, participant_ids, token_identifier):
             results = []
             for participant in participants:
                 notification_data = {
-                    'title': notification_title(participant.name, 'Test'),
-                    'body': 'Erinnerungen funktionieren.',
+                    'title': 'Walking Bus Test',
+                    'body': f'Testbenachrichtigung erfolgreich für {participant.name} ✅',
                     'data': {
                         'type': 'test',
                         'participantIds': [participant.id]
