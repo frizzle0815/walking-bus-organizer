@@ -344,7 +344,7 @@
     border-radius: 0;
 }
 #companions .line + .line,
-#companions .checkrow + .checkrow {
+#companions .dutyRow + .dutyRow {
     border-top: 1px solid var(--line);
 }
 #companions .line i {
@@ -752,4 +752,66 @@ html:has(#companions dialog[open]) {
         padding-inline: 30px;
         column-gap: 14px;
     }
+}
+
+/* Nur ausgewählte Tage bzw. eingeteilte Personen benötigen die Streckenauswahl. */
+#companions .routeEditor {
+    margin-top: 7px;
+    background: var(--grey);
+    border-radius: 9px;
+    padding-inline: 9px;
+}
+#companions .routeEditor summary {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    cursor: pointer;
+    min-height: 40px;
+    padding-block: 5px;
+    color: var(--muted);
+    font-size: .81rem;
+    list-style: none;
+}
+#companions .routeEditor summary::-webkit-details-marker {
+    display: none;
+}
+#companions .routeEditor summary::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+    flex: none;
+    margin: -3px 2px 0;
+}
+#companions .routeEditor[open] summary::after {
+    transform: rotate(225deg);
+    margin-top: 3px;
+}
+#companions .routeEditor summary strong {
+    margin-left: auto;
+    font-weight: 600;
+    color: var(--ink);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+#companions .routeEditor .pair {
+    padding-bottom: 10px;
+}
+#companions .dutyRow .routeEditor {
+    margin: 0 3px 8px;
+}
+#companions .routeTag {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    margin: 2px 1px 0;
+    padding: 2px 3px;
+    border-radius: 4px;
+    font-size: .71rem;
+    background: var(--grey);
+    color: var(--muted);
+    text-wrap: wrap;
+    overflow: hidden;
 }

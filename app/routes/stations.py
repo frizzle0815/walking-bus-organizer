@@ -9,6 +9,7 @@ from .. import WEEKDAY_MAPPING, get_current_date
 from ..auth import require_auth
 from ..models import CalendarStatus, Participant, Station, db
 
+from ..services.companion_routes import reconcile_routes
 from . import bp
 from .calendar import check_walking_bus_day
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, parse_clock, valid_ids
@@ -181,6 +182,7 @@ def delete_station(station_id):
     lock_roster(walking_bus_id)
     station = Station.query.filter_by(id=station_id, walking_bus_id=walking_bus_id).first_or_404()
 
+    reconcile_routes(walking_bus_id, [s.id for s in ordered_stations(walking_bus_id) if s.id != station_id])
     db.session.delete(station)
     commit_bus_change(walking_bus_id)
     return jsonify({"success": True})
@@ -266,6 +268,8 @@ def update_stations_order():
         times = [parse_clock(value) for value in data['times']]
     if not valid_times(times):
         return jsonify(error="Bitte korrigiere zuerst die Stationszeiten."), 400
+    if after != current:
+        reconcile_routes(bus_id, after)
     by_id = {s.id: s for s in stations}
     for position, station_id in enumerate(after):
         station = by_id[station_id]

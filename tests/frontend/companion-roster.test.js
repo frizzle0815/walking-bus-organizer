@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const {readApp} = require('./support');
 
-const source = readApp('static/js/companions.js');
+const source = readApp('static/js/companion-route.js') + '\n' + readApp('static/js/companions.js');
 
 async function render(days, activeWeekdays, companions, filter = 'all') {
     const nodes = {};
@@ -16,7 +16,8 @@ async function render(days, activeWeekdays, companions, filter = 'all') {
         querySelectorAll() { return []; },
         setAttribute() {}, addEventListener(key, fn) { handlers[key] = fn; }
     };
-    const page = {days, activeWeekdays, today: days[0].date, minCompanions: 1, companions: companions ?? []};
+    const stations = [{id: 1, name: 'Start'}, {id: 2, name: 'Kirche'}, {id: 3, name: 'A & B <Markt>'}];
+    const page = {days, stations, activeWeekdays, today: days[0].date, minCompanions: 1, companions: companions ?? []};
     vm.runInNewContext(source, {
         document: {getElementById: () => root}, window: {addEventListener() {}},
         AbortController, URLSearchParams, setTimeout, clearTimeout,
@@ -94,4 +95,22 @@ test('Nur Wochentage mit regulären oder zusätzlichen Fahrten erscheinen, ab se
     const short = await render(days, ['tuesday', 'thursday']);
     assert.equal((short.match(/data-action="date"/g) || []).length, 4);
     assert.doesNotMatch(short, /scrollable|>Mo<|>Mi<|>Fr</);
+});
+
+test('Teilstrecken zählen voll, nur Änderungen am Datum erhalten einen Stift', async () => {
+    const days = twoWeeks();
+    for (const [i, route] of [{from: 2}, {to: 3}, {from: 2, to: 3}, undefined].entries()) {
+        Object.assign(days[i], {companions: [{id: 5, name: 'Anna', route}],
+            plannedIds: [5], plannedRoutes: {5: {from: 2}}});
+    }
+    const cells = (await render(days, weekdays)).split('<button type="button" data-action="date"');
+    assert.match(cells[1], /class="routeTag">ab Kirche</);
+    assert.doesNotMatch(cells[1], /bi-pencil|missing/);
+    assert.match(cells[2], /class="routeTag">bis A &amp; B &lt;Markt&gt;</);
+    assert.match(cells[3], /Kirche → A &amp; B/);
+    assert.doesNotMatch(cells[4], /routeTag/);
+    for (const cell of cells.slice(2, 5)) {
+        assert.match(cell, /bi-pencil/);
+        assert.doesNotMatch(cell, /missing|Vertretung/);
+    }
 });

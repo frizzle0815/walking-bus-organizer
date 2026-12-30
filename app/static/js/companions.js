@@ -39,7 +39,8 @@
         `<button class="tool" type="button" data-action="${a}" aria-label="${label}" title="${label}">${icon(img)}</button>`;
 
     let today, nextStart, minimum, toastId;
-    let people = [],
+    let stations = [],
+        people = [],
         rosterDays = [],
         activeDays = [];
     let peopleFilter = 'all',
@@ -80,6 +81,7 @@
         const rules = raw.customSchedules.map((r) => ({
             id: r.id,
             day: r.weekday,
+            route: r.route || {},
             every: r.pattern_type === 'weekly' ? 1 : r.interval_weeks,
             start: r.start_date,
             end: r.end_date || '',
@@ -127,6 +129,7 @@
                 remaining -= weeks;
             }
             if (!append) {
+                stations = first.stations || [];
                 people = first.companions.map(personFromApi).sort(byName);
                 activeDays = first.activeWeekdays;
                 minimum = first.minCompanions;
@@ -211,11 +214,40 @@
         return `<h2 class="bar flex">${icon(img)}<span class="flex1">${title}</span>${tag ? '<strong>' + tag + '</strong>' : ''}</h2>`;
     }
 
+    const routeLabel = (route) => route ? companionRouteLabel(route, stations) : '';
+    const sameRoute = (a, b) => a?.from === b?.from && a?.to === b?.to;
+
+    function routeEditor(holder, label, route, onChange) {
+        if (stations.length < 2) return;
+        const editor = document.createElement('details');
+        editor.className = 'routeEditor';
+        editor.innerHTML = `<summary><span>${label}</span><strong></strong></summary>
+            <div class="pair"><label class="field">Von<select>
+            ${stations.map((s, i) => option(i ? s.id : '', esc(s.name), route?.from ?? '')).join('')}
+            </select></label><label class="field">Bis<select>
+            ${stations.slice(1).map(s => option(s.id, esc(s.name), route?.to)).join('')}
+            ${option('', 'Schule', route?.to ?? '')}</select></label></div>`;
+        const [from, to] = editor.querySelectorAll('select');
+        const update = () => {
+            for (const opt of to.options) opt.disabled = opt.index < from.selectedIndex;
+            if (to.selectedIndex < from.selectedIndex) to.value = '';
+            const value = {};
+            if (from.value) value.from = Number(from.value);
+            if (to.value) value.to = Number(to.value);
+            editor.querySelector('strong').textContent = routeLabel(value) || 'Gesamte Strecke';
+            return value;
+        };
+        editor.onchange = () => onChange(update());
+        update();
+        holder.append(editor);
+    }
+
     function service(day) {
         const list = day.companions.slice().sort(byName);
         const planned = new Set(day.plannedIds);
         const missing = day.isActive && day.date >= today ? Math.max(0, minimum - list.length) : 0;
-        const manual = day.isActive && (list.length !== planned.size || list.some((p) => !planned.has(p.id)));
+        const manual = day.isActive && (list.length !== planned.size || list.some((p) =>
+            !planned.has(p.id) || !sameRoute(p.route, day.plannedRoutes?.[p.id])));
         const override = day.reasonType === 'MANUAL_OVERRIDE';
         const off = day.isActive ? null : day.reasonInfo?.reason || 'Kein Bus';
         return { d: day.date, list, planned, missing, manual, override, off, note: day.note };
@@ -224,10 +256,12 @@
     function dayIcons({ manual, override, note }) {
         return `<span class="dayIcons">${note ? icon('note') : ''}${manual || override ? icon('edit') : ''}</span>`;
     }
-    const dutyLabel = (p, planned) => esc(p.name) + (planned.has(p.id) ? '' : ' (Vertretung)');
+    const dutyLabel = (p, planned) => esc(p.name) + (planned.has(p.id) ? '' : ' (Vertretung)') +
+        (p.route ? ' · ' + esc(routeLabel(p.route)) : '');
     function personTag(p, planned) {
         const cover = !planned.has(p.id);
-        return `<span class="personTag${cover ? ' cover' : ''}">${cover ? icon('swap') : ''}${esc(p.name)}</span>`;
+        const route = p.route ? `<span class="routeTag">${esc(routeLabel(p.route))}</span>` : '';
+        return `<span class="personTag${cover ? ' cover' : ''}">${cover ? icon('swap') : ''}${esc(p.name)}${route}</span>`;
     }
 
     function cell(day, newMonth) {
@@ -467,14 +501,19 @@
         $('#dutyBody').scrollTop = 0;
         $('#dutyError').textContent = '';
         const chosen = new Set(list.map((p) => p.id));
+        const plannedRoutes = day.plannedRoutes || {};
+        const previousRoutes = Object.fromEntries(list.filter(p => p.route).map(p => [p.id, p.route]));
+        const routes = new Map(people.map(p => [p.id, chosen.has(p.id)
+            ? previousRoutes[p.id] || {}
+            : plannedRoutes[p.id] || p.raw.weeklyRoutes?.spring || {}]));
         const rows = people.map((person) => {
             const tag = planned.has(person.id)
                 ? `<span class="regularTag">${icon('calendar')}Begleitet normalerweise</span>`
                 : '';
-            return `<label class="checkrow">
+            return `<div class="dutyRow"><label class="checkrow">
                 <span class="flex1 name">${esc(person.name)}</span>${tag}
                 <input id="check${person.id}" type="checkbox" value="${person.id}">
-            </label>`;
+            </label><div id="route${person.id}"></div></div>`;
         });
         const fill = () => {
             const delta = minimum - chosen.size;
@@ -490,9 +529,20 @@
                     : minimum
                       ? 'Dienst besetzt'
                       : 'Kein Minimum');
-            for (const p of people) $('#check' + p.id).checked = chosen.has(p.id);
+            for (const p of people) {
+                $('#check' + p.id).checked = chosen.has(p.id);
+                const holder = $('#route' + p.id);
+                holder.hidden = !chosen.has(p.id);
+                if (!holder.hidden && !holder.childElementCount) {
+                    routeEditor(holder, 'Begleitstrecke', routes.get(p.id), value => {
+                        routes.set(p.id, value);
+                        fill();
+                    });
+                }
+            }
             $('#restore').disabled =
-                chosen.size === planned.size && [...planned].every((id) => chosen.has(id));
+                chosen.size === planned.size && [...planned].every((id) =>
+                    chosen.has(id) && sameRoute(routes.get(id), plannedRoutes[id]));
         };
         $('#dutyPeople').innerHTML = rows.join('') || '<p>Lege zuerst einen Begleiter an.</p>';
         $('#saveDuty').onclick = () => {
@@ -500,7 +550,9 @@
             save(
                 '/api/companions/roster/' + d,
                 'PUT',
-                { ids: [...chosen], previousIds: list.map((p) => p.id), plannedIds: [...planned] },
+                { ids: [...chosen], previousIds: list.map((p) => p.id), plannedIds: [...planned],
+                    plannedRoutes, previousRoutes,
+                    routes: Object.fromEntries([...chosen].map(id => [id, routes.get(id)])) },
                 restored ? 'Regelplan wiederhergestellt' : 'Einteilung für ' + fmt(d) + ' gespeichert',
             );
         };
@@ -511,7 +563,11 @@
             };
         $('#restore').onclick = () => {
             chosen.clear();
-            for (const id of planned) chosen.add(id);
+            for (const p of people) {
+                if (planned.has(p.id)) chosen.add(p.id);
+                routes.set(p.id, plannedRoutes[p.id] || p.raw.weeklyRoutes?.spring || {});
+                $('#route' + p.id).replaceChildren();
+            }
             fill();
         };
         fill();
@@ -521,6 +577,17 @@
         const old = people.find((p) => p.id === id);
         let mode = old?.mode || 'weekly';
         const days = new Set(old?.days || []);
+        const weekly = { ...old?.raw.weeklyRoutes };
+
+        function weeklyFields() {
+            const holder = $('#weeklyRoutes');
+            holder.replaceChildren();
+            if (!days.size || stations.length < 2) return;
+            holder.innerHTML = '<div class="block"><strong>Begleitstrecke</strong></div>';
+            keys.forEach((key, index) => {
+                if (days.has(index)) routeEditor(holder, weekdays[index], weekly[key], v => weekly[key] = v);
+            });
+        }
 
         const rules = old?.rules.length
             ? old.rules.map((r) => ({ ...r }))
@@ -552,7 +619,7 @@
                 target.innerHTML =
                     '<p class="help">Springer haben keine festen Tage. Du kannst sie im Dienstplan für einzelne Tage auswählen.</p>';
             if (mode === 'weekly' || (mode === 'custom' && combined))
-                target.innerHTML = `<div class="block"><strong>Feste Wochentage</strong><div class="days">${weekdays.map((d, i) => `<button type="button" data-weekday="${i}" aria-pressed="${days.has(i)}">${d.slice(0, 2)}</button>`).join('')}</div></div>`;
+                target.innerHTML = `<div class="block"><strong>Feste Wochentage</strong><div class="days">${weekdays.map((d, i) => `<button type="button" data-weekday="${i}" aria-pressed="${days.has(i)}">${d.slice(0, 2)}</button>`).join('')}</div></div><div id="weeklyRoutes"></div>`;
             if (mode === 'custom')
                 target.innerHTML +=
                     rules
@@ -564,12 +631,17 @@
        .join('')}</select></label></div>
    <div class="pair"><label class="field">Startdatum<input data-field="start" type="date" max="9999-12-31" required value="${r.start}"></label>
    <label class="field">Ende (optional)<input data-field="end" type="date" max="9999-12-31" value="${r.end}"></label></div>
-   <div class="flex" style="margin-top:10px"><span class="preview flex1">${preview(r)}</span>${rules.length > 1 ? tool('removeRule', 'trash', 'Regel entfernen') : ''}</div></div>`,
+   <div class="ruleRoute"></div><div class="flex" style="margin-top:10px"><span class="preview flex1">${preview(r)}</span>${rules.length > 1 ? tool('removeRule', 'trash', 'Regel entfernen') : ''}</div></div>`,
                         )
                         .join('') +
                     '<button type="button" data-action="addRule" class="restore">' +
                     icon('plus') +
                     'Weitere Regel</button><p class="sm" style="margin-top:8px">Vorschau der nächsten Termine. Schulfreie Tage entfallen im Dienstplan.</p>';
+            if ($('#weeklyRoutes')) weeklyFields();
+            if (mode === 'spring') routeEditor(target, 'Begleitstrecke', weekly.spring, v => weekly.spring = v);
+            target.querySelectorAll('.ruleRoute').forEach((holder, i) => {
+                routeEditor(holder, 'Begleitstrecke', rules[i].route, v => rules[i].route = v);
+            });
             if (old && mode !== old.mode)
                 target.insertAdjacentHTML(
                     'beforeend',
@@ -602,11 +674,14 @@
                     name,
                     is_substitute: mode === 'spring',
                     previous: old?.raw,
+                    weeklyRoutes: Object.fromEntries(Object.entries(weekly).filter(([key]) =>
+                        key === 'spring' ? mode === 'spring' : fixed && days.has(keys.indexOf(key)))),
                     customSchedules:
                         mode === 'custom'
                             ? rules.map((r) => ({
                                   id: r.id,
                                   weekday: r.day,
+                                  route: r.route || {},
                                   interval_weeks: r.every,
                                   start_date: r.start,
                                   end_date: r.end || null,
@@ -634,6 +709,7 @@
                 const day = +b.dataset.weekday;
                 days.has(day) ? days.delete(day) : days.add(day);
                 b.setAttribute('aria-pressed', String(days.has(day)));
+                weeklyFields();
                 $('.error').textContent = '';
             }
             if (b.dataset.action === 'addRule') {

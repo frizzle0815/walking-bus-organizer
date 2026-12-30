@@ -9,10 +9,12 @@ from ..auth import require_auth
 from ..models import (
     Companion, CompanionCustomSchedule, CompanionSchedule, WalkingBus, WalkingBusSchedule, db,
 )
+from ..services.companion_routes import checked_route
 from ..services.cleanup_service import week_start
 from ..services.holiday_service import HolidayService
 
 from . import bp
+from .stations import ordered_stations
 from .calendar import calendar_days, check_walking_bus_day
 from .common import commit_bus_change, get_current_walking_bus_id, lock_roster, valid_ids
 
@@ -33,37 +35,58 @@ def companion_plans(bus_id, start, end):
     return companions, custom, {(a.date, a.companion_id): a for a in entries}
 
 
-def regular_ids(date, companions, custom):
-    """Regelbesetzung vor Anwendung der Ausnahmen für diesen Tag."""
+def regular_routes(date, companions, custom):
+    """Je Person gilt die neueste passende Einzelregel vor dem festen Wochentag."""
     weekday = WEEKDAY_MAPPING[date.weekday()]
-    return {p.id for p in companions
-            if (getattr(p, weekday) and not p.is_substitute)
-            or any(plan.is_date_scheduled(date) for plan in custom.get(p.id, ()))}
+    planned = {}
+    for person in companions:
+        rule = next((r for r in custom.get(person.id, ()) if r.is_date_scheduled(date)), None)
+        if rule:
+            planned[person.id] = rule.route or {}
+        elif getattr(person, weekday) and not person.is_substitute:
+            planned[person.id] = (person.weekly_routes or {}).get(weekday, {})
+    return planned
+
+
+def partial_routes(routes):
+    return {str(key): value for key, value in routes.items() if value}
+
+
+def default_route(person, planned):
+    return planned.get(person.id, (person.weekly_routes or {}).get('spring', {}))
 
 
 def scheduled_companions(date, companions, custom, assignments, planned=None):
     if planned is None:
-        planned = regular_ids(date, companions, custom)
+        planned = regular_routes(date, companions, custom)
     scheduled = []
     for person in companions:
         assignment = assignments.get((date, person.id))
-        include = assignment.is_scheduled if assignment else person.id in planned
+        # Eine reine Streckenänderung legt keinen zusätzlichen Dienst fest.
+        include = person.id in planned
+        if assignment and (assignment.is_manual_override or assignment.route is None):
+            include = assignment.is_scheduled
         if include:
+            route = (assignment.route if assignment and assignment.route is not None
+                     else default_route(person, planned))
             scheduled.append(dict(id=person.id, name=person.name, is_substitute=person.is_substitute,
                                   is_cover=person.id not in planned,
-                                  is_manual=bool(assignment and assignment.is_manual_override)))
+                                  is_manual=bool(assignment and assignment.is_manual_override),
+                                  **({'route': route} if route else {})))
     return scheduled
 
 
 def companion_data(person):
     return dict(id=person.id, name=person.name, position=person.position,
                 is_substitute=person.is_substitute,
+                **({'weeklyRoutes': person.weekly_routes} if person.weekly_routes else {}),
                 **{day: getattr(person, day) for day in WEEKDAY_MAPPING.values()})
 
 
 def companion_profile(person, plans, today):
     return dict(companion_data(person), customSchedules=[
         dict(id=p.id, weekday=p.weekday, interval_weeks=p.interval_weeks, pattern_type=p.pattern_type,
+             **({'route': p.route} if p.route else {}),
              start_date=p.start_date.isoformat(), end_date=p.end_date.isoformat() if p.end_date else None)
         for p in plans if p.end_date is None or p.end_date >= today
     ])
@@ -94,6 +117,19 @@ def save_companion(bus_id, person, data):
     if any(type(data[field]) is not bool for field in fields if field in data):
         return jsonify(error="Ungültige Wochentage."), 400
 
+    spring = data.get('is_substitute', person.is_substitute)
+    allowed = {'spring'} if spring else {day for day in WEEKDAY_MAPPING.values()
+                                       if data.get(day, getattr(person, day))}
+    weekly = data.get('weeklyRoutes', {k: v for k, v in (person.weekly_routes or {}).items() if k in allowed})
+    route_error = 'Bitte prüfe die Stationen und ihre Reihenfolge für die Begleitstrecke.'
+    if not isinstance(weekly, dict) or weekly.keys() - allowed:
+        return jsonify(error=route_error), 400
+    stops = [station.id for station in ordered_stations(bus_id)]
+    try:
+        weekly = {key: checked_route(route, stops) for key, route in weekly.items()}
+    except ValueError:
+        return jsonify(error=route_error), 400
+
     if 'customSchedules' in data:
         today = get_current_date()
         existing = []
@@ -119,6 +155,13 @@ def save_companion(bus_id, person, data):
         except (ValueError, TypeError):
             return jsonify(error="Bitte Wochentag, Zeitraum und Rhythmus prüfen."), 400
 
+        try:
+            for rule, (_, values) in zip(rules, parsed):
+                if 'route' in rule:
+                    values['route'] = checked_route(rule['route'], stops) or None
+        except ValueError:
+            return jsonify(error=route_error), 400
+
         for key, values in parsed:
             if key is None:
                 db.session.add(CompanionCustomSchedule(walking_bus_id=bus_id, companion=person, **values))
@@ -129,6 +172,7 @@ def save_companion(bus_id, person, data):
         for removed in current.values():
             db.session.delete(removed)
 
+    person.weekly_routes = partial_routes(weekly) or None
     person.name = name.strip()
     for field in fields:
         if field in data:
@@ -205,52 +249,15 @@ def get_companion_schedule(year, month):
     if not schedule:
         return jsonify({"error": "Keine Walking Bus Planung gefunden"}), 404
 
-    companions = Companion.query.filter_by(walking_bus_id=walking_bus_id).all()
-
-    # Generate schedule data for the entire month
+    plans = companion_plans(walking_bus_id, start_date, end_date - timedelta(days=1))
     schedule_data = []
     current_date = start_date
-
     while current_date < end_date:
-        # Check if walking bus is active on this day
-        is_active = check_walking_bus_day(current_date, walking_bus_id=walking_bus_id)
-
-        if is_active:
-            weekday = current_date.weekday()
-            weekday_attr = WEEKDAY_MAPPING[weekday]
-
-            # Get companions scheduled for this weekday
-            scheduled_companions = []
-            for companion in companions:
-                # Check if companion is normally scheduled for this day
-                # Springer are not automatically scheduled - only manually
-                is_normally_scheduled = getattr(companion, weekday_attr, False) and not companion.is_substitute
-
-                # Check for manual overrides
-                schedule_entry = CompanionSchedule.query.filter_by(
-                    companion_id=companion.id,
-                    date=current_date
-                ).first()
-
-                is_scheduled = is_normally_scheduled
-                is_manual = False
-
-                if schedule_entry:
-                    is_scheduled = schedule_entry.is_scheduled
-                    is_manual = schedule_entry.is_manual_override
-
-                if is_scheduled:
-                    scheduled_companions.append({
-                        'id': companion.id,
-                        'name': companion.name,
-                        'is_substitute': companion.is_substitute,
-                        'is_manual': is_manual
-                    })
-
+        if check_walking_bus_day(current_date, walking_bus_id=walking_bus_id):
             schedule_data.append({
                 'date': current_date.isoformat(),
                 'weekday': current_date.strftime('%A'),
-                'companions': scheduled_companions
+                'companions': scheduled_companions(current_date, *plans)
             })
 
         current_date += timedelta(days=1)
@@ -266,12 +273,12 @@ def companion_schedule_days(bus_id, start, weeks):
     days = []
     for day in calendar:
         date, active, kind = day['date'], day['is_active'], day['reason_type']
-        planned = regular_ids(date, companions, custom) if active else set()
+        planned = regular_routes(date, companions, custom) if active else {}
         days.append(dict(
             date=date.isoformat(), weekday=date.strftime('%A'), isActive=active, reasonType=kind,
             reasonInfo=dict(reason=day['reason'], reasonType=kind) if day['reason'] else None,
             originalReason=day['original_reason'], note=day['note'],
-            plannedIds=sorted(planned),
+            plannedIds=sorted(planned), plannedRoutes=partial_routes(planned),
             companions=scheduled_companions(date, companions, custom, assignments, planned) if active else []
         ))
     return days, schedule, companions, custom, cached
@@ -299,6 +306,7 @@ def get_companion_roster():
     if 'start' not in request.args:
         # Only the initial page needs the settings and management cards.
         result.update(
+            stations=[dict(id=s.id, name=s.name) for s in ordered_stations(bus_id)],
             activeWeekdays=[name for name in WEEKDAY_MAPPING.values() if getattr(schedule, name, False)],
             minCompanions=db.session.get(WalkingBus, bus_id).min_companions or 0,
             companions=[companion_profile(c, custom.get(c.id, ()), today) for c in companions]
@@ -325,17 +333,32 @@ def save_roster_day(date_str):
         return jsonify(error="Dieser Tag kann nicht mehr geändert werden."), 409
 
     people, custom, assignments = companion_plans(bus_id, date, date)
-    planned = regular_ids(date, people, custom)
+    planned = regular_routes(date, people, custom)
     actual = scheduled_companions(date, people, custom, assignments, planned)
-    if expected != planned or previous != {p['id'] for p in actual}:
+    actual_routes = partial_routes({p['id']: p.get('route') for p in actual})
+    if (expected != planned.keys() or previous != {p['id'] for p in actual}
+            or data.get('previousRoutes', {}) != actual_routes
+            or data.get('plannedRoutes', {}) != partial_routes(planned)):
         return jsonify(error="Die Einteilung wurde inzwischen geändert. Bitte erneut öffnen."), 409
     if not selected <= {p.id for p in people}:
         return jsonify(error="Unbekannter Begleiter."), 400
 
+    routes = data.get('routes', {})
+    if not isinstance(routes, dict) or routes.keys() - {str(i) for i in selected}:
+        return jsonify(error="Ungültige Begleitstrecken."), 400
+    try:
+        stops = [station.id for station in ordered_stations(bus_id)]
+        routes = {int(key): checked_route(route, stops) for key, route in routes.items()}
+    except ValueError:
+        return jsonify(error="Bitte prüfe die Reihenfolge der Stationen."), 400
+
     for person in people:
         entry = assignments.get((date, person.id))
         included = person.id in selected
-        if included == (person.id in planned):
+        changed = included != (person.id in planned)
+        default = default_route(person, planned)
+        route = routes.get(person.id, default)
+        if not changed and (not included or route == default):
             if entry:
                 db.session.delete(entry)
         else:
@@ -343,7 +366,8 @@ def save_roster_day(date_str):
                 entry = CompanionSchedule(walking_bus_id=bus_id, companion_id=person.id, date=date)
                 db.session.add(entry)
             entry.is_scheduled = included
-            entry.is_manual_override = True
+            entry.is_manual_override = changed
+            entry.route = route if included and route != default else None
     commit_bus_change(bus_id)
     return jsonify(success=True)
 
@@ -433,61 +457,11 @@ def get_companions_for_date(date_str):
     except ValueError:
         return jsonify({"error": "Ungültiges Datum"}), 400
 
-    # Get weekday (Monday = 0, Sunday = 6)
-    weekday = target_date.weekday()
-    weekday_mapping = {
-        0: 'monday', 1: 'tuesday', 2: 'wednesday', 3: 'thursday',
-        4: 'friday', 5: 'saturday', 6: 'sunday'
-    }
-    weekday_attr = weekday_mapping[weekday]
-
-    # Get all companions for this walking bus
-    companions = Companion.query.filter_by(walking_bus_id=walking_bus_id).all()
-
-    scheduled_companions = []
-
-    for companion in companions:
-        # Check if companion is normally scheduled for this day
-        # Springer are not automatically scheduled - only manually
-        is_normally_scheduled = getattr(companion, weekday_attr, False) and not companion.is_substitute
-
-        # Check custom schedules
-        custom_schedules = CompanionCustomSchedule.query.filter_by(
-            companion_id=companion.id,
-            walking_bus_id=walking_bus_id,
-            is_active=True
-        ).all()
-
-        for custom_schedule in custom_schedules:
-            if custom_schedule.is_date_scheduled(target_date):
-                is_normally_scheduled = True
-                break
-
-        # Check for manual overrides
-        schedule_entry = CompanionSchedule.query.filter_by(
-            companion_id=companion.id,
-            date=target_date
-        ).first()
-
-        is_scheduled = is_normally_scheduled
-        is_manual = False
-
-        if schedule_entry:
-            is_scheduled = schedule_entry.is_scheduled
-            is_manual = schedule_entry.is_manual_override
-
-        if is_scheduled:
-            scheduled_companions.append({
-                'id': companion.id,
-                'name': companion.name,
-                'is_substitute': companion.is_substitute,
-                'is_manual': is_manual
-            })
-
+    plans = companion_plans(walking_bus_id, target_date, target_date)
     return jsonify({
         'date': date_str,
         'weekday': target_date.strftime('%A'),
-        'companions': scheduled_companions
+        'companions': scheduled_companions(target_date, *plans)
     })
 
 

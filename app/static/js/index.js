@@ -433,6 +433,17 @@ function displayCompanions(companions, minCompanions, showAttendance) {
             companionSpan.textContent = companion.name;
         }
 
+        if (companion.route) {
+            const route = document.createElement('button');
+            route.type = 'button';
+            route.className = 'companion-route';
+            route.textContent = companionRouteLabel(companion.route, window.appState.stations);
+            route.title = route.textContent;
+            route.setAttribute('aria-expanded', 'false');
+            route.onclick = () => route.setAttribute('aria-expanded', String(route.getAttribute('aria-expanded') !== 'true'));
+            if (route.textContent) companionSpan.append(route);
+        }
+
         if (index < companions.length - 1 || (minCompanions > 0 && companions.length < minCompanions)) {
             companionSpan.append(', ');
         }

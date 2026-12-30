@@ -381,6 +381,7 @@ class Route(db.Model):
 
 class Companion(db.Model):
     __tablename__ = 'companions'
+    weekly_routes = db.Column(db.JSON(none_as_null=True))  # Wochentag bzw. spring → Teilstrecke
     
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)
@@ -405,6 +406,7 @@ class Companion(db.Model):
 
 class CompanionSchedule(db.Model):
     __tablename__ = 'companion_schedules'
+    route = db.Column(db.JSON(none_as_null=True))  # None übernimmt die Vorgabe, {} die ganze Strecke
     
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)
@@ -425,6 +427,7 @@ class CompanionSchedule(db.Model):
 
 class CompanionCustomSchedule(db.Model):
     __tablename__ = 'companion_custom_schedules'
+    route = db.Column(db.JSON(none_as_null=True))
     
     walking_bus_id = db.Column(db.Integer, db.ForeignKey('walking_bus.id'), nullable=False)
     id = db.Column(db.Integer, primary_key=True)

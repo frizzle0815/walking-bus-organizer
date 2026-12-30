@@ -520,6 +520,29 @@
         font-weight: 500;
     }
 
+    .companion-route {
+        display: inline-block;
+        vertical-align: middle;
+        max-width: min(16ch, 37vw);
+        margin-left: 4px;
+        padding: 3px 6px;
+        border: 0;
+        border-radius: 6px;
+        color: var(--text-color);
+        background: var(--wb-gray);
+        font-size: .85em;
+        font-weight: 550;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .companion-route[aria-expanded="true"] {
+        white-space: normal;
+        max-width: calc(100% - 1em);
+        overflow-wrap: anywhere;
+    }
+
     .companion-cover {
         display: inline-flex;
         align-items: center;
