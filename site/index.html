@@ -9,6 +9,7 @@
   <link rel="canonical" href="__SITE_URL__">
   <link rel="icon" href="assets/bus.svg" type="image/svg+xml">
   <link rel="preload" href="assets/nunito.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="static/css/walking-scene.css">
   <link rel="stylesheet" href="style.css">
   <meta name="theme-color" content="#fcf5ea">
   <meta name="robots" content="max-image-preview:large">
@@ -21,7 +22,7 @@
   <meta property="og:image" content="__SITE_URL__assets/walking-bus-organizer.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Walking Bus Organizer – vier Kinder laufen mit ihrer Begleiterin zur Schule.">
+  <meta property="og:image:alt" content="Walking Bus Organizer – sechs Kinder auf dem gemeinsamen Schulweg.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Walking Bus organisieren – die App für euren Schulweg">
   <meta name="twitter:description" content="Gemeinsam zu Fuß zur Schule. Mit kostenloser App für Zusagen, Haltestellen und Begleitdienste.">
@@ -45,7 +46,9 @@
     "featureList": ["Zu- und Absagen", "Anwesenheit je Haltestelle", "Dienstplan für Begleitpersonen", "Kalender", "Push-Erinnerungen", "Wettervorhersage"]
   }
   </script>
-  <script src="demo.js" defer></script>
+  <script src="static/js/walking-scene.js" defer></script>
+  <script src="site.js" defer></script>
+  <noscript><style>.phone, #walking-scene, .meadow { display: none }</style></noscript>
 </head>
 <body id="oben">
   <a class="skip" href="#inhalt">Zum Inhalt</a>
@@ -69,7 +72,34 @@
   </header>
   <main id="inhalt">
     <section class="hero" aria-labelledby="titel">
-      <img class="landscape" src="assets/schulweg.webp" width="1983" height="793" alt="Vier Kinder mit Schulranzen laufen gemeinsam mit einer Begleiterin zur Schule." fetchpriority="high">
+      <div id="walking-scene" role="img" aria-label="Sechs Kinder mit Schulranzen auf dem Weg zur Schule"></div>
+      <svg class="meadow" viewBox="0 0 800 380" fill="none" aria-hidden="true">
+        <defs>
+          <clipPath id="field-edge"><rect width="800" height="380"/></clipPath>
+          <g id="grass" stroke="#609f70" stroke-linecap="round" stroke-width="2.5">
+            <path d="m-4 0-5-7M1 0v-12m4 10 5-7"/>
+          </g>
+          <g id="bloom">
+            <use href="#grass"/>
+            <path d="M1-12v-8" stroke="#609f70" stroke-width="2"/>
+            <path d="M-1-24h4m-2-2v4" stroke="#fffdf9" stroke-width="10" stroke-linecap="round"/>
+            <circle cy="-24" cx="1" r="3" fill="#ffbe2f"/>
+          </g>
+        </defs>
+        <path d="M0 293C372 249 504 328 800 189V380H0Z" fill="#bbdbc4"/>
+        <path d="M0 261C286 286 497 360 800 215V380H0Z" fill="#9dcd94"/>
+        <path d="M0 374C390 260 555 298 800 224V380H0Z" fill="#cee7a5"/>
+        <path d="M0 374C445 236 580 312 800 231V360H0Z" fill="white" opacity=".2"/>
+        <path d="M0 351C322 276 550 318 800 268V325C563 267 273 360 0 395Z" fill="#f7e6c6"/>
+        <path d="M0 357C381 298 575 411 800 361V380H0Z" fill="#9dcd94" opacity=".72"/>
+        <use href="#grass" x="96" y="366"/><use href="#bloom" x="148" y="358"/>
+        <use href="#grass" x="167" y="359"/><use href="#grass" x="195" y="369"/>
+        <use href="#grass" x="312" y="343"/><use href="#bloom" x="350" y="340"/>
+        <use href="#grass" x="382" y="346"/><use href="#grass" x="467" y="363"/>
+        <use href="#bloom" x="578" y="366"/><use href="#grass" x="599" y="368"/>
+        <use href="#grass" x="687" y="359"/><use href="#bloom" x="736" y="362"/>
+        <use href="#grass" x="789" y="366"/>
+      </svg>
       <div class="wrap">
         <div class="intro">
           <h1 id="titel">Walking Bus <br><span>organisieren<svg fill="#ffbe2f" viewBox="0 0 450 26" preserveAspectRatio="none" aria-hidden="true"><path d="M6 17Q168-6 345 6Q434 11 447 18Q432 21 410 18Q215 2 7 25Q-2 23 6 17Z"/><path d="M93 19Q233 4 391 18Q413 20 419 24Q263 10 92 22Z"/></svg></span></h1>
@@ -93,28 +123,22 @@
         <div class="instructions">
           <p class="label">Interaktive Demo</p>
           <h2>Wer ist schon da?</h2>
-          <p>Es ist 7:30 Uhr an der Kastanie. Drei Kinder wollen mitlaufen. Probiert aus, wie ihr die Gruppe vor dem Losgehen abzählt.</p>
-          <ol>
-            <li>Tippt auf den <strong>Namen</strong> eines angemeldeten Kindes, wenn es da ist. Der blaue Haken bestätigt die Ankunft.</li>
-            <li>Hat sich der Plan geändert? Mit dem <strong>grünen Haken</strong> sagt ihr ab, mit dem <strong>roten Kreuz</strong> wieder zu.</li>
-          </ol>
-          <p class="small">Die Demo nutzt erfundene Namen und speichert keine Eingaben.</p>
+          <p>Montagmorgen, 7:20 Uhr. Finn wartet schon an der Kastanie. Jetzt kommen Mia und Leo dazu. Könnt ihr losgehen?</p>
         </div>
         <div class="try">
-          <div class="station" role="group" aria-labelledby="station-title">
-            <div class="stop">
-              <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V6Q5 3 8 3h8q3 0 3 3v12H5Zm0-7h14M7 18v3m10-3v3M8 14.5h1m6 0h1"/></svg>
-              <strong id="station-title">An der Kastanie</strong><span>07:30</span>
-            </div>
-            <div class="kids">
-              <div><button disabled>Mia</button><button disabled aria-label="Mia abmelden">✓</button></div>
-              <div><button disabled>Finn</button><button disabled aria-label="Finn abmelden">✓</button></div>
-              <div class="absent"><button disabled>Emma</button><button disabled aria-label="Emma anmelden">×</button></div>
-              <div><button disabled>Leo</button><button disabled aria-label="Leo abmelden">✓</button></div>
-            </div>
-            <div class="progress"><span role="status">0 von 3 Kindern da</span><button type="button" class="reset" disabled>Zurücksetzen</button></div>
+          <div class="phone">
+            <iframe title="Walking Bus – Startseite mit Beispieldaten" src="demo.html" loading="lazy"></iframe>
           </div>
           <noscript>Für die interaktive Demo bitte JavaScript aktivieren.</noscript>
+        </div>
+        <div class="instructions">
+          <ol>
+            <li>Tippt auf die <strong>Namen von Mia und Leo</strong>. Sind alle angemeldeten Kinder da, wird die Station blau.</li>
+            <li>Emma läuft doch mit? Tippt auf das <strong>rote Kreuz</strong>. Mit dem grünen Haken sagt ihr wieder ab.</li>
+            <li>Wählt den <strong>Dienstag</strong> für den Blick aufs Wetter oder öffnet den Kalender neben einem Namen.</li>
+          </ol>
+          <p class="small">Die Demo nutzt erfundene Namen und speichert keine Eingaben.</p>
+          <button type="button" class="reset" hidden>Demo zurücksetzen</button>
         </div>
       </div>
     </section>
@@ -134,7 +158,7 @@
         <p class="label">Häufige Fragen</p>
         <h2>Gut zu wissen</h2>
         <details><summary>Wie bekommen wir Zugang zur Walking-Bus-App?</summary><p>Fragt die Person, die euren Walking Bus organisiert, nach der Webadresse und einem Login-Link. Jede Gruppe hat ihre eigene Adresse. Hier auf der Projektseite könnt ihr die Demo ausprobieren.</p></details>
-        <details><summary>Was kostet der Walking Bus Organizer?</summary><p>Die App ist kostenlos und <a href="__REPOSITORY_URL__">Open Source</a>. Für den Server, die Internetadresse und den optionalen Wetterdienst können Kosten entstehen. Die Familien brauchen kein eigenes Hosting.</p></details>
+        <details><summary>Was kostet der Walking Bus Organizer?</summary><p>Die App ist kostenlos und <a href="__REPOSITORY_URL__">Open Source</a>. Für den Server und die Internetadresse können Kosten entstehen. Für die Wetteranzeige reicht bei der Standardeinstellung das kostenlose Kontingent der <a href="https://openweathermap.org/api/one-call-3">OpenWeather One Call API 3.0</a> mit 1.000 Aufrufen pro Tag. Dafür ist ein separates API-Abo erforderlich.</p></details>
         <details><summary>Funktioniert die App auf Android und iPhone?</summary><p>Ja. Ihr könnt sie im Browser öffnen und über „Zum Home-Bildschirm“ oder „App installieren“ als Web-App hinzufügen. Auf dem iPhone nutzt ihr dazu das Teilen-Menü in Safari. Für Push-Erinnerungen auf dem iPhone braucht ihr die installierte Web-App und iOS 16.4 oder neuer.</p></details>
         <details><summary>Wie organisiert man Vertretungen und Ferien?</summary><p>Im Dienstplan tragt ihr regelmäßige Begleitpersonen ein und könnt für einzelne Tage eine Vertretung auswählen. Ferien und Feiertage hängen von der eingestellten Region ab. Im Kalender könnt ihr einzelne Fahrten absagen oder zusätzlich aktivieren.</p></details>
         <details><summary>Wo liegen die Daten der Kinder?</summary><p>Die Teilnehmerlisten liegen in der Datenbank eurer eigenen Installation. Alle mit Zugang zu eurer Gruppe können die Liste sehen. Verwendet möglichst nur Vornamen oder Spitznamen und teilt Einladungslinks ausschließlich innerhalb der Gruppe.</p></details>

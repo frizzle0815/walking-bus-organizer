@@ -6,6 +6,13 @@ on:
       - main
     paths:
       - "site/**"
+      - ".github/scripts/build_site.py"
+      - "app/templates/index.html"
+      - "app/static/js/index.js"
+      - "app/static/js/walking-scene.js"
+      - "app/static/css/base.css"
+      - "app/static/css/index.css"
+      - "app/static/css/walking-scene.css"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,6 +37,9 @@ jobs:
         uses: actions/configure-pages@v5
         id: pages
 
+      - name: Build static demo
+        run: python .github/scripts/build_site.py _site
+
       - name: Set site URLs
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
@@ -42,7 +52,7 @@ jobs:
           site_url = os.environ["SITE_URL"].rstrip("/") + "/"
           repository_url = os.environ["REPOSITORY_URL"]
           for name in ("index.html", "robots.txt", "sitemap.xml"):
-              path = Path("site") / name
+              path = Path("_site") / name
               content = path.read_text(encoding="utf-8")
               content = content.replace("__SITE_URL__", site_url)
               content = content.replace("__REPOSITORY_URL__", repository_url)
@@ -52,7 +62,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
 
   deploy:
     needs: build

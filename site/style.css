@@ -15,6 +15,7 @@
 }
 * { box-sizing: border-box }
 body {
+  display: block;
   margin: 0;
   background: var(--paper);
   color: var(--text);
@@ -49,8 +50,21 @@ nav a:hover,footer a:hover { color: var(--teal); text-decoration: underline }
 .github:hover { background: var(--ink); color: white }
 .menu { display: none }
 .hero { position: relative; isolation: isolate; overflow: hidden }
-.landscape { display: block; position: absolute; width: 100%; height: auto; bottom: 0; z-index: -1; mask-image: linear-gradient(transparent,#000 3%) }
-.hero .wrap { min-height: 41vw; display: flex; align-items: center; padding: 2vw 0 7.5vw }
+#walking-scene {
+  position: absolute; bottom: 0; right: 0; z-index: -1;
+  width: 52%; max-width: none; aspect-ratio: 800/380; opacity: 1;
+}
+@media (min-width: 761px) {
+  /* Let the first tree extend over the meadow beside the app illustration. */
+  #walking-scene, #walking-scene > svg { overflow: visible }
+  #walking-scene > svg > rect[fill="url(#wb-sky)"] { display: none }
+  #walking-scene > svg > path, #walking-scene > svg > g:not([transform]) > path { clip-path: url(#field-edge) }
+  .hero {
+    background: radial-gradient(ellipse 52% 66% at 81% 75%, #bfe7ff 12%, transparent 98%),var(--sky);
+  }
+  .meadow { position: absolute; bottom: 0; right: calc(52% - 1px); width: 52%; height: auto; z-index: -2 }
+}
+.hero .wrap { min-height: 39vw; display: flex; align-items: center; padding: 2vw 0 7.5vw }
 .intro { width: 37vw }
 h1 { font-size: 6.05vw; line-height: .99; letter-spacing: -.055em; font-weight: 950 }
 h1 span { color: var(--teal); display: inline-block; position: relative }
@@ -70,7 +84,7 @@ h1 span svg { position: absolute; bottom: -.185em; width: 97%; height: .26em; le
   content: ""; height: 75%; position: absolute; left: -1vw; top: 15%;
   border-left: 2px dashed #e2e5d9;
 }
-.features i { display: block; width: clamp(88px,7vw,126px); aspect-ratio: 3/4; margin: -1em auto -.15em; background: url(assets/funktionen.webp) 0 50% / 400% auto no-repeat }
+.features i { display: block; width: clamp(88px,7vw,126px); aspect-ratio: 3/4; margin: -1em auto -.15em; background: url(assets/funktionen.svg) 0 50% / 400% auto no-repeat }
 .features article:nth-child(2) i { background-position-x: 33.333% }
 .features article:nth-child(3) i { background-position-x: 66.667% }
 .features article:nth-child(4) i { background-position-x: 100% }
@@ -78,7 +92,7 @@ h1 span svg { position: absolute; bottom: -.185em; width: 97%; height: .26em; le
 .features p { width: 92%; max-width: 28ch; font-size: clamp(1rem,1.22vw,1.24rem); text-wrap: pretty }
 .demo,.setup,.faq { padding-block: clamp(3.75rem,6.6vw,7.5rem) }
 .demo { background: var(--tint) }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8%; align-items: center; max-width: 1220px }
+.pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8%; align-items: center; max-width: 1220px }
 .label { color: var(--teal); font-size: .88rem; font-weight: 900; text-transform: uppercase; letter-spacing: .13em; margin-bottom: .9rem }
 .instructions h2,.setup h2,.faq h2 { margin-bottom: 1.35rem }
 ol { list-style: none; padding: 0; counter-reset: step }
@@ -90,30 +104,14 @@ ol li::before {
 .instructions li { padding-left: 2.65rem; margin-block: 1.1em }
 .instructions li::before { width: 1.8rem; height: 1.8rem; position: absolute; left: 0; top: 0 }
 .small { font-size: .9rem }
-.try { display: grid; justify-items: center }
-.station {
-  width: 100%; max-width: 550px; border-radius: 22px; background: white; color: var(--ink);
-  overflow: hidden; box-shadow: 0 18px 34px #1a514817,0 1px 5px #1a514817;
+.try { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; min-width: 0 }
+.phone {
+  width: min(100%, 394px); aspect-ratio: 394/726; min-width: 0; padding: 9px;
+  background: #122835; border-radius: 42px; box-shadow: inset 0 0 0 2px #405664,
+    inset 0 0 0 4px #0e1e27, 0 22px 40px #133d382b, 0 4px 8px #17334b1a;
 }
-.stop,.progress,.kids > div,.kids button { display: flex; align-items: center }
-.stop,.progress { padding: 1em 1.15em; gap: .55em; font-weight: 800; border-bottom: 1px solid #e6ebe9 }
-.stop strong { font-size: 1.2em; letter-spacing: -.035em }
-.stop span { margin-left: auto }
-.station.ready .stop { background: #cbe6ff }
-.station.ready .stop svg { display: none }
-.station.ready .stop::before { content: "✓"; color: #155eb0; font-size: 1.35em }
-.kids { display: grid; grid-template-columns: 1fr 1fr; padding: .7em; gap: .5em }
-.kids > div { background: #b7ebc7; color: #086744; border-radius: .7em; font-weight: 850; padding: .24em; gap: .2em }
-.kids .absent { background: #ffd1d1; color: #b42740 }
-.kids .arrived { box-shadow: inset 0 0 0 3px #3386d7 }
-.kids button { min-height: 44px; border-radius: 12px; justify-content: center; gap: .45em }
-.kids button:first-child { flex: 1; justify-content: flex-start; padding-left: .5em; color: var(--ink) }
-.kids button:first-child::before { content: ""; width: .68em; height: .95em; background: radial-gradient(circle at 50% 21%,currentColor 23%,transparent 25%),radial-gradient(ellipse 52% 55% at 50% 100%, currentColor 94%,transparent 100%); opacity: .7 }
-.kids .arrived button:first-child::before { content: "✓"; display: grid; place-items: center; opacity: 1; color: white; background: #176bc2; width: 1.3em; height: 1.3em; border-radius: 50%; font-size: .8em }
-.kids button:last-child { background: white; font-size: 1.35em; min-width: 44px; border-radius: 50% }
-.kids button:enabled:hover { background-color: #ffffffc9 }
-.progress { justify-content: space-between; border: 0; font-size: .9em; padding-top: .5em }
-.reset { text-decoration: underline; text-underline-offset: 3px; color: var(--teal); min-height: 44px }
+.phone iframe { border: 0; display: block; width: 100%; height: 100%; border-radius: 34px; background: #f4f7f9 }
+.reset { margin-top: .5em; text-decoration: underline; text-underline-offset: 3px; color: var(--teal); min-height: 44px; font-size: 1rem; font-weight: 800 }
 .setup { text-align: center; max-width: 1220px }
 .setup > p:not(.label) { max-width: 67ch; margin-inline: auto; text-wrap: pretty }
 .setup ol { display: grid; grid-template-columns: repeat(3,1fr); gap: 5%; margin: 2.6em 0 2.2em }
@@ -146,9 +144,18 @@ footer .brand img { width: 43px }
   .actions .button { font-size: max(.92rem,1.38vw); padding-inline: 1em }
   .intro { width: 42% }
   .hero .wrap { padding-block: 3vw 8vw }
-  .pair { gap: 4% }
+  .pair { column-gap: 4% }
+}
+@media (min-width: 951px) {
+  .instructions:first-child { align-self: end }
+  .instructions:last-child { align-self: start }
+  .try { grid-area: 1 / 2 / 3 / 3 }
 }
 @media (max-width: 950px) {
+  .demo { padding-top: 2rem }
+  .instructions:first-child { text-align: center }
+  .instructions h2 { margin-bottom: .75rem }
+  .instructions li:first-child { margin-top: 0 }
   .bar { gap: 1.25rem }
   .github { order: 0; margin-left: auto }
   .menu:not([hidden]) { display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink) }
@@ -183,7 +190,11 @@ footer .brand img { width: 43px }
   .intro p { margin: 1.8rem auto 1.35rem; max-width: 28em; font-size: clamp(1.05rem,3.15vw,1.22rem); text-wrap: balance }
   .actions { justify-content: center; flex-wrap: wrap; gap: .7rem }
   .actions .button { font-size: clamp(.875rem,3.65vw,1.05rem); min-height: 46px; gap: .4em; padding-inline: 1em }
-  .landscape { margin-top: 1rem; position: relative; width: 172%; align-self: flex-end }
+  #walking-scene { margin-top: .6rem; position: relative; width: 100% }
+  .meadow { display: none }
+  .phone { padding: 7px; border-radius: 34px; min-height: 655px }
+  .phone iframe { border-radius: 28px }
+  .try { margin-inline: -2vw }
   .setup ol { grid-template-columns: 1fr; gap: 2rem; max-width: 28rem; margin-inline: auto }
   .setup li:not(:last-child)::after { display: none }
   .features { padding-block: 2rem 2.7rem; gap: 2rem .8rem }
@@ -191,10 +202,6 @@ footer .brand img { width: 43px }
   .features i { width: 75px }
   .features p { font-size: .95rem; width: 100%; line-height: 1.4 }
   .features h2 { font-size: clamp(1.03rem,4vw,1.24rem) }
-  .station { font-size: clamp(.86rem,4.1vw,1.12rem) }
-  .kids button:first-child { gap: .3em; padding-left: .22em }
-  .kids button:last-child { min-width: 40px; min-height: 40px }
-  .kids { padding: .5em; gap: .44em }
   footer .wrap { justify-content: center; gap: 1rem; font-size: .94rem }
   footer .brand { margin: 0; width: 100%; justify-content: center }
 }
@@ -203,11 +210,9 @@ footer .brand img { width: 43px }
   .brand { font-size: 1.02rem }
   .brand img { width: 36px }
   .actions .button { padding-inline: .7em; font-size: .8rem }
-  .kids button:first-child::before { display: none }
   .features { gap: 1.8rem .5rem }
   .features h2 { font-size: .97rem }
   .features p { font-size: .87rem }
-  .kids button:first-child { padding-left: .2em }
   nav a { font-size: .85rem }
 }
 @media (prefers-reduced-motion:no-preference) {
