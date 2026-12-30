@@ -4,6 +4,8 @@ Mit dem **Walking Bus Organizer** organisieren Eltern gemeinsam den Schulweg zu 
 
 Von Eltern für Eltern entwickelt, mit Unterstützung von KI.
 
+[![Live-Demo ausprobieren](docs/images/live-demo.svg)](https://frizzle0815.github.io/walking-bus-organizer/#demo)
+
 ![Mobile Startseite mit Fahrtagen, Begleitung, Stationen und Teilnahme](docs/images/walking-bus-uebersicht.png)
 
 ## Installation mit Portainer
