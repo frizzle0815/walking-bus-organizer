@@ -1,112 +1,73 @@
-import requests
+"""Adresssuche – nur beim bewussten Absenden, keine Formular-Autovervollständigung."""
 import logging
 import math
 import os
-from typing import Tuple, Optional
+import threading
+import time
+
+import requests
 
 from app.logging_utils import log_failure
 
 
+class GeocodingUnavailable(RuntimeError):
+    """Vorübergehender Ausfall, nicht mit einer ungültigen Adresse verwechseln."""
+
+
+# Ein externer Dienst soll nicht mit parallelen Adressabfragen überlastet werden.
+_lock = threading.Lock()
+_last_request = 0.0
+
+
 class GeocodingService:
-    """Service für Geocoding von Adressen mit OpenStreetMap Nominatim"""
-    
     def __init__(self):
-        self.base_url = "https://nominatim.openstreetmap.org"
+        self.base_url = os.getenv('REGISTRATION_GEOCODER_URL', 'https://nominatim.openstreetmap.org').rstrip('/')
         self.logger = logging.getLogger(__name__)
-        
-        # Schul-Koordinaten und Radius aus Umgebungsvariablen
-        school_coords = os.getenv('SCHOOL_COORDINATES', '52.5200,13.4050').split(',')
-        self.school_lat = float(school_coords[0])
-        self.school_lon = float(school_coords[1])
-        self.max_radius_km = float(os.getenv('SCHOOL_RADIUS', '30'))  # Standard: 30km
-    
-    def geocode_address(self, address: str) -> Tuple[Optional[float], Optional[float], Optional[str]]:
-        """
-        Geocodiert eine Adresse und gibt Koordinaten zurück
-        
-        Args:
-            address: Die zu geocodierende Adresse
-            
-        Returns:
-            Tuple von (latitude, longitude, geocoded_address) oder (None, None, error_message)
-        """
         try:
-            params = {
-                'q': address,
-                'format': 'json',
-                'addressdetails': 1,
-                'limit': 1,
-                'countrycodes': 'DE'  # Beschränke auf Deutschland
-            }
-            
-            headers = {
-                'User-Agent': 'WalkingBusOrganizer/1.0 (registration-app)'
-            }
-            
-            response = requests.get(
-                f"{self.base_url}/search",
-                params=params,
-                headers=headers,
-                timeout=5
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                if data:
-                    result = data[0]
-                    lat = float(result['lat'])
-                    lon = float(result['lon'])
-                    display_name = result.get('display_name', address)
-                    
-                    # Radius-Validierung
-                    distance_km = self.calculate_distance(lat, lon, self.school_lat, self.school_lon)
-                    if distance_km > self.max_radius_km:
-                        error_msg = f"Die Adresse ist {distance_km:.1f}km von der Schule entfernt. Maximal erlaubt sind {self.max_radius_km}km."
-                        self.logger.warning("Adresse außerhalb des zulässigen Radius")
-                        return None, None, error_msg
-                    
-                    self.logger.info("Geocoding erfolgreich")
-                    return lat, lon, display_name
-                else:
-                    self.logger.warning("Keine Geocoding-Ergebnisse")
-                    return None, None, "Adresse konnte nicht gefunden werden. Bitte überprüfen Sie die Eingabe."
-            else:
-                self.logger.error(f"Geocoding-API Fehler: {response.status_code}")
-                return None, None, "Fehler beim Suchen der Adresse. Bitte versuchen Sie es später erneut."
-                
-        except requests.exceptions.RequestException as e:
-            log_failure(self.logger, "Geocoding-Request Fehler", e)
-            return None, None, "Netzwerkfehler beim Suchen der Adresse. Bitte überprüfen Sie Ihre Internetverbindung."
-        except Exception as e:
-            log_failure(self.logger, "Geocoding-Fehler", e)
-            return None, None, "Ein unerwarteter Fehler ist aufgetreten. Bitte versuchen Sie es erneut."
-    
-    def calculate_distance(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-        """
-        Berechnet die Entfernung zwischen zwei Koordinaten in Kilometern (Haversine-Formel)
-        
-        Args:
-            lat1, lon1: Koordinaten Punkt 1
-            lat2, lon2: Koordinaten Punkt 2
-            
-        Returns:
-            Entfernung in Kilometern
-        """
-        # Radius der Erde in km
-        R = 6371.0
-        
-        # Koordinaten in Radiant konvertieren
-        lat1_rad = math.radians(lat1)
-        lon1_rad = math.radians(lon1)
-        lat2_rad = math.radians(lat2)
-        lon2_rad = math.radians(lon2)
-        
-        # Haversine-Formel
-        dlat = lat2_rad - lat1_rad
-        dlon = lon2_rad - lon1_rad
-        
-        a = math.sin(dlat / 2)**2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon / 2)**2
-        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-        
-        distance = R * c
-        return distance
+            self.school_lat, self.school_lon = map(float, os.getenv('SCHOOL_COORDINATES', '52.5200,13.4050').split(','))
+            self.max_radius_km = float(os.getenv('SCHOOL_RADIUS', '30'))
+            if not (-90 <= self.school_lat <= 90 and -180 <= self.school_lon <= 180
+                    and math.isfinite(self.max_radius_km) and self.max_radius_km > 0):
+                raise ValueError()
+        except ValueError:
+            self.logger.error('Ungültige Schulkoordinaten oder ungültiger Radius')
+            raise GeocodingUnavailable() from None
+
+    def geocode_address(self, address):
+        global _last_request
+        # Eine Abfrage pro Sekunde, auch bei mehreren Eltern gleichzeitig.
+        try:
+            with _lock:
+                delay = 1 - (time.monotonic() - _last_request)
+                if delay > 0:
+                    time.sleep(delay)
+                _last_request = time.monotonic()
+                response = requests.get(f'{self.base_url}/search',
+                                        params={'q': address, 'format': 'json', 'limit': 1, 'countrycodes': 'DE'},
+                                        headers={'User-Agent': 'WalkingBusOrganizer/2.0 (registration-app)'},
+                                        timeout=(4, 8))
+            if response.status_code != 200:
+                self.logger.warning('Adressdienst antwortet mit HTTP %s', response.status_code)
+                raise GeocodingUnavailable()
+            results = response.json()
+            if not isinstance(results, list):
+                raise ValueError()
+            if not results:
+                return None, None, 'Adresse nicht gefunden. Bitte Straße, Hausnummer, PLZ und Ort prüfen.'
+            lat, lon = float(results[0]['lat']), float(results[0]['lon'])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError()
+            distance = self.calculate_distance(lat, lon, self.school_lat, self.school_lon)
+            if distance > self.max_radius_km:
+                return None, None, f'Die Adresse liegt außerhalb des Einzugsgebiets ({self.max_radius_km:g} km um die Schule).'
+            return lat, lon, None
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            log_failure(self.logger, 'Adressdienst nicht verfügbar', error)
+            raise GeocodingUnavailable() from None
+
+    @staticmethod
+    def calculate_distance(lat1, lon1, lat2, lon2):
+        a = (math.sin(math.radians(lat2 - lat1) / 2) ** 2
+             + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2))
+             * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
+        return 6371 * 2 * math.asin(math.sqrt(min(1, max(0, a))))

@@ -311,9 +311,13 @@ class Prospect(db.Model):
     phone_secondary = db.Column(db.String(20), nullable=True)  # Neue zweite Handynummer
     email = db.Column(db.String(100), nullable=True)
     
-    # Geocoding-Daten (nur Koordinaten, keine Klartext-Adresse)
-    latitude = db.Column(db.Float, nullable=False)
-    longitude = db.Column(db.Float, nullable=False)
+    # Nur bei vorübergehend nicht erreichbarer Adresssuche wird die Klartextadresse
+    # intern bis zur erfolgreichen Zuordnung aufbewahrt.
+    latitude = db.Column(db.Float, nullable=True)
+    longitude = db.Column(db.Float, nullable=True)
+    pending_address = db.Column(db.String(250), nullable=True)
+    privacy_acknowledged_at = db.Column(db.DateTime, nullable=True)
+    share_interest_area = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     
     # Walking Bus Route Zuordnung (nullable für "Nur Interesse")
     walking_bus_route_id = db.Column(db.Integer, db.ForeignKey('walking_bus_routes.id'), nullable=True)
@@ -332,6 +336,8 @@ class Prospect(db.Model):
         Gibt Prospect-Daten zurück
         include_sensitive: Wenn True, werden sensible Daten wie Telefon/Email eingeschlossen
         """
+        if not include_sensitive:
+            return {}  # Einzelne Interessenten sind grundsätzlich nicht öffentlich.
         data = {
             'id': self.id,
             'child_first_name': self.child_first_name,
@@ -351,7 +357,10 @@ class Prospect(db.Model):
                 'accompaniment_type': self.accompaniment_type,
                 'latitude': self.latitude,
                 'longitude': self.longitude,
-                'notes': self.notes
+                'notes': self.notes,
+                'pending_address': self.pending_address,
+                'privacy_acknowledged_at': self.privacy_acknowledged_at.isoformat() if self.privacy_acknowledged_at else None,
+                'share_interest_area': self.share_interest_area,
             })
         
         return data

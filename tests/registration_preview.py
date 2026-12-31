@@ -24,6 +24,8 @@ def create_preview(database):
         DATABASE_URL=f'sqlite:///{database}',
         SECRET_KEY=secrets.token_hex(32),
         ADMIN_PASSWORD='preview-only',
+        REGISTRATION_COOKIE_SECURE='false',
+        REGISTRATION_PUBLIC_INTEREST_AREAS='true',
         SCHOOL_COORDINATES='52.5200,13.4050',
         SCHOOL_RADIUS='5',
         SCHOOL_NAME='Beispielschule (Test)',
@@ -63,6 +65,9 @@ def create_preview(database):
                          walking_bus_route_id=south.id, accompaniment_type='substitute'),
                 Prospect(child_first_name='Testkind C', child_last_name='Muster', school_class='3a',
                          phone='00000003', latitude=52.519, longitude=13.401, accompaniment_type='companion'),
+                *[Prospect(child_first_name=f'Testkind {index}', child_last_name='Muster', school_class='1b',
+                           phone=f'000001{index:02}', latitude=52.523 + index * .0004, longitude=13.417 + index * .0003,
+                           accompaniment_type='undecided', share_interest_area=True) for index in range(1, 6)],
             ])
             db.session.commit()
     return app
@@ -72,26 +77,25 @@ def smoke_test():
         app = create_preview(Path(tmp) / 'smoke.sqlite')
         app.config['TESTING'] = True
         client = app.test_client()
-        for path in ('/', '/register', '/impressum', '/datenschutz', '/api/config', '/api/routes', '/api/prospects'):
+        for path in ('/', '/register', '/impressum', '/datenschutz', '/admin', '/api/config', '/api/routes', '/api/interest-areas'):
             response = client.get(path)
             assert response.status_code == 200, (path, response.status_code)
             print(f'PASS {path}')
-        prospects = client.get('/api/prospects').get_json()
-        assert len(prospects) == 3 and all('phone' not in p and 'latitude' not in p for p in prospects)
-        assert client.get('/routes').status_code == 403
-        assert client.post('/api/auth/login', json={'password':'wrong'}).status_code != 200
-        assert client.post('/api/auth/login', json={'password':'preview-only'}).status_code == 200
-        assert client.get('/routes').status_code == 200
+        assert client.get('/api/prospects').status_code == 403
+        assert client.get('/api/admin/routes').status_code == 403
+        assert 'prospect_count' not in client.get('/api/routes').get_json()[0]
+        assert client.post('/api/auth/login', json={'password':'wrong'}).status_code == 401
+        auth = client.post('/api/auth/login', json={'password':'preview-only'})
+        assert auth.status_code == 200
+        headers = {'X-CSRF-Token': auth.get_json()['csrf_token']}
         assert 'latitude' in client.get('/api/prospects').get_json()[0]
-        assert client.post('/api/auth/logout').status_code == 200
-        assert client.get('/routes').status_code == 403
+        assert client.post('/api/auth/logout', headers=headers).status_code == 200
+        assert client.get('/api/prospects').status_code == 403
         print('PASS Admin login/logout and access control')
-        geo = client.post('/api/geocode', json={'address':'Musterstraße 10'})
-        assert geo.status_code == 200 and geo.get_json()['success']
         created = client.post('/api/register', json={'child_first_name':'Testkind D','child_last_name':'Muster','school_class':'2a',
-                 'phone':'00000004','address':'Musterstraße 10','accompaniment_type':'companion','walking_bus_route_id':1})
+                 'phone':'00000004','address':'Musterstraße 10','accompaniment_type':'companion','walking_bus_route_id':1,
+                 'privacy_acknowledged': True})
         assert created.status_code == 201, created.get_json()
-        assert len(client.get('/api/prospects').get_json()) == 4
         print('PASS mocked geocoding and registration')
         print('All smoke tests passed.')
 

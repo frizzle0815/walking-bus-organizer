@@ -1,417 +1,484 @@
-from flask import Blueprint, render_template, request, jsonify, current_app, session, redirect, url_for
-import sys
+"""Öffentliche Anmeldung und strikt getrennte Organisator-Verwaltung."""
+import math
 import os
+import re
+import time
+from collections import defaultdict, OrderedDict, deque
+from datetime import datetime, timezone
 
-# Hauptverzeichnis zum Python-Pfad hinzufügen
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from flask import Blueprint, current_app, jsonify, render_template, request
+from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.exceptions import HTTPException
 
 from app.logging_utils import log_failure
 from app.models import db, Prospect, WalkingBusRoute
-from .services.geocoding_service import GeocodingService
-from .auth import is_admin, login_admin, logout_admin, require_admin, admin_or_public_data
+from .auth import csrf_token, is_admin, login_admin, logout_admin, require_admin
+from .services.geocoding_service import GeocodingService, GeocodingUnavailable
 
 bp = Blueprint('registration', __name__)
+SCHOOL_CLASSES = [f'{year}{letter}' for year in range(1, 5) for letter in 'abc'] + ['offen']
+ACCOMPANIMENT_TYPES = ('companion', 'substitute', 'undecided')
+STATUSES = ('active', 'contacted', 'enrolled', 'declined')
+COLOR = re.compile(r'^#[0-9a-fA-F]{6}$')
+PHONE = re.compile(r'^\+?[0-9]{5,19}$')
+EMAIL = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
-# Verfügbare Schulklassen
-SCHOOL_CLASSES = [
-    '1a', '1b', '1c',
-    '2a', '2b', '2c',
-    '3a', '3b', '3c',
-    '4a', '4b', '4c'
-]
+
+class ValidationError(ValueError):
+    def __init__(self, message, field=None, manual_location_allowed=False):
+        super().__init__(message)
+        self.field = field
+        self.manual_location_allowed = manual_location_allowed
+
+
+def data_json():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ValidationError('Bitte gültige Formulardaten senden.')
+    return data
+
+
+def text_field(data, key, label, limit, required=False, default=''):
+    value = data.get(key, default)
+    if value is None and not required:
+        return ''
+    if not isinstance(value, str):
+        raise ValidationError(f'{label} ist ungültig.', key)
+    value = value.strip()
+    if required and not value:
+        raise ValidationError(f'{label} fehlt.', key)
+    if len(value) > limit:
+        raise ValidationError(f'{label} darf höchstens {limit} Zeichen lang sein.', key)
+    return value
+
+
+def phone_field(data, key, label, required=False):
+    value = text_field(data, key, label, 60, required)
+    value = re.sub(r'[\s()/.-]', '', value)
+    if value and not PHONE.fullmatch(value):
+        raise ValidationError(f'Bitte eine gültige {label} eingeben.', key)
+    return value
+
+
+def choice(data, key, values, label, default=None):
+    value = data.get(key, default)
+    if value not in values:
+        raise ValidationError(f'{label} bitte auswählen.', key)
+    return value
+
+
+def route_id(value, allow_inactive=False):
+    if value in (None, '', 'interest_only'):
+        return None
+    if isinstance(value, bool) or not str(value).isdecimal() or len(str(value)) > 10 or int(value) > 2147483647:
+        raise ValidationError('Die gewählte Route ist ungültig.', 'walking_bus_route_id')
+    try:
+        route = db.session.get(WalkingBusRoute, int(value))
+    except OverflowError:
+        route = None
+    if route is None or (not allow_inactive and not route.is_active):
+        raise ValidationError('Die gewählte Route ist nicht mehr verfügbar.', 'walking_bus_route_id')
+    return route.id
+
+
+def school_coordinates():
+    try:
+        lat, lon = map(float, os.getenv('SCHOOL_COORDINATES', '52.5200,13.4050').split(','))
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            return [lat, lon]
+    except (ValueError, TypeError):
+        pass
+    return [52.5200, 13.4050]
+
+
+def show_interest_areas():
+    return os.getenv('REGISTRATION_PUBLIC_INTEREST_AREAS', 'false').lower() == 'true'
+
+
+def valid_position(lat, lon):
+    return (isinstance(lat, (int, float)) and not isinstance(lat, bool)
+            and isinstance(lon, (int, float)) and not isinstance(lon, bool)
+            and -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
+def public_route(route):
+    # Keine Anzahl, Anmeldedaten oder sonstigen aus Interessenten abgeleiteten Details.
+    return {'id': route.id, 'name': route.name, 'description': route.description or '',
+            'color': route.color if COLOR.fullmatch(route.color or '') else '#1262d6',
+            'route_coordinates': route.route_coordinates or [], 'is_active': bool(route.is_active)}
+
+
+def private_route(route):
+    return {**public_route(route), 'prospect_count': len(route.prospects)}
+
+
+def active_routes():
+    return WalkingBusRoute.query.filter_by(is_active=True).order_by(WalkingBusRoute.name, WalkingBusRoute.id).all()
+
+
+def geocode(address):
+    lat, lon, error = GeocodingService().geocode_address(address)
+    if not valid_position(lat, lon):
+        raise ValidationError(error or 'Adresse nicht gefunden. Bitte Straße, Hausnummer, PLZ und Ort prüfen.', 'address',
+                              manual_location_allowed=not (error or '').startswith('Die Adresse liegt außerhalb'))
+    return lat, lon
+
+
+def error_response(error, action):
+    db.session.rollback()
+    if isinstance(error, ValidationError):
+        return jsonify(error=str(error), field=error.field, manual_location_allowed=error.manual_location_allowed), 400
+    if isinstance(error, GeocodingUnavailable):
+        return jsonify(error='Die Adresssuche ist gerade nicht erreichbar. Deine Eingaben bleiben erhalten. Bitte versuche es später erneut.', field='address'), 503
+    if isinstance(error, HTTPException):
+        message = 'Eintrag nicht gefunden.' if error.code == 404 else 'Die Anfrage ist zu groß oder ungültig.'
+        return jsonify(error=message), error.code
+    log_failure(current_app.logger, action, error)
+    if isinstance(error, SQLAlchemyError):
+        return jsonify(error='Die Datenbank ist gerade nicht verfügbar. Bitte versuche es später erneut oder kontaktiere die Organisation.'), 503
+    return jsonify(error='Ein unerwarteter Fehler ist aufgetreten. Bitte versuche es später erneut.'), 500
+
+
+@bp.app_context_processor
+def template_context():
+    return {'school_name': os.getenv('SCHOOL_NAME', '').strip() or 'unsere Schule',
+            'contact_email': os.getenv('CONTACT_EMAIL', ''),
+            'interest_areas_enabled': show_interest_areas()}
+
 
 @bp.route('/')
 def index():
-    """Startseite - Karte mit Routen und Anmeldungen"""
     return render_template('registration/map.html')
+
 
 @bp.route('/register')
 def register_form():
-    """Registrierungsformular für neue Teilnehmer"""
-    routes = WalkingBusRoute.query.filter_by(is_active=True).all()
-    return render_template('registration/index.html', 
-                         school_classes=SCHOOL_CLASSES,
-                         walking_bus_routes=routes)
+    try:
+        routes = [public_route(route) for route in active_routes()]
+        try:
+            selected = int(request.args.get('route', ''))
+        except ValueError:
+            selected = None
+        return render_template('registration/index.html', school_classes=SCHOOL_CLASSES,
+                               walking_bus_routes=routes, selected_route=selected, routes_unavailable=False)
+    except SQLAlchemyError as error:
+        log_failure(current_app.logger, 'Routen für Anmeldung nicht verfügbar', error)
+        return render_template('registration/index.html', school_classes=SCHOOL_CLASSES,
+                               walking_bus_routes=[], selected_route=None, routes_unavailable=True)
+
 
 @bp.route('/routes')
-@require_admin
+@bp.route('/admin')
 def routes_admin():
-    """Routenverwaltung - nur für Admins"""
+    # Die Seite enthält keine privaten Daten – alle Verwaltungs-APIs benötigen Admin-Session.
     return render_template('registration/routes.html')
+
 
 @bp.route('/impressum')
 def impressum():
-    """Impressum-Seite"""
-    context = {
-        'contact_name': os.getenv('CONTACT_NAME', ''),
-        'contact_address': os.getenv('CONTACT_ADDRESS', ''),
-        'contact_phone': os.getenv('CONTACT_PHONE', ''),
-        'contact_email': os.getenv('CONTACT_EMAIL', ''),
-        'school_name': os.getenv('SCHOOL_NAME', ''),
-        'school_address': os.getenv('SCHOOL_ADDRESS', ''),
-        'school_principal': os.getenv('SCHOOL_PRINCIPAL', ''),
-    }
-    return render_template('registration/impressum.html', **context)
+    return render_template('registration/impressum.html', **{
+        key.lower(): os.getenv(key, '') for key in
+        ('CONTACT_NAME', 'CONTACT_ADDRESS', 'CONTACT_PHONE', 'CONTACT_EMAIL',
+         'SCHOOL_NAME', 'SCHOOL_ADDRESS', 'SCHOOL_PRINCIPAL')})
+
 
 @bp.route('/datenschutz')
 def datenschutz():
-    """Datenschutzerklärung"""
-    from datetime import datetime
-    context = {
-        'contact_name': os.getenv('CONTACT_NAME', ''),
-        'contact_address': os.getenv('CONTACT_ADDRESS', ''),
-        'contact_email': os.getenv('CONTACT_EMAIL', ''),
-        'current_date': datetime.now().strftime('%d.%m.%Y'),
-    }
-    return render_template('registration/datenschutz.html', **context)
+    return render_template('registration/datenschutz.html',
+                           contact_name=os.getenv('CONTACT_NAME', ''),
+                           contact_address=os.getenv('CONTACT_ADDRESS', ''),
+                           current_date=datetime.now().strftime('%d.%m.%Y'))
 
-# Auth Endpunkte
-@bp.route('/api/auth/login', methods=['POST'])
+
+def rate_history(channel, window):
+    # Pro Prozess und Absender, begrenzter RAM; keine dauerhafte Speicherung der IP.
+    attempts = current_app.extensions.setdefault('registration_' + channel + '_attempts', OrderedDict())
+    now = time.monotonic()
+    key = request.remote_addr or 'unknown'
+    history = attempts.setdefault(key, deque())
+    attempts.move_to_end(key)
+    while len(attempts) > 1024:
+        attempts.popitem(last=False)
+    while history and now - history[0] >= window:
+        history.popleft()
+    return attempts, key, history, now
+
+
+@bp.post('/api/auth/login')
 def auth_login():
-    """Admin-Login"""
     try:
-        data = request.get_json()
-        password = data.get('password')
-        
-        if not password:
-            return jsonify({'error': 'Passwort erforderlich'}), 400
-            
-        if login_admin(password):
-            return jsonify({'message': 'Erfolgreich angemeldet'}), 200
-        else:
-            return jsonify({'error': 'Falsches Passwort'}), 401
-            
-    except Exception as e:
-        log_failure(current_app.logger, "Login-Fehler", e)
-        return jsonify({'error': 'Login fehlgeschlagen'}), 500
+        if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return jsonify(error='Ungültige Anfrage.'), 403
+        password = data_json().get('password')
+        if not isinstance(password, str) or not password or len(password) > 1024:
+            raise ValidationError('Bitte Passwort eingeben.')
+        attempts, key, history, now = rate_history('login', 300)
+        if len(history) >= 8:
+            return jsonify(error='Zu viele Anmeldeversuche. Bitte warte einige Minuten.'), 429
+        if not login_admin(password):
+            history.append(now)
+            return jsonify(error='Falsches Passwort.'), 401
+        attempts.pop(key, None)
+        return jsonify(is_admin=True, csrf_token=csrf_token())
+    except Exception as error:
+        return error_response(error, 'Login fehlgeschlagen')
 
-@bp.route('/api/auth/logout', methods=['POST'])
+
+@bp.post('/api/auth/logout')
+@require_admin
 def auth_logout():
-    """Admin-Logout"""
     logout_admin()
-    return jsonify({'message': 'Erfolgreich abgemeldet'}), 200
+    return jsonify(message='Abgemeldet.')
 
-@bp.route('/api/auth/status', methods=['GET'])
+
+@bp.get('/api/auth/status')
 def auth_status():
-    """Admin-Status prüfen"""
-    return jsonify({'is_admin': is_admin()}), 200
+    return jsonify(is_admin=is_admin(), csrf_token=csrf_token())
 
-@bp.route('/api/geocode', methods=['POST'])
+
+@bp.post('/api/geocode')
+@require_admin
 def geocode_address():
-    """API-Endpunkt für Live-Geocoding (für Registrierungsformular)"""
     try:
-        data = request.get_json()
-        address = data.get('address')
-        
-        if not address:
-            return jsonify({'error': 'Adresse ist erforderlich'}), 400
-        
-        geocoding_service = GeocodingService()
-        lat, lon, result_or_error = geocoding_service.geocode_address(address)
-        
-        if lat and lon:
-            return jsonify({
-                'success': True,
-                'latitude': lat,
-                'longitude': lon,
-                'display_name': result_or_error,
-                'within_radius': True
-            }), 200
-        else:
-            # result_or_error enthält jetzt die spezifische Fehlermeldung
-            error_msg = result_or_error if result_or_error else 'Adresse konnte nicht gefunden werden'
-            
-            # Prüfen ob es ein Radius-Fehler ist
-            is_radius_error = 'km von der Schule entfernt' in error_msg
-            
-            return jsonify({
-                'success': False,
-                'error': error_msg,
-                'within_radius': False,
-                'radius_error': is_radius_error
-            }), 400
-            
-    except Exception as e:
-        log_failure(current_app.logger, "Geocoding-Fehler", e)
-        return jsonify({'error': 'Geocoding fehlgeschlagen'}), 500
+        address = text_field(data_json(), 'address', 'Adresse', 250, True)
+        lat, lon = geocode(address)
+        return jsonify(success=True, latitude=lat, longitude=lon)
+    except Exception as error:
+        return error_response(error, 'Adresssuche fehlgeschlagen')
 
-# Registrierung
-@bp.route('/api/register', methods=['POST'])
+
+@bp.post('/api/register')
 def register_prospect():
-    """API-Endpunkt für Registrierung eines Teilnehmers"""
     try:
-        data = request.get_json()
-        
-        # Validierung
-        required_fields = ['child_first_name', 'child_last_name', 'school_class', 'phone', 'address', 'accompaniment_type']
-        for field in required_fields:
-            if not data.get(field):
-                return jsonify({'error': f'{field} ist erforderlich'}), 400
-        
-        # Schulklasse validieren
-        if data['school_class'] not in SCHOOL_CLASSES:
-            return jsonify({'error': 'Ungültige Schulklasse'}), 400
-            
-        # Begleitungstyp validieren
-        if data['accompaniment_type'] not in ['companion', 'substitute']:
-            return jsonify({'error': 'Ungültiger Begleitungstyp'}), 400
-            
-        # Route validieren (kann null sein für "Nur Interesse")
-        walking_bus_route_id = data.get('walking_bus_route_id')
-        if walking_bus_route_id and walking_bus_route_id != 'interest_only':
-            route = WalkingBusRoute.query.get(walking_bus_route_id)
-            if not route or not route.is_active:
-                return jsonify({'error': 'Ungültige Walking Bus Route'}), 400
-        else:
-            walking_bus_route_id = None  # "Nur Interesse anmelden"
-        
-        # Geocoding durchführen
-        geocoding_service = GeocodingService()
-        lat, lon, result_or_error = geocoding_service.geocode_address(data['address'])
-        
-        if not lat or not lon:
-            error_msg = result_or_error if result_or_error else 'Adresse konnte nicht gefunden werden – bitte überprüfen'
-            is_radius_error = 'km von der Schule entfernt' in error_msg
-            
-            return jsonify({
-                'error': error_msg,
-                'geocoding_failed': True,
-                'radius_error': is_radius_error
-            }), 400
-        
-        # Neuen Teilnehmer erstellen
-        prospect = Prospect(
-            child_first_name=data['child_first_name'],
-            child_last_name=data['child_last_name'],
-            school_class=data['school_class'],
-            phone=data['phone'],
-            email=data.get('email', ''),
-            latitude=lat,
-            longitude=lon,
-            walking_bus_route_id=walking_bus_route_id,
-            accompaniment_type=data['accompaniment_type']
-        )
-        
+        if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return jsonify(error='Ungültige Anfrage.'), 403
+        data = data_json()
+        if data.get('privacy_acknowledged') is not True:
+            raise ValidationError('Bitte bestätige die Datenschutzhinweise und die Kontaktaufnahme.', 'privacy_acknowledged')
+        first_name = text_field(data, 'child_first_name', 'Vorname', 100, True)
+        last_name = text_field(data, 'child_last_name', 'Nachname', 100, True)
+        school_class = choice(data, 'school_class', SCHOOL_CLASSES, 'Schulklasse')
+        phone = phone_field(data, 'phone', 'Telefonnummer', True)
+        secondary = phone_field(data, 'phone_secondary', 'zweite Telefonnummer')
+        email = text_field(data, 'email', 'E-Mail-Adresse', 100)
+        if email and not EMAIL.fullmatch(email):
+            raise ValidationError('Bitte eine gültige E-Mail-Adresse eingeben.', 'email')
+        address = text_field(data, 'address', 'Wohnadresse', 250, True)
+        accompaniment = choice(data, 'accompaniment_type', ACCOMPANIMENT_TYPES, 'Begleitung', 'undecided')
+        notes = text_field(data, 'notes', 'Anmerkung', 1000)
+        _, _, history, now = rate_history('signup', 600)
+        if len(history) >= 30:
+            return jsonify(error='Zu viele Anmeldungen in kurzer Zeit. Bitte versuche es in einigen Minuten erneut.'), 429
+        history.append(now)
+        preferred_route = route_id(data.get('walking_bus_route_id'))
+        pending_address = None
+        try:
+            lat, lon = geocode(address)
+        except GeocodingUnavailable:
+            # Die Kontaktaufnahme darf nicht von einem externen Dienst abhängen.
+            lat, lon, pending_address = None, None, address
+        except ValidationError as error:
+            if not (error.manual_location_allowed and data.get('allow_manual_location') is True):
+                raise
+            lat, lon, pending_address = None, None, address
+        # Eine erfolgreich zugeordnete Klartextadresse wird nicht gespeichert.
+        # Die Route bleibt ein Wunsch bis zur Abstimmung.
+        prospect = Prospect(child_first_name=first_name, child_last_name=last_name, school_class=school_class,
+                            phone=phone, phone_secondary=secondary or None, email=email or None,
+                            latitude=lat, longitude=lon, walking_bus_route_id=preferred_route,
+                            accompaniment_type=accompaniment, notes=notes or None, status='active',
+                            pending_address=pending_address, share_interest_area=(show_interest_areas() and data.get('share_interest_area') is True),
+                            privacy_acknowledged_at=datetime.now(timezone.utc).replace(tzinfo=None))
         db.session.add(prospect)
         db.session.commit()
-        
-        current_app.logger.info("Neuer Teilnehmer registriert")
-        
-        return jsonify({
-            'message': 'Registrierung erfolgreich',
-            'prospect_id': prospect.id
-        }), 201
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler bei Registrierung", e)
-        db.session.rollback()
-        return jsonify({'error': 'Registrierung fehlgeschlagen'}), 500
+        current_app.logger.info('Neue Interessensanmeldung gespeichert')
+        return jsonify(message='Interesse erfolgreich angemeldet.', location_pending=pending_address is not None), 201
+    except Exception as error:
+        return error_response(error, 'Registrierung fehlgeschlagen')
 
-# Prospects API
-@bp.route('/api/prospects', methods=['GET'])
-@admin_or_public_data
-def get_prospects(is_admin=False):
-    """API-Endpunkt für alle Teilnehmer (sensible Daten nur für Admins)"""
+
+@bp.get('/api/prospects')
+@require_admin
+def get_prospects():
     try:
-        prospects = Prospect.query.filter_by(status='active').all()
-        
-        prospect_data = []
-        for prospect in prospects:
-            prospect_data.append(prospect.to_dict(include_sensitive=is_admin))
-        
-        return jsonify(prospect_data), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Abrufen der Teilnehmer", e)
-        return jsonify({'error': 'Daten konnten nicht geladen werden'}), 500
+        prospects = Prospect.query.order_by(Prospect.created_at.desc(), Prospect.id.desc()).all()
+        return jsonify([p.to_dict(include_sensitive=True) for p in prospects])
+    except Exception as error:
+        return error_response(error, 'Interessenten konnten nicht geladen werden')
 
-@bp.route('/api/prospects/<int:prospect_id>', methods=['GET'])
+
+@bp.get('/api/prospects/<int:prospect_id>')
 @require_admin
 def get_prospect(prospect_id):
-    """API-Endpunkt für einen spezifischen Teilnehmer (Admin only)"""
     try:
-        prospect = Prospect.query.get_or_404(prospect_id)
-        return jsonify(prospect.to_dict(include_sensitive=True)), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Abrufen des Teilnehmers", e)
-        return jsonify({'error': 'Teilnehmer nicht gefunden'}), 404
+        return jsonify(db.get_or_404(Prospect, prospect_id).to_dict(include_sensitive=True))
+    except Exception as error:
+        return error_response(error, 'Interessent konnte nicht geladen werden')
 
-@bp.route('/api/prospects/<int:prospect_id>', methods=['PUT'])
+
+@bp.put('/api/prospects/<int:prospect_id>')
 @require_admin
 def update_prospect(prospect_id):
-    """API-Endpunkt zum Aktualisieren eines Teilnehmers (Admin only)"""
     try:
-        prospect = Prospect.query.get_or_404(prospect_id)
-        data = request.get_json()
-        
-        # Neue Adresse geocodieren falls angegeben
-        if 'address' in data and data['address']:
-            geocoding_service = GeocodingService()
-            lat, lon, geocoded_address = geocoding_service.geocode_address(data['address'])
-            
-            if not lat or not lon:
-                return jsonify({
-                    'error': 'Neue Adresse konnte nicht gefunden werden',
-                    'geocoding_failed': True
-                }), 400
-                
-            prospect.latitude = lat
-            prospect.longitude = lon
-        
-        # Andere Felder aktualisieren
-        if 'child_first_name' in data:
-            prospect.child_first_name = data['child_first_name']
-        if 'child_last_name' in data:
-            prospect.child_last_name = data['child_last_name']
-        if 'school_class' in data and data['school_class'] in SCHOOL_CLASSES:
-            prospect.school_class = data['school_class']
-        if 'phone' in data:
-            prospect.phone = data['phone']
-        if 'email' in data:
-            prospect.email = data['email']
+        data = data_json()
+        prospect = db.get_or_404(Prospect, prospect_id)
+        for key, label, limit, required in (
+            ('child_first_name', 'Vorname', 100, True), ('child_last_name', 'Nachname', 100, True),
+            ('email', 'E-Mail-Adresse', 100, False), ('notes', 'Anmerkung', 1000, False),
+        ):
+            if key in data:
+                value = text_field(data, key, label, limit, required)
+                if key == 'email' and value and not EMAIL.fullmatch(value):
+                    raise ValidationError('Bitte eine gültige E-Mail-Adresse eingeben.', 'email')
+                setattr(prospect, key, value or None)
+        for key, label, required in (('phone', 'Telefonnummer', True), ('phone_secondary', 'zweite Telefonnummer', False)):
+            if key in data:
+                setattr(prospect, key, phone_field(data, key, label, required) or None)
+        for key, values, label in (('school_class', SCHOOL_CLASSES, 'Schulklasse'),
+                                   ('accompaniment_type', ACCOMPANIMENT_TYPES, 'Begleitung'),
+                                   ('status', STATUSES, 'Status')):
+            if key in data:
+                setattr(prospect, key, choice(data, key, values, label))
+        if data.get('share_interest_area') is False:
+            prospect.share_interest_area = False
         if 'walking_bus_route_id' in data:
-            if data['walking_bus_route_id'] is None:
-                # "Nur Interesse" - keine Route zugewiesen
-                prospect.walking_bus_route_id = None
-            else:
-                # Spezifische Route - validieren ob aktiv
-                route = WalkingBusRoute.query.get(data['walking_bus_route_id'])
-                if route and route.is_active:
-                    prospect.walking_bus_route_id = data['walking_bus_route_id']
-        if 'notes' in data:
-            prospect.notes = data['notes']
-            
+            prospect.walking_bus_route_id = route_id(data['walking_bus_route_id'], allow_inactive=True)
+        if data.get('address'):
+            prospect.latitude, prospect.longitude = geocode(text_field(data, 'address', 'Wohnadresse', 250, True))
+            prospect.pending_address = None
+        elif 'latitude' in data or 'longitude' in data:
+            lat, lon = data.get('latitude'), data.get('longitude')
+            if not valid_position(lat, lon):
+                raise ValidationError('Bitte einen gültigen Standort wählen.')
+            prospect.latitude, prospect.longitude = lat, lon
+            prospect.pending_address = None
         db.session.commit()
-        
-        return jsonify({'message': 'Teilnehmer aktualisiert'}), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Aktualisieren", e)
-        db.session.rollback()
-        return jsonify({'error': 'Aktualisierung fehlgeschlagen'}), 500
+        return jsonify(message='Interessent gespeichert.')
+    except Exception as error:
+        return error_response(error, 'Interessent konnte nicht gespeichert werden')
 
-@bp.route('/api/prospects/<int:prospect_id>', methods=['DELETE'])
+
+@bp.delete('/api/prospects/<int:prospect_id>')
 @require_admin
 def delete_prospect(prospect_id):
-    """API-Endpunkt zum Löschen eines Teilnehmers (Admin only)"""
     try:
-        prospect = Prospect.query.get_or_404(prospect_id)
-        db.session.delete(prospect)
+        db.session.delete(db.get_or_404(Prospect, prospect_id))
         db.session.commit()
-        
-        return jsonify({'message': 'Teilnehmer gelöscht'}), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Löschen", e)
-        db.session.rollback()
-        return jsonify({'error': 'Löschen fehlgeschlagen'}), 500
+        return jsonify(message='Interessent gelöscht.')
+    except Exception as error:
+        return error_response(error, 'Interessent konnte nicht gelöscht werden')
 
-# Walking Bus Routes API
-@bp.route('/api/routes', methods=['GET'])
-def get_routes():
-    """API-Endpunkt für alle Walking Bus Routen (mit Admin-Filter)"""
+
+@bp.get('/api/interest-areas')
+def interest_areas():
+    # Feste, grobe Rasterzellen; niemals Einzeldatensätze, IDs oder genaue Anzahl.
+    if not show_interest_areas():
+        return jsonify([])
     try:
-        # Für Admin: alle Routen, für Public: nur aktive
-        if is_admin():
-            routes = WalkingBusRoute.query.all()
-        else:
-            routes = WalkingBusRoute.query.filter_by(is_active=True).all()
-            
-        route_data = [route.to_dict() for route in routes]
-        return jsonify(route_data), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Abrufen der Routen", e)
-        return jsonify({'error': 'Routen konnten nicht geladen werden'}), 500
+        cells = defaultdict(set)
+        phone_cells = set()
+        for lat, lon, phone in db.session.query(Prospect.latitude, Prospect.longitude, Prospect.phone).filter(
+                Prospect.status.in_(('active', 'contacted')), Prospect.share_interest_area.is_(True)):
+            if not valid_position(lat, lon):
+                continue
+            cell = (math.floor(lat / .01), math.floor(lon / .015))
+            normalized = re.sub(r'[^0-9]', '', phone or '')
+            if normalized.startswith('0049'):
+                normalized = '0' + normalized[4:]
+            elif normalized.startswith('49'):
+                normalized = '0' + normalized[2:]
+            if not normalized or (cell, normalized) in phone_cells:
+                continue
+            phone_cells.add((cell, normalized))
+            # Mehrere Kinder an (annähernd) derselben Adresse zählen nur einmal.
+            cells[cell].add((round(lat, 4), round(lon, 4)))
+        return jsonify([{'bounds': [[round(i * .01, 6), round(j * .015, 6)],
+                                    [round((i + 1) * .01, 6), round((j + 1) * .015, 6)]]}
+                        for (i, j), households in sorted(cells.items()) if len(households) >= 5])
+    except Exception as error:
+        return error_response(error, 'Interessensgebiete konnten nicht geladen werden')
 
-@bp.route('/api/routes', methods=['POST'])
+
+@bp.get('/api/routes')
+def get_routes():
+    try:
+        # Dieser Endpunkt bleibt unabhängig von der Sitzung immer öffentlich.
+        return jsonify([public_route(route) for route in active_routes()])
+    except Exception as error:
+        return error_response(error, 'Routen konnten nicht geladen werden')
+
+
+@bp.get('/api/admin/routes')
+@require_admin
+def get_admin_routes():
+    try:
+        return jsonify([private_route(route) for route in WalkingBusRoute.query.order_by(WalkingBusRoute.name).all()])
+    except Exception as error:
+        return error_response(error, 'Routen konnten nicht geladen werden')
+
+
+def apply_route_data(route, data, creating=False):
+    if creating or 'name' in data:
+        route.name = text_field(data, 'name', 'Routenname', 100, True)
+    if creating or 'description' in data:
+        route.description = text_field(data, 'description', 'Beschreibung', 1000)
+    if creating or 'color' in data:
+        color = data.get('color', '#1262d6')
+        if not isinstance(color, str) or not COLOR.fullmatch(color):
+            raise ValidationError('Bitte eine gültige Routenfarbe auswählen.', 'color')
+        route.color = color
+    if creating or 'route_coordinates' in data:
+        coords = data.get('route_coordinates')
+        if (not isinstance(coords, list) or not 2 <= len(coords) <= 2000
+                or any(not isinstance(point, list) or len(point) != 2 or not valid_position(*point) for point in coords)):
+            raise ValidationError('Bitte mindestens zwei gültige Wegpunkte setzen.', 'route_coordinates')
+        route.route_coordinates = coords
+    if 'is_active' in data:
+        if not isinstance(data['is_active'], bool):
+            raise ValidationError('Ungültiger Routenstatus.')
+        route.is_active = data['is_active']
+
+
+@bp.post('/api/routes')
 @require_admin
 def create_route():
-    """API-Endpunkt zum Erstellen einer neuen Route (Admin only)"""
     try:
-        data = request.get_json()
-        
-        route = WalkingBusRoute(
-            name=data['name'],
-            description=data.get('description', ''),
-            route_coordinates=data['route_coordinates'],
-            color=data.get('color', '#3388ff')
-        )
-        
+        route = WalkingBusRoute()
+        apply_route_data(route, data_json(), creating=True)
         db.session.add(route)
         db.session.commit()
-        
-        return jsonify(route.to_dict()), 201
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Erstellen der Route", e)
-        db.session.rollback()
-        return jsonify({'error': 'Route konnte nicht erstellt werden'}), 500
+        return jsonify(private_route(route)), 201
+    except Exception as error:
+        return error_response(error, 'Route konnte nicht gespeichert werden')
 
-@bp.route('/api/routes/<int:route_id>', methods=['PUT'])
+
+@bp.put('/api/routes/<int:route_id>')
 @require_admin
 def update_route(route_id):
-    """API-Endpunkt zum Aktualisieren einer Route (Admin only)"""
     try:
-        route = WalkingBusRoute.query.get_or_404(route_id)
-        data = request.get_json()
-        
-        if 'name' in data:
-            route.name = data['name']
-        if 'description' in data:
-            route.description = data['description']
-        if 'route_coordinates' in data:
-            route.route_coordinates = data['route_coordinates']
-        if 'color' in data:
-            route.color = data['color']
-        if 'is_active' in data:
-            route.is_active = data['is_active']
-            
+        route = db.get_or_404(WalkingBusRoute, route_id)
+        apply_route_data(route, data_json())
         db.session.commit()
-        
-        return jsonify(route.to_dict()), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Aktualisieren der Route", e)
-        db.session.rollback()
-        return jsonify({'error': 'Route konnte nicht aktualisiert werden'}), 500
+        return jsonify(private_route(route))
+    except Exception as error:
+        return error_response(error, 'Route konnte nicht gespeichert werden')
 
-@bp.route('/api/routes/<int:route_id>', methods=['DELETE'])
+
+@bp.delete('/api/routes/<int:route_id>')
 @require_admin
 def delete_route(route_id):
-    """API-Endpunkt zum Löschen einer Route (Admin only)"""
     try:
-        route = WalkingBusRoute.query.get_or_404(route_id)
-        
-        # Prüfen ob noch Teilnehmer zugeordnet sind
+        route = db.get_or_404(WalkingBusRoute, route_id)
         if route.prospects:
-            return jsonify({'error': 'Route hat noch zugeordnete Teilnehmer'}), 400
-            
+            raise ValidationError('Der Route sind noch Interessenten zugeordnet. Deaktiviere sie oder ordne diese zuerst um.')
         db.session.delete(route)
         db.session.commit()
-        
-        return jsonify({'message': 'Route gelöscht'}), 200
-        
-    except Exception as e:
-        log_failure(current_app.logger, "Fehler beim Löschen der Route", e)
-        db.session.rollback()
-        return jsonify({'error': 'Route konnte nicht gelöscht werden'}), 500
+        return jsonify(message='Route gelöscht.')
+    except Exception as error:
+        return error_response(error, 'Route konnte nicht gelöscht werden')
 
-# System Info
-@bp.route('/api/config', methods=['GET'])
+
+@bp.get('/api/config')
 def get_config():
-    """API-Endpunkt für Systemkonfiguration"""
-    school_coords = os.getenv('SCHOOL_COORDINATES', '52.5200,13.4050').split(',')
-    
-    try:
-        school_lat = float(school_coords[0])
-        school_lon = float(school_coords[1])
-    except (ValueError, IndexError):
-        school_lat, school_lon = 52.5200, 13.4050  # Berlin Default
-    
-    return jsonify({
-        'school_coordinates': [school_lat, school_lon],
-        'school_classes': SCHOOL_CLASSES,
-        'is_admin': is_admin()
-    }), 200
+    return jsonify(school_coordinates=school_coordinates(), school_name=os.getenv('SCHOOL_NAME', '').strip() or 'Schule',
+                   school_classes=SCHOOL_CLASSES, interest_areas_enabled=show_interest_areas())

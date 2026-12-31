@@ -167,6 +167,8 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
       SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL}
       SCHOOL_COORDINATES: ${SCHOOL_COORDINATES}
       SCHOOL_RADIUS: ${SCHOOL_RADIUS:-30}
+      REGISTRATION_PUBLIC_INTEREST_AREAS: ${REGISTRATION_PUBLIC_INTEREST_AREAS:-false}
+      REGISTRATION_GEOCODER_URL: ${REGISTRATION_GEOCODER_URL:-https://nominatim.openstreetmap.org}
 
       # Kontakt für Impressum und Datenschutz
       CONTACT_NAME: ${CONTACT_NAME}
@@ -188,6 +190,12 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
 Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES` die Schulkoordinaten ein, z. B. `50.65333,6.78200`.
 
 Mit `SCHOOL_RADIUS` legst du fest, wie weit die angegebene Adresse für eine Registrierung höchstens von der Schule entfernt sein darf. Standardmäßig sind das **30 Kilometer Luftlinie**.
+
+| Variable | Beschreibung |
+| --- | --- |
+| `REGISTRATION_PUBLIC_INTEREST_AREAS` | Standard `false`: keine Interessensgebiete öffentlich. `true` zeigt nur grobe Rastergebiete mit mindestens fünf freiwillig freigegebenen unterschiedlichen Standorten und Telefonnummern, ohne einzelne Meldungen oder Anzahl. Erst nach individueller Datenschutzprüfung aktivieren. |
+| `REGISTRATION_GEOCODER_URL` | Nominatim-kompatible Adresssuche; Standard `https://nominatim.openstreetmap.org`. Eine eigene Instanz ist möglich. |
+| `REGISTRATION_COOKIE_SECURE` | Standard `true`: Admin-Cookie nur über HTTPS. Nur in einer isolierten lokalen HTTP-Testumgebung auf `false` setzen. |
 
 </details>
 

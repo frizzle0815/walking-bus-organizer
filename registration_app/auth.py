@@ -1,45 +1,44 @@
-from flask import session, request, jsonify, current_app
-from functools import wraps
+import hmac
 import os
+import secrets
+from functools import wraps
+
+from flask import jsonify, request, session
+
 
 def is_admin():
-    """Prüft ob aktueller Benutzer als Admin angemeldet ist"""
-    return session.get('is_admin', False)
+    return session.get('registration_admin') is True and bool(os.getenv('ADMIN_PASSWORD', '').strip())
 
-def check_admin_password(password):
-    """Prüft ob gegebenes Passwort korrekt ist"""
-    admin_password = os.getenv('ADMIN_PASSWORD')
-    if not admin_password or not admin_password.strip():
-        current_app.logger.warning("ADMIN_PASSWORD Umgebungsvariable nicht gesetzt")
-        return False
-    return password == admin_password
 
 def login_admin(password):
-    """Meldet Admin an, wenn Passwort korrekt ist"""
-    if check_admin_password(password):
-        session['is_admin'] = True
-        session.permanent = True  # Session bleibt bestehen
-        return True
-    return False
+    expected = os.getenv('ADMIN_PASSWORD', '')
+    if not expected.strip() or not isinstance(password, str):
+        return False
+    if not hmac.compare_digest(password.encode(), expected.encode()):
+        return False
+    session.clear()
+    session['registration_admin'] = True
+    session['registration_csrf'] = secrets.token_urlsafe(32)
+    session.permanent = True
+    return True
+
 
 def logout_admin():
-    """Meldet Admin ab"""
-    session.pop('is_admin', None)
+    session.clear()
 
-def require_admin(f):
-    """Decorator für Admin-only Routen"""
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
+
+def csrf_token():
+    return session.get('registration_csrf', '') if is_admin() else ''
+
+
+def require_admin(func):
+    @wraps(func)
+    def decorated(*args, **kwargs):
         if not is_admin():
-            return jsonify({'error': 'Admin-Berechtigung erforderlich'}), 403
-        return f(*args, **kwargs)
-    return decorated_function
-
-def admin_or_public_data(f):
-    """Decorator der je nach Admin-Status unterschiedliche Daten zurückgibt"""
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        # Admin-Status an die Route weitergeben
-        kwargs['is_admin'] = is_admin()
-        return f(*args, **kwargs)
-    return decorated_function
+            return jsonify({'error': 'Bitte zuerst als Organisator anmelden.'}), 403
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            supplied = request.headers.get('X-CSRF-Token', '')
+            if not supplied or not hmac.compare_digest(supplied.encode(), csrf_token().encode()):
+                return jsonify({'error': 'Sitzung abgelaufen. Bitte die Seite neu laden.'}), 403
+        return func(*args, **kwargs)
+    return decorated

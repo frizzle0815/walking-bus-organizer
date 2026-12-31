@@ -45,7 +45,8 @@ class RequestLoggingTests(unittest.TestCase):
             self.addCleanup(db.engine.dispose)
         with self.assertLogs('registration_app', 'INFO') as logs:
             response = app.test_client().post('/api/register', json={
-                'address': 'PrivateAdresse', 'phone': 'PrivateNummer',
+                'address': 'PrivateAdresse', 'phone': '017612345678',
+                'privacy_acknowledged': True,
                 'child_first_name': 'PrivateVorname', 'child_last_name': 'PrivateNachname',
                 'school_class': '1a', 'accompaniment_type': 'companion',
             })
@@ -53,6 +54,7 @@ class RequestLoggingTests(unittest.TestCase):
         output = '\n'.join(logs.output)
         self.assertNotIn('Private', output)
         self.assertNotIn('50.00123', output)
+        self.assertNotIn('017612345678', output)
 
 
 class AccountLoggingTests(BusCase):
