@@ -11,7 +11,7 @@
     <a class="wb-back" href="{{ url_for('registration.index') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Zur Übersicht</a>
     <div class="wb-form-layout">
         <div>
-            <div class="wb-form-heading"><h1>Interesse anmelden</h1><p>Schön, dass ihr dabei sein möchtet! Mit dieser Anfrage meldet ihr unverbindlich euer Interesse an.</p></div>
+            <div class="wb-form-heading"><h1>Interesse anmelden</h1><p>Für <strong data-school-name>{{ school_name }}</strong>. Die Anfrage ist unverbindlich. Die Organisation meldet sich bei euch, meist per WhatsApp.</p></div>
             <form id="registration-form" class="wb-form-card" action="{{ url_for('registration.register_prospect') }}" method="post">
                 <noscript><p class="alert alert-warning">Für das sichere Absenden ist JavaScript erforderlich.</p></noscript>
                 <div id="registration-error" class="alert alert-danger" role="alert" hidden tabindex="-1"></div>

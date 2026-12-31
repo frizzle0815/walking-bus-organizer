@@ -2,7 +2,7 @@
     'use strict';
     const W = window.WBRegistration;
     const $ = id => document.getElementById(id);
-    const statusLabels = {active: 'Neu', contacted: 'Kontaktiert', enrolled: 'Aufgenommen', declined: 'Abgeschlossen'};
+    const statusLabels = {active: 'Neu', contacted: 'In Kontakt', enrolled: 'Aufgenommen', declined: 'Abgeschlossen'};
     let config, prospects = [], routes = [], prospectMap, routeMap, schoolMap, selectedProspect = null, editingRoute = null;
     let drawing = [], manualPosition = null, placing = false;
     const prospectForm = $('prospect-edit');
@@ -30,56 +30,179 @@
     function name(p) { return [p.child_first_name, p.child_last_name].filter(Boolean).join(' '); }
     function selectedData() { return prospects.find(p => p.id === selectedProspect); }
 
+    const status = $('prospect-filter'), line = $('line-filter'), missing = $('only-missing'), search = $('prospect-search');
+    const numbers = new Map();
+    const pins = new Map();
     function updateSummary() {
-        $('summary-new').textContent = prospects.filter(p => p.status === 'active').length;
-        $('summary-pending').textContent = prospects.filter(p => openProspect(p) && (p.status === 'contacted' || !hasLocation(p))).length;
-        $('summary-routes').textContent = routes.filter(r => r.is_active).length;
+        const open = prospects.filter(openProspect);
+        numbers.clear();
+        prospects.forEach((p, index) => numbers.set(p.id, index + 1));
+        for (const [key, count] of Object.entries({
+            open: open.length, active: open.filter(p => p.status === 'active').length,
+            contacted: open.filter(p => p.status === 'contacted').length,
+            unassigned: open.filter(p => !p.walking_bus_route_id).length,
+            unlocated: open.filter(p => !hasLocation(p)).length
+        })) $('summary-' + key).textContent = count;
     }
-
     function filteredProspects() {
-        const filter = $('prospect-filter').value;
-        const search = $('prospect-search').value.trim().toLocaleLowerCase('de');
-        return prospects.filter(p => {
-            const matches = filter === 'all' || (filter === 'open' && openProspect(p)) ||
-                (filter === 'unlocated' && !hasLocation(p)) || p.status === filter;
-            return matches && [name(p), p.school_class, p.phone, p.phone_secondary, p.walking_bus_route_name]
-                .filter(Boolean).join(' ').toLocaleLowerCase('de').includes(search);
-        });
+        const query = search.value.trim().toLocaleLowerCase('de');
+        return prospects.filter(p =>
+            (status.value === 'all' || (status.value === 'open' ? openProspect(p) : status.value === p.status)) &&
+            (!missing.checked || !hasLocation(p)) &&
+            (!line.value || (line.value === 'unassigned' ? !p.walking_bus_route_id : String(p.walking_bus_route_id) === line.value)) &&
+            [name(p), p.school_class, p.phone, p.phone_secondary, p.walking_bus_route_name]
+                .some(v => v && v.toLocaleLowerCase('de').includes(query)));
     }
-
-    function drawProspectMap(items) {
+    // Local tangent plane, distance to each segment, not walking distance.
+    function nearestLine(p) {
+        if (!hasLocation(p)) return 'Adresse noch offen. Standort auf der Karte setzen oder die Adresse erneut prüfen.';
+        const scale = Math.cos(p.latitude * Math.PI / 180);
+        let best = Infinity, label;
+        for (const r of routes.filter(r => r.is_active)) {
+            const path = W.points(r).map(([lat,lon]) => [(lon-p.longitude)*scale*111320,(lat-p.latitude)*111320]);
+            for (let i=1; i<path.length; i++) {
+                const [x,y] = path[i-1], dx = path[i][0]-x, dy = path[i][1]-y;
+                const t = Math.max(0, Math.min(1, -(x*dx+y*dy)/(dx*dx+dy*dy || 1)));
+                const distance = Math.hypot(x+t*dx, y+t*dy);
+                if (distance < best) { best = distance; label = r.name; }
+            }
+        }
+        return label ? 'Nächste Linie · ' + label + ' · ca. ' + Math.round(best) + ' m Luftlinie zur Strecke' : 'Noch keine aktive Strecke zum Vergleichen.';
+    }
+    function closeProspect() {
+        selectedProspect = null;
+        placing = false;
+        manualPosition = null;
+        prospectMap?.drafts.clearLayers();
+        $('prospect-detail').hidden = true;
+        $('prospect-overview').hidden = false;
+        $('work-queue').hidden = $('panel-prospects').hidden;
+        paintPins();
+    }
+    function fitProspects() {
         if (!prospectMap) return;
-        prospectMap.setRoutes(routes.filter(r => r.is_active));
-        prospectMap.locations.clearLayers();
-        for (const p of items) {
-            if (!hasLocation(p)) continue;
-            const marker = L.circleMarker([p.latitude, p.longitude], {
-                radius: selectedProspect === p.id ? 9 : 6,
-                weight: 2, color: '#fff', fillColor: '#08796f', fillOpacity: 1
-            }).addTo(prospectMap.locations);
-            marker.bindTooltip(W.popup(name(p), p.walking_bus_route_name || 'Ohne Route'));
-            marker.on('click', () => selectProspect(p.id, false));
+        const bounds = L.latLngBounds([]);
+        if (config.school_coordinates) bounds.extend(config.school_coordinates);
+        for (const p of filteredProspects().filter(hasLocation)) bounds.extend([p.latitude,p.longitude]);
+        for (const r of visibleRoutes()) for (const point of W.points(r)) bounds.extend(point);
+        if (bounds.isValid()) prospectMap.map.fitBounds(bounds, {padding:[36,36],maxZoom:16,animate:false});
+        else prospectMap.reset();
+    }
+    function visibleRoutes() {
+        return routes.filter(r => !line.value || line.value === 'unassigned' ? r.is_active : String(r.id) === line.value);
+    }
+    function pinContent(p) {
+        return W.node('span', 'wb-number ' + p.status, String(numbers.get(p.id)));
+    }
+    function paintPins() {
+        if (!prospectMap) return;
+        const {map,locations} = prospectMap;
+        locations.clearLayers();
+        pins.clear();
+        const groups = [];
+        const located = filteredProspects().filter(hasLocation);
+        located.sort((a,b) => Number(b.id === selectedProspect) - Number(a.id === selectedProspect));
+        for (const p of located) {
+            const pos = [p.latitude,p.longitude], point = map.project(pos);
+            const group = groups.find(g => g.point.distanceTo(point) < 34);
+            if (group) group.items.push(p);
+            else groups.push({point,pos,items:[p]});
+        }
+        $('map-key').querySelector('.grouped')?.remove();
+        if (groups.some(group => group.items.length > 1)) {
+            $('map-key').append(W.node('span','key-status grouped','× Anfragen am selben Ort oder in der Nähe'));
+        }
+        for (const {items,pos} of groups) {
+            const p = items[0], multi = items.length > 1;
+            const selected = items.some(item => item.id === selectedProspect);
+            const title = multi ? items.length + ' Anfragen in diesem Bereich' : name(p) + ' · ' + statusLabels[p.status];
+            const content = multi && !selected ? W.node('span','wb-number grouped', '×' + items.length) : pinContent(p);
+            const icon = L.divIcon({className: 'wb-pin' + (selected ? ' chosen' : ''), html:content, iconSize:[32,32]});
+            const marker = L.marker(pos,{icon,title,alt:title,zIndexOffset:selected ? 2000 : 1100}).addTo(locations);
+            for (const item of items) pins.set(item.id,marker);
+            marker.bindTooltip(W.popup(title, multi ? 'Zur Auswahl öffnen' : p.walking_bus_route_name));
+            if (!multi) { marker.on('click', () => selectProspect(p.id, false)); continue; }
+            const menu = W.node('div','pin-menu');
+            for (const item of items) {
+                const button = W.node('button','',name(item));
+                button.type = 'button';
+                button.prepend(pinContent(item));
+                button.addEventListener('click', () => { map.closePopup(); selectProspect(item.id); });
+                menu.append(button);
+            }
+            marker.bindPopup(menu);
         }
     }
-
     function renderProspects() {
-        const items = filteredProspects();
-        const list = $('prospect-list');
+        const items = filteredProspects(), list = $('prospect-list');
+        const located = items.filter(hasLocation).length;
+        $('match-count').textContent = items.length;
+        $('map-count').textContent = located + ' auf der Karte · ' + (items.length-located) + ' ohne Standort';
+        for (const btn of document.querySelectorAll('[data-queue]')) {
+            const current = search.value ? '' : missing.checked && !line.value && status.value === 'open' ? 'unlocated' :
+                !missing.checked && line.value === 'unassigned' && status.value === 'open' ? 'unassigned' :
+                !line.value && !missing.checked ? status.value : '';
+            btn.setAttribute('aria-pressed', String(current === btn.dataset.queue));
+        }
         list.replaceChildren();
         for (const p of items) {
-            const btn = W.node('button', 'wb-admin-item' + (p.id === selectedProspect ? ' selected' : ''));
+            const btn = W.node('button', 'wb-admin-item');
             btn.type = 'button';
-            btn.setAttribute('aria-pressed', String(p.id === selectedProspect));
-            const top = W.node('div', 'wb-item-top');
-            top.append(W.node('strong', '', name(p)), W.node('span', 'wb-chip ' + p.status, statusLabels[p.status] || 'Offen'));
-            btn.append(top, W.node('small', '', [p.school_class === 'offen' ? 'Klasse offen' : 'Klasse ' + p.school_class,
-                p.walking_bus_route_name || 'Ohne Route', hasLocation(p) ? '' : 'Adresse offen'].filter(Boolean).join(' · ')));
+            const body = W.node('span','person-body'), top = W.node('span','wb-item-top');
+            top.append(W.node('strong','',name(p)), W.node('span','wb-chip '+p.status,statusLabels[p.status]));
+            const meta = W.node('small','person-meta');
+            const r = routes.find(r => r.id === p.walking_bus_route_id);
+            meta.append(p.school_class === 'offen' ? 'Klasse offen' : 'Kl. ' + p.school_class, ' · ');
+            if (r) meta.append(W.routeSwatch(r), r.name);
+            else meta.append('Ohne Route');
+            body.append(top,meta);
+            const foot = W.node('small','person-meta');
+            if (!hasLocation(p)) foot.append(W.node('b','missing-address','Adresse offen'));
+            if (p.accompaniment_type === 'companion') foot.append(W.icon('people'), 'Begleitung');
+            if (p.accompaniment_type === 'substitute') foot.append(W.icon('people'), 'Vertretung');
+            if (p.created_at) foot.append(W.node('time','',new Date(p.created_at).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'2-digit'})));
+            body.append(foot);
+            btn.append(hasLocation(p) ? pinContent(p) : W.icon('geo-alt'), body);
+            for (const event of ['mouseenter','focus']) btn.addEventListener(event, () => {
+                const marker = pins.get(p.id);
+                marker?.getElement()?.classList.add('highlight');
+                marker?.openTooltip();
+            });
+            for (const event of ['mouseleave','blur']) btn.addEventListener(event, () => {
+                const marker = pins.get(p.id);
+                marker?.getElement()?.classList.remove('highlight');
+                marker?.closeTooltip();
+            });
             btn.addEventListener('click', () => selectProspect(p.id));
             list.append(btn);
         }
-        if (!items.length) list.append(W.node('p', 'text-muted small mb-0', 'Keine passenden Interessenten.'));
-        drawProspectMap(items);
+        if (!items.length) list.append(W.node('p', 'text-muted small p-3', 'Keine Anfragen für diese Auswahl.'));
+        const key = $('map-key');
+        key.replaceChildren();
+        for (const state of new Set(items.filter(hasLocation).map(p=>p.status))) key.append(W.node('span','key-status '+state,statusLabels[state]));
+        for (const r of visibleRoutes()) {
+            const row = W.node('span','',r.name);
+            row.prepend(W.routeSwatch(r));
+            key.append(row);
+        }
+
+        prospectMap?.setRoutes(visibleRoutes());
+        paintPins();
     }
+    function applyFilters() { closeProspect(); renderProspects(); fitProspects(); }
+    function setQueue(key) {
+        search.value = '';
+        status.value = ['active','contacted'].includes(key) ? key : 'open';
+        line.value = key === 'unassigned' ? key : '';
+        missing.checked = key === 'unlocated';
+        applyFilters();
+    }
+    for (const button of document.querySelectorAll('[data-queue]')) button.addEventListener('click', () => setQueue(button.dataset.queue));
+    $('clear-filters').addEventListener('click', () => setQueue('open'));
+    $('back-prospects').addEventListener('click', () => { closeProspect(); fitProspects(); });
+    $('fit-prospects').addEventListener('click', fitProspects);
+    for (const field of [status,line,missing]) field.addEventListener('change', applyFilters);
+    search.addEventListener('input', applyFilters);
 
     function linkAction(label, iconName, href, external = false) {
         const a = W.node('a', 'btn wb-btn-outline', label);
@@ -109,12 +232,14 @@
         const p = prospects.find(item => item.id === id);
         if (!p) return;
         selectedProspect = id;
+        $('prospect-overview').hidden = true;
+        $('proximity').textContent = nearestLine(p);
+        $('prospect-detail').closest('.wb-admin-card').scrollTop = 0;
         manualPosition = null;
         placing = false;
         prospectMap?.drafts.clearLayers();
         $('manual-location').textContent = 'Standort auf Karte setzen';
         $('prospect-detail').hidden = false;
-        $('prospect-detail-title').textContent = name(p);
         contactActions(p);
         const fields = ['child_first_name', 'child_last_name', 'school_class', 'phone', 'phone_secondary',
             'email', 'accompaniment_type', 'status', 'notes'];
@@ -140,9 +265,12 @@
             prospectForm.elements.school_class.value = p.school_class || 'offen';
         }
         if (!prospectForm.elements.accompaniment_type.value) prospectForm.elements.accompaniment_type.value = 'undecided';
-        renderProspects();
-        if (move && hasLocation(p)) prospectMap?.map.setView([p.latitude, p.longitude], 16);
-        if (matchMedia('(max-width: 850px)').matches) $('prospect-detail').scrollIntoView({block: 'nearest'});
+        paintPins();
+        prospectMap?.map.invalidateSize();
+        if (move && hasLocation(p)) prospectMap?.map.panTo([p.latitude, p.longitude]);
+        $('prospect-detail-title').textContent = (hasLocation(p) ? numbers.get(p.id) + ' · ' : '') + name(p);
+        if (!hasLocation(p)) fitProspects();
+        if (matchMedia('(max-width: 850px)').matches) $('prospect-detail').scrollIntoView({block:'start'});
     }
 
     function setupProspectMap() {
@@ -159,10 +287,9 @@
             $('location-hint').textContent = 'Neuer Standort ausgewählt. Erst beim Speichern wird er übernommen.';
             $('manual-location').textContent = 'Standort auf Karte setzen';
         });
-        drawProspectMap(filteredProspects());
-        const located = filteredProspects().filter(hasLocation);
-        if (located.length) prospectMap.map.fitBounds(L.latLngBounds([...located.map(p => [p.latitude,p.longitude]), ...(config.school_coordinates ? [config.school_coordinates] : [])]), {padding:[30,30], maxZoom:15});
-        else prospectMap.reset();
+        prospectMap.map.on('zoomend', paintPins);
+        renderProspects();
+        fitProspects();
     }
 
     $('manual-location').addEventListener('click', () => {
@@ -174,8 +301,7 @@
             $('prospect-map').scrollIntoView({block: 'nearest'});
         } else $('location-hint').textContent = 'Die Standortwahl wurde beendet.';
     });
-    $('prospect-search').addEventListener('input', renderProspects);
-    $('prospect-filter').addEventListener('change', renderProspects);
+
 
     prospectForm.addEventListener('submit', async e => {
         e.preventDefault();
@@ -192,7 +318,8 @@
         try {
             await W.api('/api/prospects/' + id, {method: 'PUT', body: data});
             await refresh();
-            selectProspect(id);
+            closeProspect();
+            fitProspects();
             notice('Interessent gespeichert.');
         } catch (error) { failure(error); } finally { submit.disabled = false; }
     });
@@ -201,8 +328,7 @@
         if (!p || !confirm('Anmeldung von ' + name(p) + ' endgültig löschen?')) return;
         try {
             await W.api('/api/prospects/' + p.id, {method: 'DELETE'});
-            selectedProspect = null;
-            $('prospect-detail').hidden = true;
+            closeProspect();
             prospectMap?.drafts.clearLayers();
             await refresh();
             notice('Anmeldung gelöscht.');
@@ -219,13 +345,39 @@
             const title = W.node('strong', 'd-flex align-items-center gap-2');
             title.append(W.routeSwatch(route), document.createTextNode(route.name));
             top.append(title, W.node('span', 'wb-chip ' + (route.is_active ? 'active' : ''), route.is_active ? 'Veröffentlicht' : 'Inaktiv'));
-            btn.append(top, W.node('small', '', (route.prospect_count || 0) + ' zugeordnete Anmeldungen · ' + W.points(route).length + ' Wegpunkte'));
+            const assigned = prospects.filter(p => p.walking_bus_route_id === route.id);
+            const pending = assigned.filter(openProspect);
+            btn.append(top, W.node('small', '', pending.length + ' offen · ' + assigned.length + ' insgesamt · ' +
+                pending.filter(p => p.accompaniment_type === 'companion').length + ' mit Begleitangebot'));
+            if (route.description) btn.append(W.node('small', 'route-excerpt', route.description));
             btn.addEventListener('click', () => selectRoute(route));
             list.append(btn);
         }
         if (!routes.length) list.append(W.node('p', 'text-muted small mb-0', 'Noch keine Routen angelegt.'));
-        if (routeMap) routeMap.setRoutes(routes.filter(r => r.id !== editingRoute), selectRoute);
+        if (routeMap) {
+            routeMap.setRoutes(routes.filter(r => r.id !== editingRoute), selectRoute);
+            drawDemand();
+        }
     }
+    function drawDemand() {
+        if (!routeMap) return;
+        routeMap.locations.clearLayers();
+        if (!$('show-demand').checked) return;
+        for (const p of prospects.filter(p => openProspect(p) && !p.walking_bus_route_id && hasLocation(p))) {
+            L.circleMarker([p.latitude,p.longitude], {interactive:false, radius:8, color:'#fff', weight:2,
+                fillColor:'#7043a7', fillOpacity:.85}).addTo(routeMap.locations);
+        }
+    }
+    $('show-demand').addEventListener('change', () => {
+        drawDemand();
+        if (!routeMap || !$('show-demand').checked) return;
+        const bounds = L.latLngBounds([]);
+        if (config.school_coordinates) bounds.extend(config.school_coordinates);
+        for (const route of routes) for (const point of W.points(route)) bounds.extend(point);
+        for (const point of drawing) bounds.extend(point);
+        routeMap.locations.eachLayer(marker => bounds.extend(marker.getLatLng()));
+        if (bounds.isValid()) routeMap.map.fitBounds(bounds, {padding:[32,32],maxZoom:16});
+    });
     function drawDraft() {
         if (!routeMap) return;
         routeMap.drafts.clearLayers();
@@ -245,6 +397,7 @@
         $('undo-point').disabled = drawing.length < 1;
     }
     function selectRoute(route) {
+        $('route-overview').hidden = true;
         editingRoute = route?.id ?? 'new';
         drawing = route ? W.points(route).map(p => [...p]) : [];
         routeForm.elements.name.value = route?.name || '';
@@ -259,6 +412,7 @@
         renderRoutes();
         drawDraft();
         if (route && drawing.length) routeMap?.focusRoute(route);
+        else if ($('show-demand').checked) $('show-demand').dispatchEvent(new Event('change'));
         else if (config.school_coordinates) routeMap?.map.setView(config.school_coordinates, 15);
         else routeMap?.reset();
         if (!route) routeForm.elements.name.focus();
@@ -274,6 +428,14 @@
         renderRoutes();
         routeMap.reset();
     }
+    $('back-routes').addEventListener('click', () => {
+        editingRoute = null;
+        $('route-detail').hidden = $('route-drawing').hidden = true;
+        $('route-overview').hidden = false;
+        routeMap?.drafts.clearLayers();
+        renderRoutes();
+        routeMap?.reset();
+    });
     $('new-route').addEventListener('click', () => selectRoute(null));
     $('undo-point').addEventListener('click', () => { drawing.pop(); drawDraft(); });
     $('clear-points').addEventListener('click', () => { drawing = []; drawDraft(); });
@@ -297,9 +459,9 @@
         if (submit.disabled) return;
         submit.disabled = true;
         try {
-            const result = await W.api('/api/routes' + (creating ? '' : '/' + editingRoute), {method: creating ? 'POST' : 'PUT', body: data});
+            await W.api('/api/routes' + (creating ? '' : '/' + editingRoute), {method: creating ? 'POST' : 'PUT', body: data});
             await refresh();
-            selectRoute(routes.find(r => r.id === result.id));
+            $('back-routes').click();
             notice('Route gespeichert.');
         } catch (error) { failure(error); } finally { submit.disabled = false; }
     });
@@ -308,6 +470,7 @@
         if (!route || !confirm('Route "' + route.name + '" endgültig löschen?')) return;
         try {
             await W.api('/api/routes/' + route.id, {method: 'DELETE'});
+            $('route-overview').hidden = false;
             editingRoute = null;
             $('route-detail').hidden = true;
             $('route-drawing').hidden = true;
@@ -380,13 +543,18 @@
     });
 
     function showTab(tab) {
+        $('work-queue').hidden = tab !== 'prospects' || selectedProspect !== null;
         for (const name of ['prospects','routes','school']) {
             $('panel-' + name).hidden = name !== tab;
             $('tab-' + name).classList.toggle('active', name === tab);
             $('tab-' + name).setAttribute('aria-pressed', String(name === tab));
         }
         if (!window.L) return;
-        if (tab === 'prospects') { setupProspectMap(); prospectMap.map.invalidateSize(); }
+        if (tab === 'prospects') {
+            setupProspectMap();
+            prospectMap.map.invalidateSize();
+            if (selectedProspect === null) fitProspects();
+        }
         else if (tab === 'routes') { setupRouteMap(); routeMap.map.invalidateSize(); }
         else { setupSchoolMap(); schoolMap.map.invalidateSize(); }
     }
@@ -394,6 +562,12 @@
 
     async function refresh() {
         [prospects, routes] = await Promise.all([W.api('/api/prospects'), W.api('/api/admin/routes')]);
+        const line = $('line-filter');
+        const current = line.value;
+        line.replaceChildren(option('', 'Alle Routen'), option('unassigned', 'Ohne Route'),
+            ...routes.map(r => option(r.id, r.name + (r.is_active ? '' : ' (inaktiv)'))));
+        line.value = current;
+        if (line.selectedIndex < 0) line.value = '';
         updateSummary();
         renderProspects();
         renderRoutes();

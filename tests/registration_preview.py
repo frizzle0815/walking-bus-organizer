@@ -62,11 +62,14 @@ def create_preview(database):
                          walking_bus_route_id=north.id, accompaniment_type='companion'),
                 Prospect(child_first_name='Testkind B', child_last_name='Muster', school_class='2b',
                          phone='00000002', email='b@example.invalid', latitude=52.516, longitude=13.410,
-                         walking_bus_route_id=south.id, accompaniment_type='substitute'),
+                         walking_bus_route_id=south.id, accompaniment_type='substitute', status='contacted'),
                 Prospect(child_first_name='Testkind C', child_last_name='Muster', school_class='3a',
                          phone='00000003', latitude=52.519, longitude=13.401, accompaniment_type='companion'),
-                *[Prospect(child_first_name=f'Testkind {index}', child_last_name='Muster', school_class='1b',
-                           phone=f'000001{index:02}', latitude=52.523 + index * .0004, longitude=13.417 + index * .0003,
+                Prospect(child_first_name='Jona', child_last_name='Beispiel', school_class='2a',
+                         phone='00000004', pending_address='Musterweg 3, Beispielstadt', accompaniment_type='undecided'),
+                *[Prospect(child_first_name=['Mia','Felix','Lou','Nora','Emil'][index-1], child_last_name='Muster', school_class='1b',
+                           phone=f'000001{index:02}', latitude=52.523 + index * .0008, longitude=13.417 + index * .0004,
+                           status='contacted' if index in (2,4) else 'active',
                            accompaniment_type='undecided', share_interest_area=True) for index in range(1, 6)],
             ])
             db.session.commit()

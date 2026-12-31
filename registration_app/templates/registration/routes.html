@@ -15,27 +15,33 @@
 </div>
 <p id="admin-loading" role="status">Verwaltung wird geladen …</p>
 <div id="admin-app" hidden>
-    <div class="wb-admin-heading"><div><h1>Walking Bus Organisation</h1><p>Interessenten betreuen und Schulwege planen.</p></div><button id="admin-logout" class="btn wb-btn-outline" type="button"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Abmelden</button></div>
+    <div class="wb-admin-heading"><div><h1>Anfragen &amp; Routen</h1><p data-school-name>{{ school_name }}</p></div><button id="admin-logout" class="btn wb-btn-outline" type="button"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Abmelden</button></div>
     <div id="admin-error" class="alert alert-danger" role="alert" hidden tabindex="-1"></div>
     <div id="admin-notice" class="alert alert-success" role="status" hidden></div>
-    <div class="wb-admin-summary">
-        <div class="wb-summary"><strong id="summary-new">–</strong>Neue Anfragen</div>
-        <div class="wb-summary"><strong id="summary-pending">–</strong>In Kontakt / offen</div>
-        <div class="wb-summary"><strong id="summary-routes">–</strong>Aktive Routen</div>
-    </div>
     <div class="wb-admin-tabs" role="group" aria-label="Verwaltungsansicht">
         <button class="btn wb-btn-outline active" type="button" id="tab-prospects" aria-pressed="true"><i class="bi bi-people" aria-hidden="true"></i> Interessenten</button>
         <button class="btn wb-btn-outline" type="button" id="tab-routes" aria-pressed="false"><i class="bi bi-signpost-split" aria-hidden="true"></i> Routen</button>
         <button class="btn wb-btn-outline" type="button" id="tab-school" aria-pressed="false"><i class="bi bi-mortarboard" aria-hidden="true"></i> Schule</button>
     </div>
+    <div id="work-queue" class="wb-admin-summary" aria-label="Schnellfilter">
+        {% for key, label, icon in [('open','Offene Anfragen','inbox'), ('active','Neu','stars'), ('contacted','In Kontakt','chat-dots'), ('unassigned','Ohne Route','signpost-split'), ('unlocated','Adresse offen','geo-alt')] %}
+        <button type="button" class="wb-summary" data-queue="{{ key }}"><i class="bi bi-{{ icon }}" aria-hidden="true"></i><strong id="summary-{{ key }}">–</strong>{{ label }}</button>
+        {% endfor %}
+    </div>
     <section id="panel-prospects" class="wb-admin-layout" aria-label="Interessenten verwalten">
-        <div class="wb-admin-card">
-            <h2>Interessenten</h2>
-            <div class="wb-admin-filter"><input class="form-control" id="prospect-search" type="search" placeholder="Name, Klasse, Telefonnummer" aria-label="Interessenten suchen"><select class="form-select" id="prospect-filter" aria-label="Status filtern"><option value="open">Offene Anfragen</option><option value="all">Alle</option><option value="active">Neu</option><option value="contacted">Kontaktiert</option><option value="enrolled">Aufgenommen</option><option value="declined">Abgeschlossen</option><option value="unlocated">Adresse offen</option></select></div>
-            <div id="prospect-list" class="wb-admin-list"></div>
+        <div class="wb-admin-card wb-directory">
+            <div id="prospect-overview">
+                <div class="wb-admin-toolbar"><h2>Anfragen <span id="match-count"></span></h2><button class="wb-text-button" type="button" id="clear-filters">Zurücksetzen</button></div>
+                <div class="wb-admin-filter">
+                    <input class="form-control" id="prospect-search" type="search" placeholder="Name, Klasse oder Telefon suchen" aria-label="Interessenten suchen">
+                    <select class="form-select" id="prospect-filter" aria-label="Status filtern"><option value="open">Offene Anfragen</option><option value="active">Neu</option><option value="contacted">In Kontakt</option><option value="enrolled">Aufgenommen</option><option value="declined">Abgeschlossen</option><option value="all">Alle Anfragen</option></select>
+                    <select class="form-select" id="line-filter" aria-label="Route filtern"><option value="">Alle Routen</option><option value="unassigned">Ohne Route</option></select>
+                </div>
+                <label class="wb-missing"><input class="form-check-input" type="checkbox" id="only-missing"> Nur offene Adressen</label>
+            <div id="prospect-list" class="wb-admin-list"></div></div>
             <div id="prospect-detail" class="wb-admin-detail" hidden>
-                <hr><h2 id="prospect-detail-title">Anmeldung bearbeiten</h2>
-                <div id="prospect-contact" class="wb-contact-actions"></div>
+                <button class="wb-text-button" type="button" id="back-prospects">← Alle Treffer</button><h2 id="prospect-detail-title">Anmeldung bearbeiten</h2>
+                <p id="proximity" class="wb-editor-hint"></p><div id="prospect-contact" class="wb-contact-actions"></div>
                 <form id="prospect-edit">
                     <div class="wb-form-grid">
                         <div><label for="edit-first">Vorname</label><input id="edit-first" name="child_first_name" class="form-control" maxlength="100" required></div>
@@ -55,17 +61,18 @@
             </div>
         </div>
         <div class="wb-admin-card">
-            <div class="wb-admin-toolbar"><h2>Standorte</h2><button id="prospect-tiles" class="wb-text-button" type="button">Straßenkarte laden</button></div>
+            <div class="wb-admin-toolbar"><h2>Einzugsgebiet</h2><button id="fit-prospects" class="wb-text-button" type="button"><i class="bi bi-arrows-angle-contract"></i> Alle zeigen</button><button id="prospect-tiles" class="wb-text-button" type="button">Straßenkarte laden</button></div>
             <div id="prospect-map" class="wb-map wb-admin-map" tabindex="0" aria-label="Geschützte Karte mit Standorten der Interessenten"></div>
-            <p class="wb-editor-hint"><i class="bi bi-shield-lock" aria-hidden="true"></i> Diese Standorte sind nur in der geschützten Verwaltung sichtbar.</p>
+            <div id="map-key" class="map-key"></div>
+            <div class="wb-map-caption"><span id="map-count" role="status"></span><span><i class="bi bi-lock"></i> Nur für die Organisation</span></div>
         </div>
     </section>
     <section id="panel-routes" class="wb-admin-layout" hidden aria-label="Routen verwalten">
         <div class="wb-admin-card">
-            <div class="wb-admin-toolbar"><h2>Routen</h2><button id="new-route" class="btn wb-btn-primary" type="button"><i class="bi bi-plus-lg" aria-hidden="true"></i> Neue Route</button></div>
-            <div id="admin-route-list" class="wb-admin-list"></div>
+            <div id="route-overview"><div class="wb-admin-toolbar"><h2>Routen</h2><button id="new-route" class="btn wb-btn-primary" type="button"><i class="bi bi-plus-lg" aria-hidden="true"></i> Neue Route</button></div>
+            <div id="admin-route-list" class="wb-admin-list"></div></div>
             <div id="route-detail" class="wb-admin-detail" hidden>
-                <hr><h2 id="route-detail-title">Route bearbeiten</h2>
+                <button class="wb-text-button" type="button" id="back-routes">← Alle Routen</button><h2 id="route-detail-title">Route bearbeiten</h2>
                 <form id="route-edit">
                     <div class="wb-form-grid">
                         <div class="wb-span"><label for="route-name">Routenname</label><input id="route-name" name="name" class="form-control" required maxlength="100"></div>
@@ -82,6 +89,7 @@
         <div class="wb-admin-card">
             <div class="wb-admin-toolbar"><h2>Strecke zeichnen</h2><button class="wb-text-button" id="route-tiles" type="button">Straßenkarte laden</button></div>
             <div id="route-map" class="wb-map wb-admin-map" tabindex="0" aria-label="Karte zum Bearbeiten der Route"></div>
+            <label class="d-flex gap-2 mt-2"><input class="form-check-input" id="show-demand" type="checkbox"><span>Offene Anfragen ohne Route <span class="demand-color">(violett, nur intern)</span></span></label>
             <div id="route-drawing" hidden>
                 <p class="wb-editor-hint"><strong id="waypoint-count">0</strong> Wegpunkte · Klick setzt den nächsten Punkt</p>
                 <div class="wb-admin-actions"><button id="undo-point" class="btn wb-btn-outline" type="button"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Zurück</button><button id="clear-points" class="btn wb-btn-outline" type="button">Leeren</button><button id="finish-school" class="btn wb-btn-outline" type="button">Zur Schule führen</button></div>
@@ -118,7 +126,7 @@
         <div class="wb-admin-card">
             <div class="wb-admin-toolbar"><h2>Schulstandort</h2><button class="wb-text-button" id="school-tiles" type="button">Straßenkarte laden</button></div>
             <div id="school-map" class="wb-map wb-admin-map" tabindex="0" aria-label="Karte zum Auswählen des Schulstandortes"></div>
-            <p class="wb-editor-hint">Klicke auf die Karte oder trage die Koordinaten links ein. Der Standort wird erst beim Speichern übernommen.</p>
+            <p class="wb-editor-hint">Klicke auf die Karte oder trage die Koordinaten im Formular ein. Der Standort wird erst beim Speichern übernommen.</p>
         </div>
     </section>
 </div>
