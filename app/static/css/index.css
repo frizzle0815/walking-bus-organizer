@@ -516,35 +516,46 @@
     }
 
     .companion-name {
+        display: flex;
+        align-items: baseline;
+        max-width: 100%;
         color: var(--wb-muted);
         font-weight: 500;
     }
 
+    .companion-name span {
+        min-width: 0;
+    }
+
     .companion-route {
-        display: inline-block;
-        vertical-align: middle;
-        max-width: min(16ch, 37vw);
-        margin-left: 4px;
-        padding: 3px 6px;
+        display: inline-flex;
+        vertical-align: baseline;
+        align-items: baseline;
+        max-width: min(19ch, 40vw, 100%);
+        padding: 0;
         border: 0;
-        border-radius: 6px;
-        color: var(--text-color);
-        background: var(--wb-gray);
-        font-size: .85em;
-        font-weight: 550;
+        color: inherit;
+        background: transparent;
+        font: inherit;
+    }
+
+    .companion-route[aria-expanded="false"] span {
         text-overflow: ellipsis;
         overflow: hidden;
         white-space: nowrap;
     }
 
     .companion-route[aria-expanded="true"] {
-        white-space: normal;
-        max-width: calc(100% - 1em);
+        display: inline-block;
+        vertical-align: top;
+        max-width: 100%;
+        text-align: left;
         overflow-wrap: anywhere;
     }
 
     .companion-cover {
         display: inline-flex;
+        max-width: 100%;
         align-items: center;
         gap: 4px;
         padding: 2px 6px;

@@ -190,16 +190,6 @@
         notify(conflict || message);
     }
 
-    function schedule(p) {
-        if (p.mode === 'spring') return 'Springer';
-        return [
-            ...p.days.map((j) => weekdays[j]),
-            ...p.rules.map(
-                (r) => weekdays[r.day] + (r.every === 1 ? ' wöchentlich' : ' alle ' + r.every + ' Wochen'),
-            ),
-        ].join(', ');
-    }
-
     function notify(text) {
         const t = $('.notice');
         t.hidden = false;
@@ -214,7 +204,7 @@
         return `<h2 class="bar flex">${icon(img)}<span class="flex1">${title}</span>${tag ? '<strong>' + tag + '</strong>' : ''}</h2>`;
     }
 
-    const routeLabel = (route) => route ? companionRouteLabel(route, stations) : '';
+    const routeLabel = (route) => route ? companionRouteLabel(route, stations, true) : '';
     const sameRoute = (a, b) => a?.from === b?.from && a?.to === b?.to;
 
     function routeEditor(holder, label, route, onChange) {
@@ -351,37 +341,42 @@
         return p.days.includes(i) || p.rules.some((r) => r.day === i);
     }
 
-    function routeSummary(p) {
+    function personSchedule(p) {
         const weekly = p.raw.weeklyRoutes || {};
-        const partial = route => route?.from != null || route?.to != null;
-        if (p.mode === 'spring') return partial(weekly.spring) ? 'Teilstrecke' : '';
-
-        const duties = [
+        const duties = p.mode === 'spring' ? [{ route: weekly.spring }] : [
             ...p.days.map(day => ({ day, route: weekly[keys[day]] })),
             ...p.rules,
-        ];
-        const sections = duties.filter(duty => partial(duty.route));
-        if (!sections.length) return '';
-        if (sections.length === duties.length) return 'Teilstrecke';
-        const days = weekdays.filter((_, i) => sections.some(duty => duty.day === i));
-        return 'Teilstrecke ' + days.map(day => day.slice(0, 2)).join(', ');
+        ].sort((a, b) => a.day - b.day || (a.start || '').localeCompare(b.start || ''));
+
+        return duties.map(({ day, route, every }) => {
+            const weekday = weekdays[day] || 'Springer';
+            const section = companionRouteLabel(route, stations);
+            const rhythm = every > 1 ? 'alle ' + every + ' Wochen' : '';
+            const description = [section || (duties.length > 1 ? 'Ganze Strecke' : ''), rhythm]
+                .filter(Boolean).join(', ');
+            const text = duties.length > 1 ? description : description.charAt(0).toUpperCase() + description.slice(1);
+            return {
+                visible: duties.length > 1 ? weekday.slice(0, 2) + ': ' + text : text,
+                accessible: text ? weekday + ': ' + text : weekday,
+            };
+        });
     }
 
     function personLine(p, columns) {
-        const route = routeSummary(p);
-        const detail =
-            p.mode !== 'custom'
-                ? ''
-                : p.rules.length === 1 && p.rules[0].every > 1
-                  ? 'Alle ' + p.rules[0].every + ' Wochen'
-                  : 'Individuell';
+        const duties = personSchedule(p);
+        const description = duties.map(duty => duty.accessible).join(', ');
+        const lines = duties.filter(duty => duty.visible)
+            .map(duty => `<span class="desc">${esc(duty.visible)}</span>`).join('');
         const strip = p.mode === 'spring' ? '' : `<span class="weekStrip ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}" aria-hidden="true">
             ${columns.map((i) => `<b class="${hasDay(p, i) ? 'on' : ''}">${weekdays[i].slice(0, 2)}</b>`).join('')}
         </span>`;
-        return `<button class="line personLine" data-action="person" data-id="${p.id}" aria-label="${esc(p.name)}, ${schedule(p)}, ${route ? route + ', ' : ''}bearbeiten">
+        return `<button class="line personLine" data-action="person" data-id="${p.id}" aria-label="${esc(p.name)}, ${esc(description)}, bearbeiten">
  <span class="avatar ${p.mode}">${esc((Array.from(p.name)[0] || '').toUpperCase())}</span>
- <span class="flex1"><span class="name">${esc(p.name)}</span>${[detail, route].filter(Boolean).map(text => `<span class="desc">${text}</span>`).join('')}</span>
- ${strip}${icon('edit')}</button>`;
+ <span class="flex1">
+    <span class="flex"><span class="name flex1">${esc(p.name)}</span>${strip}</span>
+    ${lines}
+ </span>
+ ${icon('edit')}</button>`;
     }
 
     function peopleTab() {

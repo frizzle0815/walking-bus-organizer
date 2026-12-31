@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const {readApp} = require('./support');
+const {readApp, loadDashboard} = require('./support');
 
 const source = readApp('static/js/companion-route.js') + '\n' + readApp('static/js/companions.js');
 
@@ -115,15 +115,35 @@ test('Teilstrecken zählen voll, nur Änderungen am Datum erhalten einen Stift',
     }
 });
 
-test('Begleiterübersicht zeigt Teilstrecken zusätzlich zum Rhythmus und nennt abweichende Tage', async () => {
+test('Übersicht nennt Stationen und Rhythmus je Wochentag und bei Springern', async () => {
     const people = [
-        {id: 1, name: 'Anna', monday: true, tuesday: true, weeklyRoutes: {monday: {from: 2}}, customSchedules: []},
+        {id: 1, name: 'Anna', tuesday: true, weeklyRoutes: {tuesday: {from: 2}},
+            customSchedules: [{weekday: 0, interval_weeks: 2}]},
         {id: 2, name: 'Ben', customSchedules: [{weekday: 3, interval_weeks: 2, route: {to: 3}}]},
-        {id: 3, name: 'Chris', is_substitute: true, weeklyRoutes: {spring: {to: 2}}, customSchedules: []},
-        {id: 4, name: 'Dana', monday: true, customSchedules: [{weekday: 2, interval_weeks: 2, route: {}}]},
+        {id: 3, name: 'Chris', is_substitute: true, weeklyRoutes: {spring: {from: 2}}, customSchedules: []},
+        {id: 4, name: 'Dana', monday: true, weeklyRoutes: {monday: {from: 2, to: 3}}, customSchedules: []},
+        {id: 5, name: 'Eva', monday: true, customSchedules: []},
     ];
     const html = await render(twoWeeks(), weekdays, people);
     const descriptions = Array.from(html.matchAll(/<span class="desc">([^<]+)<\/span>/g), m => m[1]);
-    assert.deepEqual(descriptions, ['Teilstrecke Mo', 'Alle 2 Wochen', 'Teilstrecke', 'Alle 2 Wochen', 'Teilstrecke']);
-    assert.match(html, /aria-label="Anna, Montag, Dienstag, Teilstrecke Mo, bearbeiten"/);
+    assert.deepEqual(descriptions, [
+        'Mo: Ganze Strecke, alle 2 Wochen', 'Di: ab Kirche',
+        'Bis A &amp; B &lt;Markt&gt;, alle 2 Wochen', 'Von Kirche bis A &amp; B &lt;Markt&gt;', 'Ab Kirche',
+    ]);
+    assert.match(html, /aria-label="Anna, Montag: Ganze Strecke, alle 2 Wochen, Dienstag: ab Kirche, bearbeiten"/);
+});
+
+test('Startseite sortiert je Strecke alphabetisch, auch bei Vertretungen', () => {
+    const dashboard = loadDashboard();
+    vm.runInContext(readApp('static/js/companion-route.js'), dashboard);
+    const people = [
+        {id: 1, name: 'Ben', route: {from: 1, to: 2}},
+        {id: 2, name: 'Zoe', is_cover: true},
+        {id: 3, name: 'Anna', route: {to: 2}, is_cover: true},
+        {id: 4, name: 'Änne', route: {}},
+    ];
+    const result = dashboard.dashboardCompanions(people, [{id: 1, name: 'Park'}, {id: 2, name: 'Kirche'}]);
+    assert.deepEqual(result.map(row => row.person.id), [4, 2, 3, 1]);
+    assert.deepEqual(result.map(row => row.section), ['', '', 'bis Kirche', 'von Park bis Kirche']);
+    assert.deepEqual(people.map(person => person.id), [1, 2, 3, 4]);
 });

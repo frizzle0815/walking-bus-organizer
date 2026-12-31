@@ -396,6 +396,15 @@ function updateCompanionsDisplay(dailyStatus) {
     displayCompanions(companions, minimum, showAttendance);
 }
 
+const companionNames = new Intl.Collator('de', { sensitivity: 'base', numeric: true });
+
+function dashboardCompanions(companions, stations) {
+    return companions.map(person => ({
+        person, section: companionRouteLabel(person.route, stations),
+    })).sort((a, b) => Number(!!a.section) - Number(!!b.section) ||
+        companionNames.compare(a.person.name, b.person.name) || a.person.id - b.person.id);
+}
+
 function displayCompanions(companions, minCompanions, showAttendance) {
     const companionsDisplay = document.getElementById('companions-display');
     companionsDisplay.classList.add('has-companions');
@@ -411,10 +420,25 @@ function displayCompanions(companions, minCompanions, showAttendance) {
     const companionsList = document.createElement('div');
     companionsList.className = 'companions-list';
 
-    // Add existing companions
-    companions.forEach((companion, index) => {
+    const sorted = dashboardCompanions(companions, window.appState.stations);
+    sorted.forEach(({person: companion, section}, index) => {
         const companionSpan = document.createElement('span');
         companionSpan.className = 'companion-name';
+
+        const name = document.createElement('span');
+        name.textContent = companion.name;
+        if (section) {
+            const route = document.createElement('button');
+            route.type = 'button';
+            route.className = 'companion-route';
+            const text = document.createElement('span');
+            text.textContent = section;
+            route.append('(', text, ')');
+            route.title = section;
+            route.setAttribute('aria-expanded', 'false');
+            route.onclick = () => route.setAttribute('aria-expanded', String(route.getAttribute('aria-expanded') !== 'true'));
+            name.append(' ', route);
+        }
 
         // Ältere Offline-Daten enthalten noch keine tagesgenaue Vertretungsangabe.
         if (companion.is_cover ?? (companion.is_manual || companion.is_substitute)) {
@@ -427,21 +451,10 @@ function displayCompanions(companions, minCompanions, showAttendance) {
             const label = document.createElement('span');
             label.className = 'visually-hidden';
             label.textContent = 'Vertretung für diesen Tag: ';
-            badge.append(arrows, label, companion.name);
+            badge.append(arrows, label, name);
             companionSpan.append(badge);
         } else {
-            companionSpan.textContent = companion.name;
-        }
-
-        if (companion.route) {
-            const route = document.createElement('button');
-            route.type = 'button';
-            route.className = 'companion-route';
-            route.textContent = companionRouteLabel(companion.route, window.appState.stations);
-            route.title = route.textContent;
-            route.setAttribute('aria-expanded', 'false');
-            route.onclick = () => route.setAttribute('aria-expanded', String(route.getAttribute('aria-expanded') !== 'true'));
-            if (route.textContent) companionSpan.append(route);
+            companionSpan.append(name);
         }
 
         if (index < companions.length - 1 || (minCompanions > 0 && companions.length < minCompanions)) {
