@@ -351,7 +351,24 @@
         return p.days.includes(i) || p.rules.some((r) => r.day === i);
     }
 
+    function routeSummary(p) {
+        const weekly = p.raw.weeklyRoutes || {};
+        const partial = route => route?.from != null || route?.to != null;
+        if (p.mode === 'spring') return partial(weekly.spring) ? 'Teilstrecke' : '';
+
+        const duties = [
+            ...p.days.map(day => ({ day, route: weekly[keys[day]] })),
+            ...p.rules,
+        ];
+        const sections = duties.filter(duty => partial(duty.route));
+        if (!sections.length) return '';
+        if (sections.length === duties.length) return 'Teilstrecke';
+        const days = weekdays.filter((_, i) => sections.some(duty => duty.day === i));
+        return 'Teilstrecke ' + days.map(day => day.slice(0, 2)).join(', ');
+    }
+
     function personLine(p, columns) {
+        const route = routeSummary(p);
         const detail =
             p.mode !== 'custom'
                 ? ''
@@ -361,9 +378,9 @@
         const strip = p.mode === 'spring' ? '' : `<span class="weekStrip ${columns.length > 5 ? 'many' : ''}" style="--columns:${columns.length}" aria-hidden="true">
             ${columns.map((i) => `<b class="${hasDay(p, i) ? 'on' : ''}">${weekdays[i].slice(0, 2)}</b>`).join('')}
         </span>`;
-        return `<button class="line personLine" data-action="person" data-id="${p.id}" aria-label="${esc(p.name)}, ${schedule(p)}, bearbeiten">
+        return `<button class="line personLine" data-action="person" data-id="${p.id}" aria-label="${esc(p.name)}, ${schedule(p)}, ${route ? route + ', ' : ''}bearbeiten">
  <span class="avatar ${p.mode}">${esc((Array.from(p.name)[0] || '').toUpperCase())}</span>
- <span class="flex1"><span class="name">${esc(p.name)}</span>${detail ? `<span class="desc">${detail}</span>` : ''}</span>
+ <span class="flex1"><span class="name">${esc(p.name)}</span>${[detail, route].filter(Boolean).map(text => `<span class="desc">${text}</span>`).join('')}</span>
  ${strip}${icon('edit')}</button>`;
     }
 

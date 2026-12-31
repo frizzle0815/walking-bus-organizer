@@ -114,3 +114,16 @@ test('Teilstrecken zählen voll, nur Änderungen am Datum erhalten einen Stift',
         assert.doesNotMatch(cell, /missing|Vertretung/);
     }
 });
+
+test('Begleiterübersicht zeigt Teilstrecken zusätzlich zum Rhythmus und nennt abweichende Tage', async () => {
+    const people = [
+        {id: 1, name: 'Anna', monday: true, tuesday: true, weeklyRoutes: {monday: {from: 2}}, customSchedules: []},
+        {id: 2, name: 'Ben', customSchedules: [{weekday: 3, interval_weeks: 2, route: {to: 3}}]},
+        {id: 3, name: 'Chris', is_substitute: true, weeklyRoutes: {spring: {to: 2}}, customSchedules: []},
+        {id: 4, name: 'Dana', monday: true, customSchedules: [{weekday: 2, interval_weeks: 2, route: {}}]},
+    ];
+    const html = await render(twoWeeks(), weekdays, people);
+    const descriptions = Array.from(html.matchAll(/<span class="desc">([^<]+)<\/span>/g), m => m[1]);
+    assert.deepEqual(descriptions, ['Teilstrecke Mo', 'Alle 2 Wochen', 'Teilstrecke', 'Alle 2 Wochen', 'Teilstrecke']);
+    assert.match(html, /aria-label="Anna, Montag, Dienstag, Teilstrecke Mo, bearbeiten"/);
+});
