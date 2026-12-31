@@ -211,12 +211,22 @@
         if (stations.length < 2) return;
         const editor = document.createElement('details');
         editor.className = 'routeEditor';
-        editor.innerHTML = `<summary><span>${label}</span><strong></strong></summary>
-            <div class="pair"><label class="field">Von<select>
+        editor.innerHTML = `<summary><span>${label}</span><strong></strong></summary>`;
+        const summary = editor.querySelector('strong');
+        summary.textContent = routeLabel(route) || 'Gesamte Strecke';
+        routeFields(editor, route, value => {
+            summary.textContent = routeLabel(value) || 'Gesamte Strecke';
+            onChange(value);
+        });
+        holder.append(editor);
+    }
+
+    function routeFields(editor, route, onChange) {
+        editor.insertAdjacentHTML('beforeend', `<div class="pair"><label class="field">Von<select>
             ${stations.map((s, i) => option(i ? s.id : '', esc(s.name), route?.from ?? '')).join('')}
             </select></label><label class="field">Bis<select>
             ${stations.slice(1).map(s => option(s.id, esc(s.name), route?.to)).join('')}
-            ${option('', 'Schule', route?.to ?? '')}</select></label></div>`;
+            ${option('', 'Schule', route?.to ?? '')}</select></label></div>`);
         const [from, to] = editor.querySelectorAll('select');
         const update = () => {
             for (const opt of to.options) opt.disabled = opt.index < from.selectedIndex;
@@ -224,12 +234,10 @@
             const value = {};
             if (from.value) value.from = Number(from.value);
             if (to.value) value.to = Number(to.value);
-            editor.querySelector('strong').textContent = routeLabel(value) || 'Gesamte Strecke';
             return value;
         };
         editor.onchange = () => onChange(update());
         update();
-        holder.append(editor);
     }
 
     function service(day) {
@@ -518,15 +526,27 @@
         const routes = new Map(people.map(p => [p.id, chosen.has(p.id)
             ? previousRoutes[p.id] || {}
             : plannedRoutes[p.id] || p.raw.weeklyRoutes?.spring || {}]));
-        const rows = people.map((person) => {
-            const tag = planned.has(person.id)
-                ? `<span class="regularTag">${icon('calendar')}Begleitet normalerweise</span>`
-                : '';
-            return `<div class="dutyRow"><label class="checkrow">
-                <span class="flex1 name">${esc(person.name)}</span>${tag}
-                <input id="check${person.id}" type="checkbox" value="${person.id}">
-            </label><div id="route${person.id}"></div></div>`;
-        });
+        const rows = people.map(({ id, name }) => `
+            <div class="dutyRow">
+                <div class="checkrow">
+                    <label class="flex1 name" for="check${id}">${esc(name)}</label>
+                    <button type="button" class="dutyRoute" id="toggleRoute${id}"
+                        aria-controls="route${id}" aria-expanded="false" hidden><span></span></button>
+                    <input id="check${id}" type="checkbox" value="${id}">
+                </div>
+                <div id="route${id}" class="dutyFields" hidden></div>
+            </div>`);
+        function setOpen(id, open) {
+            const holder = $('#route' + id);
+            $('#toggleRoute' + id).setAttribute('aria-expanded', String(open));
+            holder.hidden = !open;
+            if (open && !holder.childElementCount) {
+                routeFields(holder, routes.get(id), value => {
+                    routes.set(id, value);
+                    fill();
+                });
+            }
+        }
         const fill = () => {
             const delta = minimum - chosen.size;
             $('#status').className = 'status flex ' + (delta <= 0 ? 'good' : '');
@@ -543,20 +563,26 @@
                       : 'Kein Minimum');
             for (const p of people) {
                 $('#check' + p.id).checked = chosen.has(p.id);
-                const holder = $('#route' + p.id);
-                holder.hidden = !chosen.has(p.id);
-                if (!holder.hidden && !holder.childElementCount) {
-                    routeEditor(holder, 'Begleitstrecke', routes.get(p.id), value => {
-                        routes.set(p.id, value);
-                        fill();
-                    });
+                const toggle = $('#toggleRoute' + p.id);
+                toggle.hidden = !chosen.has(p.id) || stations.length < 2;
+                if (toggle.hidden) {
+                    setOpen(p.id, false);
+                    continue;
                 }
+                const text = routeLabel(routes.get(p.id)) || 'Ganze Strecke';
+                toggle.firstElementChild.textContent = text;
+                toggle.title = text;
+                toggle.setAttribute('aria-label', 'Begleitstrecke für ' + p.name + ': ' + text);
             }
             $('#restore').disabled =
                 chosen.size === planned.size && [...planned].every((id) =>
                     chosen.has(id) && sameRoute(routes.get(id), plannedRoutes[id]));
         };
         $('#dutyPeople').innerHTML = rows.join('') || '<p>Lege zuerst einen Begleiter an.</p>';
+        for (const { id } of people) {
+            const toggle = $('#toggleRoute' + id);
+            toggle.onclick = () => setOpen(id, toggle.getAttribute('aria-expanded') !== 'true');
+        }
         $('#saveDuty').onclick = () => {
             const restored = manual && $('#restore').disabled;
             save(
@@ -578,6 +604,7 @@
             for (const p of people) {
                 if (planned.has(p.id)) chosen.add(p.id);
                 routes.set(p.id, plannedRoutes[p.id] || p.raw.weeklyRoutes?.spring || {});
+                setOpen(p.id, false);
                 $('#route' + p.id).replaceChildren();
             }
             fill();

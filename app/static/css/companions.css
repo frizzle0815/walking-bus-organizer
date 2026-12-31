@@ -542,9 +542,12 @@ html:has(#companions dialog[open]) {
     background: var(--mint);
 }
 #companions .checkrow {
-    cursor: pointer;
-    padding: 8px 3px;
+    padding: 0 3px;
     min-height: 44px;
+}
+#companions .checkrow label {
+    cursor: pointer;
+    padding-block: 12px;
 }
 #companions input[type='checkbox'] {
     width: 22px;
@@ -558,17 +561,27 @@ html:has(#companions dialog[open]) {
     margin-top: 10px;
     font-size: 0.88rem;
 }
-#companions .regularTag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 7px;
-    border-radius: 6px;
+#companions .dutyRoute {
+    max-width: 52%;
+    padding: 0 4px;
     color: var(--muted);
+    font-size: .81rem;
+    text-align: right;
+}
+#companions .dutyRoute[aria-expanded="false"] span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#companions .dutyRoute[aria-expanded="true"] {
+    color: var(--blue);
+    overflow-wrap: anywhere;
+}
+#companions .dutyFields {
     background: var(--grey);
-    font-size: 0.75rem;
-    font-weight: 600;
-    max-width: 56%;
+    border-radius: 9px;
+    padding: 9px;
+    margin: 0 3px 8px;
 }
 #companions #dutyFooter {
     display: grid;
@@ -775,6 +788,7 @@ html:has(#companions dialog[open]) {
 #companions .routeEditor summary::-webkit-details-marker {
     display: none;
 }
+#companions .dutyRoute::after,
 #companions .routeEditor summary::after {
     content: '';
     width: 7px;
@@ -785,6 +799,7 @@ html:has(#companions dialog[open]) {
     flex: none;
     margin: -3px 2px 0;
 }
+#companions .dutyRoute[aria-expanded="true"]::after,
 #companions .routeEditor[open] summary::after {
     transform: rotate(225deg);
     margin-top: 3px;
@@ -798,9 +813,6 @@ html:has(#companions dialog[open]) {
 }
 #companions .routeEditor .pair {
     padding-bottom: 10px;
-}
-#companions .dutyRow .routeEditor {
-    margin: 0 3px 8px;
 }
 #companions .routeTag {
     display: -webkit-box;
