@@ -1,12 +1,16 @@
 {% extends "registration/base.html" %}
 {% block title %}Walking Bus · Gemeinsam zur Schule{% endblock %}
 {% block head %}
+{% if school_configured %}
 <script defer src="{{ url_for('static', filename='js/registration-landing.js') }}"></script>
+{% endif %}
 {% endblock %}
 {% block content %}
+{% if school_configured %}
 <section class="wb-hero">
     <div class="wb-hero-copy">
-        <div class="wb-school-label"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i> {{ school_name }}</div>
+        <div class="wb-school-label"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i> <span data-school-name>{{ school_name }}</span></div>
+        {% if school_address %}<p class="wb-school-address mb-2" data-school-address>{{ school_address }}</p>{% endif %}
         <h1>Gemeinsam gehen.<br><span>Gemeinsam ankommen.</span></h1>
         <p>Mit dem Walking Bus gehen Kinder in einer festen Gruppe und begleitet von Erwachsenen zu Fuß zur Schule. Melde dein Interesse an – auch wenn es bei euch noch keine passende Route gibt.</p>
         <div class="wb-actions">
@@ -39,7 +43,7 @@
         </div>
         <aside class="wb-route-panel" aria-label="Routen und Interessensgebiete">
             <h3>Routen zur Schule</h3>
-            <div class="wb-school-key"><span class="wb-school-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span><div><strong>{{ school_name }}</strong><small>Gemeinsames Ziel</small></div></div>
+            <div class="wb-school-key"><span class="wb-school-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span><div><strong data-school-name>{{ school_name }}</strong><small data-school-address>{{ school_address or "Gemeinsames Ziel" }}</small></div></div>
             <div id="public-routes" class="wb-route-list" aria-live="polite"></div>
             {% if interest_areas_enabled %}
             <div class="wb-area-key"><span class="wb-area-swatch"></span><div><strong>Weiteres Interesse</strong><small>Grobe Gebiete mit mehreren Meldungen; keine einzelnen Standorte.</small></div></div>
@@ -65,4 +69,7 @@
     <div><h2>Seid ihr dabei?</h2><p>Meldet euch unverbindlich an. Wir freuen uns auf euch!</p></div>
     <a class="btn wb-btn-primary btn-lg" href="{{ url_for('registration.register_form') }}">Jetzt Interesse anmelden <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
 </section>
+{% else %}
+<section class="wb-info-page wb-admin-card"><h1 data-school-name>{{ school_name }}</h1><p>Der Walking Bus wird noch eingerichtet. Die Anmeldung ist bald verfügbar.</p></section>
+{% endif %}
 {% endblock %}

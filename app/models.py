@@ -268,6 +268,15 @@ class PushNotificationLog(db.Model):
     subscription = db.relationship('PushSubscription', backref='notification_logs')
 
 
+class RegistrationSchoolProfile(db.Model):
+    """Ein Schulprofil pro Registrierungs-Installation."""
+    __tablename__ = 'registration_school_profile'
+    __table_args__ = (db.CheckConstraint('id = 1', name='ck_registration_school_singleton'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    settings = db.Column(db.JSON, nullable=False)
+
+
 class WalkingBusRoute(db.Model):
     """Walking Bus Routen für die Registrierungs-App"""
     __tablename__ = 'walking_bus_routes'

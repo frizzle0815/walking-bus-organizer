@@ -11,12 +11,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import HTTPException
 
 from app.logging_utils import log_failure
-from app.models import db, Prospect, WalkingBusRoute
+from app.models import db, Prospect, WalkingBusRoute, RegistrationSchoolProfile
 from .auth import csrf_token, is_admin, login_admin, logout_admin, require_admin
 from .services.geocoding_service import GeocodingService, GeocodingUnavailable
+from .services.school_profile import school_profile, environment_defaults, public_school, valid_position
 
 bp = Blueprint('registration', __name__)
-SCHOOL_CLASSES = [f'{year}{letter}' for year in range(1, 5) for letter in 'abc'] + ['offen']
 ACCOMPANIMENT_TYPES = ('companion', 'substitute', 'undecided')
 STATUSES = ('active', 'contacted', 'enrolled', 'declined')
 COLOR = re.compile(r'^#[0-9a-fA-F]{6}$')
@@ -81,24 +81,8 @@ def route_id(value, allow_inactive=False):
     return route.id
 
 
-def school_coordinates():
-    try:
-        lat, lon = map(float, os.getenv('SCHOOL_COORDINATES', '52.5200,13.4050').split(','))
-        if -90 <= lat <= 90 and -180 <= lon <= 180:
-            return [lat, lon]
-    except (ValueError, TypeError):
-        pass
-    return [52.5200, 13.4050]
-
-
 def show_interest_areas():
     return os.getenv('REGISTRATION_PUBLIC_INTEREST_AREAS', 'false').lower() == 'true'
-
-
-def valid_position(lat, lon):
-    return (isinstance(lat, (int, float)) and not isinstance(lat, bool)
-            and isinstance(lon, (int, float)) and not isinstance(lon, bool)
-            and -90 <= lat <= 90 and -180 <= lon <= 180)
 
 
 def public_route(route):
@@ -117,7 +101,7 @@ def active_routes():
 
 
 def geocode(address):
-    lat, lon, error = GeocodingService().geocode_address(address)
+    lat, lon, error = GeocodingService(school_profile()).geocode_address(address)
     if not valid_position(lat, lon):
         raise ValidationError(error or 'Adresse nicht gefunden. Bitte Straße, Hausnummer, PLZ und Ort prüfen.', 'address',
                               manual_location_allowed=not (error or '').startswith('Die Adresse liegt außerhalb'))
@@ -141,9 +125,15 @@ def error_response(error, action):
 
 @bp.app_context_processor
 def template_context():
-    return {'school_name': os.getenv('SCHOOL_NAME', '').strip() or 'unsere Schule',
-            'contact_email': os.getenv('CONTACT_EMAIL', ''),
-            'interest_areas_enabled': show_interest_areas()}
+    try:
+        profile = school_profile()
+    except SQLAlchemyError as error:
+        log_failure(current_app.logger, 'Schulprofil konnte nicht geladen werden', error)
+        db.session.rollback()
+        # Keine falsche Schule oder Position anzeigen, wenn die Datenbank fehlt.
+        profile = environment_defaults()
+        profile['school_coordinates'] = None
+    return {**profile, **public_school(profile), 'interest_areas_enabled': show_interest_areas()}
 
 
 @bp.route('/')
@@ -154,39 +144,36 @@ def index():
 @bp.route('/register')
 def register_form():
     try:
+        profile = school_profile()
         routes = [public_route(route) for route in active_routes()]
         try:
             selected = int(request.args.get('route', ''))
         except ValueError:
             selected = None
-        return render_template('registration/index.html', school_classes=SCHOOL_CLASSES,
+        return render_template('registration/index.html', school_classes=profile['school_classes'],
                                walking_bus_routes=routes, selected_route=selected, routes_unavailable=False)
     except SQLAlchemyError as error:
         log_failure(current_app.logger, 'Routen für Anmeldung nicht verfügbar', error)
-        return render_template('registration/index.html', school_classes=SCHOOL_CLASSES,
-                               walking_bus_routes=[], selected_route=None, routes_unavailable=True)
+        db.session.rollback()
+        return render_template('registration/index.html', school_classes=[], walking_bus_routes=[],
+                               selected_route=None, routes_unavailable=True)
 
 
 @bp.route('/routes')
 @bp.route('/admin')
 def routes_admin():
-    # Die Seite enthält keine privaten Daten – alle Verwaltungs-APIs benötigen Admin-Session.
+    # Schulprofil und weitere Verwaltungsdaten werden nur über geschützte APIs geladen.
     return render_template('registration/routes.html')
 
 
 @bp.route('/impressum')
 def impressum():
-    return render_template('registration/impressum.html', **{
-        key.lower(): os.getenv(key, '') for key in
-        ('CONTACT_NAME', 'CONTACT_ADDRESS', 'CONTACT_PHONE', 'CONTACT_EMAIL',
-         'SCHOOL_NAME', 'SCHOOL_ADDRESS', 'SCHOOL_PRINCIPAL')})
+    return render_template('registration/impressum.html')
 
 
 @bp.route('/datenschutz')
 def datenschutz():
     return render_template('registration/datenschutz.html',
-                           contact_name=os.getenv('CONTACT_NAME', ''),
-                           contact_address=os.getenv('CONTACT_ADDRESS', ''),
                            current_date=datetime.now().strftime('%d.%m.%Y'))
 
 
@@ -257,7 +244,10 @@ def register_prospect():
             raise ValidationError('Bitte bestätige die Datenschutzhinweise und die Kontaktaufnahme.', 'privacy_acknowledged')
         first_name = text_field(data, 'child_first_name', 'Vorname', 100, True)
         last_name = text_field(data, 'child_last_name', 'Nachname', 100, True)
-        school_class = choice(data, 'school_class', SCHOOL_CLASSES, 'Schulklasse')
+        profile = school_profile()
+        if not public_school(profile)['school_configured']:
+            return jsonify(error='Die Schule wird noch eingerichtet. Bitte versuche es später erneut.'), 503
+        school_class = choice(data, 'school_class', profile['school_classes'], 'Schulklasse')
         phone = phone_field(data, 'phone', 'Telefonnummer', True)
         secondary = phone_field(data, 'phone_secondary', 'zweite Telefonnummer')
         email = text_field(data, 'email', 'E-Mail-Adresse', 100)
@@ -334,7 +324,7 @@ def update_prospect(prospect_id):
         for key, label, required in (('phone', 'Telefonnummer', True), ('phone_secondary', 'zweite Telefonnummer', False)):
             if key in data:
                 setattr(prospect, key, phone_field(data, key, label, required) or None)
-        for key, values, label in (('school_class', SCHOOL_CLASSES, 'Schulklasse'),
+        for key, values, label in (('school_class', [*school_profile()['school_classes'], prospect.school_class], 'Schulklasse'),
                                    ('accompaniment_type', ACCOMPANIMENT_TYPES, 'Begleitung'),
                                    ('status', STATUSES, 'Status')):
             if key in data:
@@ -480,5 +470,66 @@ def delete_route(route_id):
 
 @bp.get('/api/config')
 def get_config():
-    return jsonify(school_coordinates=school_coordinates(), school_name=os.getenv('SCHOOL_NAME', '').strip() or 'Schule',
-                   school_classes=SCHOOL_CLASSES, interest_areas_enabled=show_interest_areas())
+    try:
+        return jsonify(**public_school(school_profile()), interest_areas_enabled=show_interest_areas())
+    except Exception as error:
+        return error_response(error, 'Schulprofil konnte nicht geladen werden')
+
+
+@bp.get('/api/admin/school')
+@require_admin
+def get_school_profile():
+    try:
+        return jsonify(school_profile())
+    except Exception as error:
+        return error_response(error, 'Schulprofil konnte nicht geladen werden')
+
+
+@bp.put('/api/admin/school')
+@require_admin
+def save_school_profile():
+    try:
+        data = data_json()
+        profile = school_profile()
+        for key, label, limit, required in (
+            ('school_name', 'Schulname', 150, True),
+            ('school_address', 'Schulanschrift', 250, True),
+            ('school_principal', 'Schulleitung', 150, False),
+            ('contact_name', 'Verantwortliche Stelle', 150, False),
+            ('contact_address', 'Kontaktanschrift', 250, False),
+            ('contact_phone', 'Kontakttelefon', 60, False),
+            ('contact_email', 'Kontakt-E-Mail', 150, False),
+        ):
+            profile[key] = text_field(data, key, label, limit, required, profile[key])
+        if profile['contact_email'] and not EMAIL.fullmatch(profile['contact_email']):
+            raise ValidationError('Bitte eine gültige Kontakt-E-Mail eingeben.', 'contact_email')
+        coords = data.get('school_coordinates', profile['school_coordinates'])
+        if not isinstance(coords, list) or len(coords) != 2 or not valid_position(*coords):
+            raise ValidationError('Bitte einen gültigen Schulstandort auswählen.', 'school_coordinates')
+        radius = data.get('school_radius', profile['school_radius'])
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not 0 < radius <= 200:
+            raise ValidationError('Der Einzugsradius muss größer als 0 und höchstens 200 km sein.', 'school_radius')
+        raw_classes = data.get('school_classes', profile['school_classes'])
+        if not isinstance(raw_classes, list) or len(raw_classes) > 61:
+            raise ValidationError('Bitte bis zu 60 Klassen angeben.', 'school_classes')
+        classes, seen = [], set()
+        for value in raw_classes:
+            if not isinstance(value, str) or not re.fullmatch(r'[\w /.-]{1,5}', value.strip()):
+                raise ValidationError('Klassenbezeichnungen dürfen höchstens fünf Zeichen enthalten.', 'school_classes')
+            value = value.strip()
+            canonical = value.casefold()
+            if canonical == 'offen' or canonical in seen:
+                continue
+            seen.add(canonical)
+            classes.append(value)
+        profile.update(school_coordinates=coords, school_radius=radius, school_classes=[*classes, 'offen'])
+        stored = db.session.get(RegistrationSchoolProfile, 1)
+        if stored is None:
+            stored = RegistrationSchoolProfile(id=1, settings=profile)
+            db.session.add(stored)
+        else:
+            stored.settings = profile
+        db.session.commit()
+        return jsonify(message='Schulprofil gespeichert.', profile=profile, config=public_school(profile))
+    except Exception as error:
+        return error_response(error, 'Schulprofil konnte nicht gespeichert werden')

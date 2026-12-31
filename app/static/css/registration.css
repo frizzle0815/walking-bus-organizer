@@ -713,6 +713,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .wb-admin-tabs{
     display:flex;
+    flex-wrap:wrap;
     gap:8px;
     margin-bottom:18px;
 }
@@ -1207,3 +1208,5 @@ button.wb-admin-item:hover,button.wb-admin-item.selected{
         padding:18px;
     }
 }
+
+.wb-hero-copy .wb-school-address{font-size:.92rem;color:var(--wb-muted);margin-top:.15rem;}

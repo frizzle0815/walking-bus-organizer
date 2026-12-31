@@ -77,14 +77,15 @@
     }
     function mapController(id, config, tileButton) {
         const el = document.getElementById(id);
-        const coords = config.school_coordinates;
-        const map = L.map(el, {scrollWheelZoom: false, maxZoom: 19, minZoom: 6}).setView(coords, 14);
-        const school = schoolMarker(coords, config.school_name).addTo(map);
+        const fallback = [51.1, 10.4];
+        let coords = Array.isArray(config.school_coordinates) && position(...config.school_coordinates) ? config.school_coordinates : null;
+        const map = L.map(el, {scrollWheelZoom: false, maxZoom: 19, minZoom: 6}).setView(coords || fallback, coords ? 14 : 6);
+        let school = coords ? schoolMarker(coords, config.school_name).addTo(map) : null;
         const lines = L.layerGroup().addTo(map);
         const areas = L.layerGroup().addTo(map);
         const locations = L.layerGroup().addTo(map);
         const drafts = L.layerGroup().addTo(map);
-        let bounds = L.latLngBounds([coords, coords]);
+        let bounds = L.latLngBounds(coords ? [coords, coords] : []);
         let tiles = null;
         tileButton?.addEventListener('click', () => {
             if (tiles) {
@@ -99,9 +100,15 @@
             tiles.addTo(map);
             tileButton.textContent = 'Straßenkarte ausblenden';
         });
+        function setSchool(newCoords, name) {
+            if (school) map.removeLayer(school);
+            coords = Array.isArray(newCoords) && position(...newCoords) ? newCoords : null;
+            school = coords ? schoolMarker(coords, name).addTo(map) : null;
+            bounds = L.latLngBounds(coords ? [coords, coords] : []);
+        }
         function setRoutes(routes, onClick) {
             lines.clearLayers();
-            bounds = L.latLngBounds([coords, coords]);
+            bounds = L.latLngBounds(coords ? [coords, coords] : []);
             const byId = new Map();
             for (const route of routes) {
                 const coords = points(route);
@@ -130,14 +137,14 @@
             }
         }
         function reset() {
-            if (!bounds.isValid() || bounds.getSouthWest().equals(bounds.getNorthEast())) map.setView(coords, 14);
+            if (!bounds.isValid() || bounds.getSouthWest().equals(bounds.getNorthEast())) map.setView(coords || fallback, coords ? 14 : 6);
             else map.fitBounds(bounds, {padding: [35, 35], maxZoom: 15});
         }
         function focusRoute(route) {
             const routePoints = points(route);
             if (routePoints.length >= 2) map.fitBounds(L.latLngBounds(routePoints), {padding: [35, 35], maxZoom: 16});
         }
-        return {map, school, lines, areas, locations, drafts, setRoutes, setAreas, reset, focusRoute, coords};
+        return {map, lines, areas, locations, drafts, setSchool, setRoutes, setAreas, reset, focusRoute, get school() { return school; }, get coords() { return coords; }};
     }
     window.WBRegistration = {api, setCsrf, node, icon, showError, color, position, points, routeSwatch, popup, mapController};
 })();

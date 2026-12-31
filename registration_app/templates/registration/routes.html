@@ -26,6 +26,7 @@
     <div class="wb-admin-tabs" role="group" aria-label="Verwaltungsansicht">
         <button class="btn wb-btn-outline active" type="button" id="tab-prospects" aria-pressed="true"><i class="bi bi-people" aria-hidden="true"></i> Interessenten</button>
         <button class="btn wb-btn-outline" type="button" id="tab-routes" aria-pressed="false"><i class="bi bi-signpost-split" aria-hidden="true"></i> Routen</button>
+        <button class="btn wb-btn-outline" type="button" id="tab-school" aria-pressed="false"><i class="bi bi-mortarboard" aria-hidden="true"></i> Schule</button>
     </div>
     <section id="panel-prospects" class="wb-admin-layout" aria-label="Interessenten verwalten">
         <div class="wb-admin-card">
@@ -85,6 +86,39 @@
                 <p class="wb-editor-hint"><strong id="waypoint-count">0</strong> Wegpunkte · Klick setzt den nächsten Punkt</p>
                 <div class="wb-admin-actions"><button id="undo-point" class="btn wb-btn-outline" type="button"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Zurück</button><button id="clear-points" class="btn wb-btn-outline" type="button">Leeren</button><button id="finish-school" class="btn wb-btn-outline" type="button">Zur Schule führen</button></div>
             </div>
+        </div>
+    </section>
+
+    <section id="panel-school" class="wb-admin-layout" hidden aria-label="Schulprofil verwalten">
+        <div class="wb-admin-card">
+            <h2>Schulprofil</h2>
+            <p class="text-muted">Diese Angaben bestimmen die Startseite und die Zuordnung neuer Anmeldungen.</p>
+            <form id="school-edit">
+                <div class="wb-form-grid">
+                    <div class="wb-span"><label for="school-name">Name der Schule</label><input id="school-name" name="school_name" class="form-control" required maxlength="150"></div>
+                    <div class="wb-span"><label for="school-address">Schulanschrift</label><input id="school-address" name="school_address" class="form-control" required maxlength="250" placeholder="Straße, Hausnummer, PLZ, Ort"></div>
+                    <div class="wb-span"><label for="school-principal">Schulleitung <span>optional</span></label><input id="school-principal" name="school_principal" class="form-control" maxlength="150"></div>
+                    <div><label for="school-lat">Breitengrad</label><input id="school-lat" name="latitude" type="number" step="any" min="-90" max="90" class="form-control" required></div>
+                    <div><label for="school-lon">Längengrad</label><input id="school-lon" name="longitude" type="number" step="any" min="-180" max="180" class="form-control" required></div>
+                    <div class="wb-span"><label for="school-radius">Einzugsradius (km)</label><input id="school-radius" name="school_radius" type="number" min="0.1" max="200" step="any" class="form-control" required><p class="wb-editor-hint">Grenze für die automatische Adresszuordnung, keine Vorgabe für die Länge der Schulwege.</p></div>
+                    <div class="wb-span"><label for="school-classes">Klassenbezeichnungen</label><textarea id="school-classes" name="school_classes" class="form-control" rows="3" placeholder="1a, 1b, 2a, 2b"></textarea><p class="wb-editor-hint">Durch Kommas oder Zeilenumbrüche trennen, jeweils maximal fünf Zeichen. „Noch nicht bekannt“ ist immer verfügbar.</p></div>
+                </div>
+                <hr><h2>Kontakt und Verantwortliche</h2>
+                <p class="wb-editor-hint">Diese Kontaktdaten werden im Impressum bzw. in den Datenschutzhinweisen angezeigt. Bitte nur hierfür bestimmte Angaben eintragen.</p>
+                <div class="wb-form-grid">
+                    <div class="wb-span"><label for="school-contact-name">Verantwortliche Stelle</label><input id="school-contact-name" name="contact_name" class="form-control" maxlength="150"></div>
+                    <div class="wb-span"><label for="school-contact-address">Kontaktanschrift</label><input id="school-contact-address" name="contact_address" class="form-control" maxlength="250"></div>
+                    <div><label for="school-contact-phone">Telefon</label><input id="school-contact-phone" name="contact_phone" class="form-control" type="tel" maxlength="60"></div>
+                    <div><label for="school-contact-email">E-Mail</label><input id="school-contact-email" name="contact_email" class="form-control" type="email" maxlength="150"></div>
+                </div>
+                <div class="wb-admin-actions"><button type="submit" class="btn wb-btn-primary"><i class="bi bi-check-lg" aria-hidden="true"></i> Schulprofil speichern</button></div>
+                <p class="wb-editor-hint">Vorhandene Anmeldungen und Routen bleiben beim Speichern unverändert.</p>
+            </form>
+        </div>
+        <div class="wb-admin-card">
+            <div class="wb-admin-toolbar"><h2>Schulstandort</h2><button class="wb-text-button" id="school-tiles" type="button">Straßenkarte laden</button></div>
+            <div id="school-map" class="wb-map wb-admin-map" tabindex="0" aria-label="Karte zum Auswählen des Schulstandortes"></div>
+            <p class="wb-editor-hint">Klicke auf die Karte oder trage die Koordinaten links ein. Der Standort wird erst beim Speichern übernommen.</p>
         </div>
     </section>
 </div>

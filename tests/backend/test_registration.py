@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from app.models import db, Prospect, WalkingBusRoute
+from app.models import db, Prospect, WalkingBusRoute, RegistrationSchoolProfile
 from registration_app import create_app
 from registration_app.services.geocoding_service import GeocodingService, GeocodingUnavailable
 
@@ -36,6 +36,9 @@ class RegistrationTest(unittest.TestCase):
             'REGISTRATION_COOKIE_SECURE': 'false',
             'REGISTRATION_PUBLIC_INTEREST_AREAS': 'false',
             'SCHOOL_COORDINATES': '52.52,13.405',
+            'SCHOOL_NAME': 'Testschule',
+            'SCHOOL_ADDRESS': 'Musterstraße 1, Musterstadt',
+            'CONTACT_EMAIL': 'startwert@example.invalid',
         })
         env.start()
         self.addCleanup(env.stop)
@@ -216,3 +219,61 @@ class RegistrationTest(unittest.TestCase):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200, url)
             response.close()
+
+    def test_editable_school_profile_and_legacy_data(self):
+        self.assertEqual(self.register(school_class='1a').status_code, 201)
+        p = Prospect.query.one()
+        self.assertEqual(self.client.get('/api/admin/school').status_code, 403)
+        self.assertEqual(self.client.put('/api/admin/school', json={}).status_code, 403)
+        headers = self.login()
+        defaults = self.client.get('/api/admin/school').json
+        self.assertEqual(defaults['school_name'], 'Testschule')
+        self.assertEqual(defaults['contact_email'], 'startwert@example.invalid')
+        payload = {'school_name':'Neue Beispielschule', 'school_address':'Neuer Schulweg 7',
+                   'school_coordinates':[50.65,6.78], 'school_radius':8, 'school_classes':['1d','2d','1D','offen'],
+                   'contact_email':'', 'contact_name':'Testorganisation'}
+        self.assertEqual(self.client.put('/api/admin/school', json=payload).status_code, 403)
+        for key,value in [('school_coordinates',[91,6.78]),('school_radius',0),('school_classes',['viel zu lang']),('school_name','')]:
+            with self.subTest(key=key):
+                self.assertEqual(self.client.put('/api/admin/school', headers=headers, json=payload | {key:value}).status_code, 400)
+        response = self.client.put('/api/admin/school', headers=headers, json=payload)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(RegistrationSchoolProfile.query.count(), 1)
+        self.assertEqual(self.client.get('/api/admin/school').json['contact_email'], '')
+        self.assertEqual(self.client.get('/api/config').json['school_classes'], ['1d','2d','offen'])
+        self.assertNotIn('contact_name', self.client.get('/api/config').json)
+        self.assertIn('Neue Beispielschule', self.client.get('/').text)
+        self.assertIn('Neuer Schulweg 7', self.client.get('/').text)
+        self.assertIn('Testorganisation', self.client.get('/impressum').text)
+        self.assertIn('Testorganisation', self.client.get('/datenschutz').text)
+        self.assertNotIn('startwert@example.invalid', self.client.get('/impressum').text)
+        self.assertIn('value="1d"', self.client.get('/register').text)
+        self.assertNotIn('value="1a"', self.client.get('/register').text)
+        self.assertEqual(self.client.put(f'/api/prospects/{p.id}', headers=headers, json={'school_class':'1a','status':'contacted'}).status_code, 200)
+        self.assertEqual(self.register(school_class='1a').status_code, 400)
+        with patch.object(GeocodingService, 'geocode_address', autospec=True, return_value=(50.651,6.78,None)) as geocoder:
+            self.assertEqual(self.client.post('/api/register', json=self.payload(school_class='1d')).status_code, 201)
+            instance = geocoder.call_args.args[0]
+            self.assertEqual((instance.school_lat,instance.school_lon,instance.max_radius_km), (50.65,6.78,8))
+        self.assertEqual(Prospect.query.count(), 2)
+        self.assertEqual(WalkingBusRoute.query.count(), 1)
+        with patch.dict(os.environ, {'SCHOOL_NAME':'Anderer Startwert', 'CONTACT_EMAIL':'old@example.invalid'}):
+            self.assertEqual(self.client.get('/api/config').json['school_name'], 'Neue Beispielschule')
+            self.assertEqual(self.client.get('/api/admin/school').json['contact_email'], '')
+
+    def test_fresh_installation_without_coordinates(self):
+        with patch.dict(os.environ, {'SCHOOL_COORDINATES':'', 'SCHOOL_NAME':'', 'SCHOOL_ADDRESS':''}):
+            config = self.client.get('/api/config').json
+            self.assertFalse(config['school_configured'])
+            self.assertIsNone(config['school_coordinates'])
+            self.assertNotIn('id="public-map"', self.client.get('/').text)
+            self.assertNotIn('id="registration-form"', self.client.get('/register').text)
+            self.assertEqual(self.register().status_code, 503)
+            self.assertEqual(self.client.get('/admin').status_code, 200)
+            headers = self.login()
+            response = self.client.put('/api/admin/school', headers=headers, json={
+                'school_name':'Neue Schule','school_address':'Musterweg 1','school_coordinates':[50.65,6.78]})
+            self.assertEqual(response.status_code, 200, response.json)
+            self.assertTrue(self.client.get('/api/config').json['school_configured'])
+            self.assertIn('id="public-map"', self.client.get('/').text)
+            self.assertIn('id="registration-form"', self.client.get('/register').text)

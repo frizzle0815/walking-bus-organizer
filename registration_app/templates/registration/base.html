@@ -24,7 +24,7 @@
         </a>
         <nav aria-label="Hauptnavigation">
             <a class="nav-overview{% if request.endpoint == 'registration.index' %} current{% endif %}" href="{{ url_for('registration.index') }}">Übersicht</a>
-            <a class="btn wb-btn-primary wb-nav-cta" href="{{ url_for('registration.register_form') }}">Interesse anmelden <i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
+            {% if school_configured %}<a class="btn wb-btn-primary wb-nav-cta" href="{{ url_for('registration.register_form') }}">Interesse anmelden <i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>{% endif %}
         </nav>
     </div>
 </header>
@@ -35,7 +35,7 @@
     <div class="wb-container wb-footer-inner">
         <a class="wb-brand" href="{{ url_for('registration.index') }}">
             <img src="{{ url_for('static', filename='icons/walkbus-192.png') }}" alt="" width="38" height="38">
-            <span>Walking Bus<span class="wb-brand-sub">{{ school_name }}</span></span>
+            <span>Walking Bus<span class="wb-brand-sub" data-school-name>{{ school_name }}</span></span>
         </a>
         <nav aria-label="Rechtliches und Verwaltung">
             <a href="{{ url_for('registration.impressum') }}">Impressum</a>

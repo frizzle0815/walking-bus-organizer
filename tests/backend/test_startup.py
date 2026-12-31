@@ -51,11 +51,12 @@ class StartupTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, 'WALKING_BUSES'):
                     check_settings('web')
 
-    def test_school_coordinates_are_required_for_registration(self):
+    def test_school_coordinates_can_be_configured_after_startup(self):
         for value in ('', '50', 'Text,7', '91,7', '50,181'):
             with self.subTest(value=value), patch.dict(os.environ, SCHOOL_COORDINATES=value):
-                with self.assertRaisesRegex(SystemExit, 'SCHOOL_COORDINATES'):
+                with self.assertLogs('app.startup', 'WARNING') as logs:
                     check_settings('registration')
+                self.assertIn('SCHOOL_COORDINATES', logs.output[0])
 
     def test_missing_optional_settings_only_warn(self):
         os.environ.update(WALKING_BUSES='1:Schulweg:A', ADMIN_PASSWORD='', VAPID_EMAIL=' ')

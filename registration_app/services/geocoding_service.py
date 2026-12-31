@@ -20,16 +20,16 @@ _last_request = 0.0
 
 
 class GeocodingService:
-    def __init__(self):
+    def __init__(self, profile):
         self.base_url = os.getenv('REGISTRATION_GEOCODER_URL', 'https://nominatim.openstreetmap.org').rstrip('/')
         self.logger = logging.getLogger(__name__)
         try:
-            self.school_lat, self.school_lon = map(float, os.getenv('SCHOOL_COORDINATES', '52.5200,13.4050').split(','))
-            self.max_radius_km = float(os.getenv('SCHOOL_RADIUS', '30'))
+            self.school_lat, self.school_lon = profile['school_coordinates']
+            self.max_radius_km = float(profile['school_radius'])
             if not (-90 <= self.school_lat <= 90 and -180 <= self.school_lon <= 180
                     and math.isfinite(self.max_radius_km) and self.max_radius_km > 0):
                 raise ValueError()
-        except ValueError:
+        except (ValueError, TypeError, KeyError):
             self.logger.error('Ungültige Schulkoordinaten oder ungültiger Radius')
             raise GeocodingUnavailable() from None
 

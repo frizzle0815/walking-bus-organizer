@@ -3,10 +3,11 @@
     const W = window.WBRegistration;
     const $ = id => document.getElementById(id);
     const statusLabels = {active: 'Neu', contacted: 'Kontaktiert', enrolled: 'Aufgenommen', declined: 'Abgeschlossen'};
-    let config, prospects = [], routes = [], prospectMap, routeMap, selectedProspect = null, editingRoute = null;
+    let config, prospects = [], routes = [], prospectMap, routeMap, schoolMap, selectedProspect = null, editingRoute = null;
     let drawing = [], manualPosition = null, placing = false;
     const prospectForm = $('prospect-edit');
     const routeForm = $('route-edit');
+    const schoolForm = $('school-edit');
 
     function clearMessages() { $('admin-error').hidden = true; $('admin-notice').hidden = true; }
     function notice(text) { clearMessages(); $('admin-notice').textContent = text; $('admin-notice').hidden = false; }
@@ -160,7 +161,7 @@
         });
         drawProspectMap(filteredProspects());
         const located = filteredProspects().filter(hasLocation);
-        if (located.length) prospectMap.map.fitBounds(L.latLngBounds([config.school_coordinates, ...located.map(p => [p.latitude,p.longitude])]), {padding:[30,30], maxZoom:15});
+        if (located.length) prospectMap.map.fitBounds(L.latLngBounds([...located.map(p => [p.latitude,p.longitude]), ...(config.school_coordinates ? [config.school_coordinates] : [])]), {padding:[30,30], maxZoom:15});
         else prospectMap.reset();
     }
 
@@ -258,7 +259,8 @@
         renderRoutes();
         drawDraft();
         if (route && drawing.length) routeMap?.focusRoute(route);
-        else routeMap?.map.setView(config.school_coordinates, 15);
+        else if (config.school_coordinates) routeMap?.map.setView(config.school_coordinates, 15);
+        else routeMap?.reset();
         if (!route) routeForm.elements.name.focus();
     }
     function setupRouteMap() {
@@ -276,7 +278,7 @@
     $('undo-point').addEventListener('click', () => { drawing.pop(); drawDraft(); });
     $('clear-points').addEventListener('click', () => { drawing = []; drawDraft(); });
     $('finish-school').addEventListener('click', () => {
-        if (drawing.length < 2000) {
+        if (config.school_coordinates && drawing.length < 2000) {
             const last = drawing[drawing.length - 1];
             if (!last || !L.latLng(last).equals(L.latLng(config.school_coordinates))) drawing.push([...config.school_coordinates]);
             drawDraft();
@@ -316,20 +318,79 @@
         } catch (error) { failure(error); }
     });
 
-    function showTab(tab) {
-        const isProspects = tab === 'prospects';
-        $('panel-prospects').hidden = !isProspects;
-        $('panel-routes').hidden = isProspects;
-        $('tab-prospects').classList.toggle('active', isProspects);
-        $('tab-routes').classList.toggle('active', !isProspects);
-        $('tab-prospects').setAttribute('aria-pressed', String(isProspects));
-        $('tab-routes').setAttribute('aria-pressed', String(!isProspects));
-        if (!window.L) return;
-        if (isProspects) { setupProspectMap(); prospectMap.map.invalidateSize(); }
-        else { setupRouteMap(); routeMap.map.invalidateSize(); }
+    function fillSchool(profile) {
+        for (const key of ['school_name','school_address','school_principal','contact_name','contact_address','contact_phone','contact_email','school_radius']) {
+            schoolForm.elements[key].value = profile[key] ?? '';
+        }
+        schoolForm.elements.school_classes.value = profile.school_classes.filter(c => c !== 'offen').join(', ');
+        schoolForm.elements.latitude.value = profile.school_coordinates?.[0] ?? '';
+        schoolForm.elements.longitude.value = profile.school_coordinates?.[1] ?? '';
+        updateSchoolMarker(true);
     }
-    $('tab-prospects').addEventListener('click', () => showTab('prospects'));
-    $('tab-routes').addEventListener('click', () => showTab('routes'));
+    function draftCoordinates() {
+        return [schoolForm.elements.latitude.valueAsNumber, schoolForm.elements.longitude.valueAsNumber];
+    }
+    function updateSchoolMarker(move = false) {
+        if (!schoolMap) return;
+        const coords = draftCoordinates();
+        schoolMap.setSchool(coords, schoolForm.elements.school_name.value || 'Schule');
+        if (move) schoolMap.reset();
+    }
+    function setupSchoolMap() {
+        if (schoolMap) return;
+        schoolMap = W.mapController('school-map', config, $('school-tiles'));
+        schoolMap.map.on('click', e => {
+            schoolForm.elements.latitude.value = e.latlng.lat.toFixed(7);
+            schoolForm.elements.longitude.value = e.latlng.lng.toFixed(7);
+            updateSchoolMarker();
+        });
+        updateSchoolMarker(true);
+    }
+    for (const field of ['latitude','longitude','school_name']) schoolForm.elements[field].addEventListener('change', () => updateSchoolMarker(field !== 'school_name'));
+    function updateClassOptions() {
+        const select = prospectForm.elements.school_class;
+        const current = select.value;
+        select.replaceChildren(...config.school_classes.map(value => option(value, value === 'offen' ? 'Noch nicht bekannt' : value)));
+        if (current && !config.school_classes.includes(current)) select.append(option(current, current));
+        select.value = current || 'offen';
+    }
+    schoolForm.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!schoolForm.reportValidity()) return;
+        const submit = schoolForm.querySelector('button[type="submit"]');
+        if (submit.disabled) return;
+        const data = Object.fromEntries(new FormData(schoolForm));
+        data.school_coordinates = draftCoordinates();
+        data.school_radius = schoolForm.elements.school_radius.valueAsNumber;
+        data.school_classes = data.school_classes.split(/[,\n]/).map(c => c.trim()).filter(Boolean);
+        delete data.latitude; delete data.longitude;
+        submit.disabled = true;
+        try {
+            const result = await W.api('/api/admin/school', {method:'PUT', body:data});
+            config = {...config, ...result.config};
+            fillSchool(result.profile);
+            updateClassOptions();
+            for (const el of document.querySelectorAll('[data-school-name]')) el.textContent = config.school_name;
+            for (const controller of [prospectMap, routeMap]) controller?.setSchool(config.school_coordinates, config.school_name);
+            renderProspects(); renderRoutes();
+            for (const controller of [prospectMap, routeMap]) controller?.reset();
+            $('finish-school').disabled = !config.school_configured;
+            notice('Schulprofil gespeichert. Die öffentliche Startseite wurde aktualisiert.');
+        } catch (error) { failure(error); } finally { submit.disabled = false; }
+    });
+
+    function showTab(tab) {
+        for (const name of ['prospects','routes','school']) {
+            $('panel-' + name).hidden = name !== tab;
+            $('tab-' + name).classList.toggle('active', name === tab);
+            $('tab-' + name).setAttribute('aria-pressed', String(name === tab));
+        }
+        if (!window.L) return;
+        if (tab === 'prospects') { setupProspectMap(); prospectMap.map.invalidateSize(); }
+        else if (tab === 'routes') { setupRouteMap(); routeMap.map.invalidateSize(); }
+        else { setupSchoolMap(); schoolMap.map.invalidateSize(); }
+    }
+    for (const tab of ['prospects','routes','school']) $('tab-' + tab).addEventListener('click', () => showTab(tab));
 
     async function refresh() {
         [prospects, routes] = await Promise.all([W.api('/api/prospects'), W.api('/api/admin/routes')]);
@@ -339,13 +400,16 @@
     }
     async function enter(token) {
         W.setCsrf(token);
-        config = await W.api('/api/config');
-        prospectForm.elements.school_class.replaceChildren(...config.school_classes.map(value => option(value, value === 'offen' ? 'Noch nicht bekannt' : value)));
+        const [publicConfig, profile] = await Promise.all([W.api('/api/config'), W.api('/api/admin/school')]);
+        config = publicConfig;
+        fillSchool(profile);
+        updateClassOptions();
+        $('finish-school').disabled = !config.school_configured;
         $('admin-login').hidden = true;
         $('admin-app').hidden = false;
         $('admin-loading').hidden = true;
         await refresh();
-        showTab('prospects');
+        showTab(config.school_configured ? 'prospects' : 'school');
     }
     $('admin-login-form').addEventListener('submit', async e => {
         e.preventDefault();

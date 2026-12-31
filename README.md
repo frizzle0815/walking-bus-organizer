@@ -162,19 +162,19 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
       - "8112:5001"
     environment:
       # Schule und Einzugsgebiet
-      SCHOOL_NAME: ${SCHOOL_NAME}
-      SCHOOL_ADDRESS: ${SCHOOL_ADDRESS}
-      SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL}
-      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES}
+      SCHOOL_NAME: ${SCHOOL_NAME:-}
+      SCHOOL_ADDRESS: ${SCHOOL_ADDRESS:-}
+      SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL:-}
+      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES:-}
       SCHOOL_RADIUS: ${SCHOOL_RADIUS:-30}
       REGISTRATION_PUBLIC_INTEREST_AREAS: ${REGISTRATION_PUBLIC_INTEREST_AREAS:-false}
       REGISTRATION_GEOCODER_URL: ${REGISTRATION_GEOCODER_URL:-https://nominatim.openstreetmap.org}
 
       # Kontakt für Impressum und Datenschutz
-      CONTACT_NAME: ${CONTACT_NAME}
-      CONTACT_ADDRESS: ${CONTACT_ADDRESS}
-      CONTACT_PHONE: ${CONTACT_PHONE}
-      CONTACT_EMAIL: ${CONTACT_EMAIL}
+      CONTACT_NAME: ${CONTACT_NAME:-}
+      CONTACT_ADDRESS: ${CONTACT_ADDRESS:-}
+      CONTACT_PHONE: ${CONTACT_PHONE:-}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}
 
       # Zugang und Verbindung
       SECRET_KEY: ${SECRET_KEY}
@@ -187,9 +187,9 @@ Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `ima
     restart: unless-stopped
 ```
 
-Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES` die Schulkoordinaten ein, z. B. `50.65333,6.78200`.
+Je Schule ist eine eigene Installation vorgesehen. Melde dich auf der Registrierungsseite unter **Verwaltung → Schule** an und richte dort Schulname, Anschrift, Standort, Klassen und öffentliche Kontaktangaben ein. Die Schul- und Kontaktvariablen in Portainer sind optionale Startwerte. Nach dem ersten Speichern gilt das Schulprofil in der Datenbank. Ohne Schulkoordinaten bleibt die öffentliche Anmeldung deaktiviert, bis der Standort konfiguriert wurde.
 
-Mit `SCHOOL_RADIUS` legst du fest, wie weit die angegebene Adresse für eine Registrierung höchstens von der Schule entfernt sein darf. Standardmäßig sind das **30 Kilometer Luftlinie**.
+Mit dem Einzugsradius im Schulprofil (Startwert `SCHOOL_RADIUS`) legst du fest, wie weit die angegebene Adresse für eine Registrierung höchstens von der Schule entfernt sein darf. Standardmäßig sind das **30 Kilometer Luftlinie**.
 
 | Variable | Beschreibung |
 | --- | --- |

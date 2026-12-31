@@ -52,7 +52,7 @@ def check_settings(service):
     if service == 'web' and not _valid_buses(os.getenv('WALKING_BUSES', '').strip()):
         errors.append('WALKING_BUSES – pro Linie Nummer:Name:Passwort mit eigener Nummer eintragen.')
     if service == 'registration' and not _valid_coordinates(os.getenv('SCHOOL_COORDINATES', '')):
-        errors.append('SCHOOL_COORDINATES – Breiten- und Längengrad eintragen, z. B. 50.65,6.78.')
+        logger.warning('[registration] Kein gültiger SCHOOL_COORDINATES-Startwert. Der Schulstandort kann in der Verwaltung eingerichtet werden.')
 
     if service in ('web', 'registration') and not os.getenv('ADMIN_PASSWORD', '').strip():
         logger.warning('[%s] Ohne ADMIN_PASSWORD bleibt die Verwaltung gesperrt.', service)

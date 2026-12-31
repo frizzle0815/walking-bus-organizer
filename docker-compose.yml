@@ -10,11 +10,11 @@ services:
     environment:
       - AUTH_TOKEN_INACTIVITY_DAYS=${AUTH_TOKEN_INACTIVITY_DAYS:-45}
       - AUTH_TOKEN_RETENTION_DAYS=${AUTH_TOKEN_RETENTION_DAYS:-90}
-      - DATABASE_URL=postgresql://walkingbus:password@db:5432/walkingbus
+      - DATABASE_URL=postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
       - REDIS_URL=redis://redis:6379
       - SECRET_KEY=${SECRET_KEY}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
-      - WALKING_BUSES=1:bus_name1:password1,2:bus_name2:password2
+      - WALKING_BUSES=${WALKING_BUSES}
       - FLASK_ENV=production
       - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY:-}
       - WEATHER_UPDATE_INTERVAL_MINUTES=${WEATHER_UPDATE_INTERVAL_MINUTES:-10}
@@ -30,7 +30,7 @@ services:
     image: postgres:15
     environment:
       - POSTGRES_USER=walkingbus
-      - POSTGRES_PASSWORD=password
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=walkingbus
     ports:
       - "5432:5432"
@@ -65,7 +65,7 @@ services:
     environment:
       - AUTH_TOKEN_INACTIVITY_DAYS=${AUTH_TOKEN_INACTIVITY_DAYS:-45}
       - AUTH_TOKEN_RETENTION_DAYS=${AUTH_TOKEN_RETENTION_DAYS:-90}
-      - DATABASE_URL=postgresql://walkingbus:password@db:5432/walkingbus
+      - DATABASE_URL=postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
       - REDIS_URL=redis://redis:6379
       - SECRET_KEY=${SECRET_KEY}
       - FLASK_ENV=production
@@ -88,12 +88,12 @@ services:
       db:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgresql://walkingbus:password@db:5432/walkingbus
+      - DATABASE_URL=postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
       - SECRET_KEY=${SECRET_KEY}
       - FLASK_ENV=production
       - PORT=5001
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
-      - SCHOOL_COORDINATES=${SCHOOL_COORDINATES:-52.5200,13.4050}
+      - SCHOOL_COORDINATES=${SCHOOL_COORDINATES:-}
       - SCHOOL_RADIUS=${SCHOOL_RADIUS:-30}
       - REGISTRATION_PUBLIC_INTEREST_AREAS=${REGISTRATION_PUBLIC_INTEREST_AREAS:-false}
       - REGISTRATION_GEOCODER_URL=${REGISTRATION_GEOCODER_URL:-https://nominatim.openstreetmap.org}
