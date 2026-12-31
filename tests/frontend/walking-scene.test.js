@@ -232,3 +232,32 @@ for (const showcase of [false, true]) {
         assert.equal(timers.size, 0);
     });
 }
+
+test('Jede Runde zeigt alle fünf Gesten mit passender Figur und Dauer', () => {
+    const {shown, run} = visits();
+    const parts = {
+        wave: 'giggle',
+        kiss: 'peek-heart',
+        startle: 'peek-left',
+        hat: 'peek-hat',
+        tongue: 'peek-tongue',
+    };
+    let previous;
+    for (let round = 0; round < 2; round++) {
+        const seen = new Set();
+        for (let index = 0; index < 5; index++) {
+            run(shown.length ? 27500 : 1200);
+            const {node} = shown.at(-1);
+            const gesture = node.className.split('visit-')[1];
+            assert.notEqual(gesture, previous);
+            assert.ok(node.innerHTML.includes(`class="${parts[gesture]}"`));
+            const duration = gesture === 'tongue' ? 2700 : 5000;
+            assert.equal(node.style['--visit-duration'], duration + 'ms');
+            run(duration + 200);
+            assert.ok(node.removed);
+            seen.add(gesture);
+            previous = gesture;
+        }
+        assert.deepEqual(seen, new Set(Object.keys(parts)));
+    }
+});

@@ -296,7 +296,7 @@ globalThis.walkingScene = (() => {
             )
         );
     }
-    function face(i, { cold, hat, shades, look = 0, gust, waving }) {
+    function face(i, { cold, hat, shades, look = 0, gust, waving, gesture }) {
         let [shirt, h, accent, skin] = people[i];
         if (i === 5) h = '#d86230';
         let b = '';
@@ -355,18 +355,24 @@ globalThis.walkingScene = (() => {
         b += gust ? grp('smile', smile) + grp('surprise', e(10, 19, 6, 7, '#6b3640', ink, 2)) : smile;
         if (i === 5 || i === 2)
             b += dot(-16, 10, 1, '#b6553f') + dot(-11, 12, 1, '#b6553f') + dot(-13, 8, 1, '#b6553f');
+        if (gesture === 'tongue') {
+            b += grp('peek-tongue', p('M5 18Q11 20 17 17L17 24Q13 35 6 26Z', '#ee8590', '#743e49', 1.7)
+                + l('M11 19l1 5', '#b65560', 1.2));
+        }
+        let headwear = '';
         if (cold)
-            b +=
+            headwear =
                 p('M-35-9Q-36-48-2-47Q29-48 34-19Z', accent, ink, 2) +
                 p('M-37-15Q-2-29 34-21L37-12Q4-17-35-3Z', shirt, ink, 2) +
                 l('M-20-24Q-19-38-11-43 M-6-27Q-7-41-5-46M8-27L4-44', '#fff', 2, 0.45) +
                 dot(-11, -49, 10, '#fff6df', ink, 1.8);
         else if (hat || i === 0)
-            b +=
+            headwear =
                 p('M-37-9Q-31-45 0-42Q27-44 33-20Q-11-19-37-9Z', shirt, ink, 2.1) +
                 p('M2-16Q27-30 48-20Q53-12 2-16', accent, ink, 2) +
                 l('M-13-19Q-12-31-1-40', ink, 1.4, 0.5) +
                 dot(-1, -42, 3, accent, ink);
+        b += gesture === 'hat' ? grp('peek-hat', headwear) : headwear;
         return b;
     }
     function umbrella(col, other, held = false) {
@@ -790,6 +796,16 @@ globalThis.walkingScene = (() => {
     let selectedDate, peekTimer, nextPeek, visitor, removalTimer;
     let lastStation, lastChild, lastPosition;
 
+    const gestures = ['wave', 'kiss', 'startle', 'hat', 'tongue'];
+    let remainingGestures = [], lastGesture;
+    function nextGesture() {
+        if (!remainingGestures.length) remainingGestures = gestures.slice();
+        const choices = remainingGestures.filter(gesture => gesture !== lastGesture);
+        lastGesture = choices[Math.floor(Math.random() * choices.length)];
+        remainingGestures.splice(remainingGestures.indexOf(lastGesture), 1);
+        return lastGesture;
+    }
+
     function render(date, forecast) {
         if (!date) return;
         const dayChanged = selectedDate && selectedDate !== date;
@@ -874,14 +890,22 @@ globalThis.walkingScene = (() => {
                 ink,
                 2.5,
             );
-        const head = face(who, { cold: current.cold, hat: current.hot && who === 5, waving: true });
-        const duration = 5000;
+        const gesture = nextGesture();
+        const head = face(who, {
+            cold: current.cold, hat: gesture === 'hat' || (current.hot && who === 5),
+            gust: gesture === 'startle' || gesture === 'kiss', waving: true, gesture,
+        });
+        let figure = g(-7, 0, head, -7) + grp('hello', hand);
+        if (gesture === 'startle') figure += grp('peek-left', g(14, 8, `<g transform="scale(-.8 .8)">${hand}</g>`));
+        if (gesture === 'kiss') figure += grp('peek-heart',
+            p('M0 3C-12-5-7-13 0-7C8-14 14-6 0 3Z', '#e97278', '#863e4b', 1.5));
+        const duration = gesture === 'tongue' ? 2700 : 5000;
         const node = document.createElement('span');
-        node.className = 'station-visitor';
+        node.className = 'station-visitor visit-' + gesture;
         node.setAttribute('aria-hidden', 'true');
         node.style.left = 16 + lastPosition + '%';
         node.style.setProperty('--visit-duration', duration + 'ms');
-        node.innerHTML = svg(grp('giggle', g(-7, 0, head, -7) + grp('hello', hand)), '-80 -62 160 91');
+        node.innerHTML = svg(grp('giggle', figure), '-80 -62 160 91');
         visitor = node;
         header.append(node);
         removalTimer = setTimeout(() => {

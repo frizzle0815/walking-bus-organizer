@@ -452,3 +452,75 @@ body > .container > .content-container {
 @media (prefers-reduced-motion: reduce) {
     .station-visitor { display: none; }
 }
+
+/* Die zusätzlichen Gesten teilen sich das Hervorschauen hinter dem Schild. */
+.station-visitor:is(.visit-kiss, .visit-hat, .visit-tongue) .giggle,
+.station-visitor:is(.visit-hat, .visit-tongue) :is(.eyes-open, .eyes-closed) {
+    animation: none;
+}
+.station-visitor:is(.visit-hat, .visit-tongue) .eyes-closed { opacity: 0; }
+
+.visit-kiss .eyes-open { animation-name: wb-peek-smile; }
+.visit-kiss .eyes-closed { animation-name: wb-peek-expression; }
+.visit-kiss .hello { animation-name: wb-kiss-hand; }
+.visit-startle .hello { animation-name: wb-cheek-hand; }
+.visit-hat .hello { animation-name: wb-tip-hand; }
+.visit-tongue .hello { animation: none; }
+.station-visitor :is(.surprise, .peek-left) {
+    animation: wb-peek-expression var(--visit-duration) both;
+}
+.station-visitor .smile {
+    animation: wb-peek-smile var(--visit-duration) both;
+}
+.visit-kiss .peek-heart { animation: wb-blown-kiss var(--visit-duration) both; }
+.visit-hat .peek-hat {
+    transform-origin: 0 -18px;
+    animation: wb-straighten var(--visit-duration) ease-in-out both;
+}
+.visit-tongue .peek-tongue {
+    transform-origin: 11px 18px;
+    animation: wb-tongue var(--visit-duration) both;
+}
+.station-visitor.visit-tongue svg { animation-name: wb-duck-away; }
+
+@keyframes wb-kiss-hand {
+    0%, 15%, 28% { transform: rotate(-12deg); }
+    21% { transform: rotate(22deg); }
+    38%, 49% { transform: translate(-45px, 11px); }
+    62%, 100% { transform: translate(3px, 2px) rotate(15deg); }
+}
+@keyframes wb-blown-kiss {
+    0%, 48% { opacity: 0; transform: translate(10px, 13px) scale(.4); }
+    54% { opacity: 1; }
+    77%, 100% { opacity: 0; transform: translate(65px, -23px) scale(1.05); }
+}
+@keyframes wb-peek-expression {
+    0%, 26%, 54%, 100% { opacity: 0; }
+    32%, 49% { opacity: 1; }
+}
+@keyframes wb-peek-smile {
+    0%, 26%, 54%, 100% { opacity: 1; }
+    32%, 49% { opacity: 0; }
+}
+@keyframes wb-cheek-hand {
+    0%, 24% { transform: none; }
+    32%, 49% { transform: translate(-26px, 6px); }
+    56%, 100% { transform: translate(-36px, 5px) rotate(-61deg) scale(.8); }
+}
+@keyframes wb-tip-hand {
+    0%, 21%, 62%, 78%, 100% { transform: none; }
+    32%, 48% { transform: translate(-27px, -30px); }
+    68%, 84% { transform: rotate(22deg); }
+}
+@keyframes wb-straighten {
+    0%, 32% { transform: rotate(-15deg); }
+    48%, 100% { transform: rotate(0); }
+}
+@keyframes wb-tongue {
+    0%, 30% { opacity: 0; transform: scaleY(0); }
+    39%, 100% { opacity: 1; transform: scaleY(1); }
+}
+@keyframes wb-duck-away {
+    0%, 78%, 100% { transform: translateY(105%); }
+    20%, 67% { transform: translateY(0); }
+}
