@@ -61,16 +61,8 @@ class Settings(db.Model):
     __mapper_args__ = {"version_id_col": version}
 
 
-class Sync(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    buses = db.Column(db.JSON, default=list)
-    success = db.Column(db.BigInteger)
-    error = db.Column(db.Boolean, default=False)
-
-
 class Line(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    bus = db.Column(db.Integer, unique=True)
     draft = db.Column(db.JSON, nullable=False)
     published = db.Column(db.JSON(none_as_null=True))
     version = db.Column(db.Integer, nullable=False)
@@ -80,35 +72,19 @@ class Line(db.Model):
 class Child(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     created = db.Column(db.BigInteger, default=now)
-    # Private Anmeldung und Betriebsdaten behalten verschiedene Verantwortliche.
     form = db.Column(db.JSON, default=dict)
     notes = db.Column(db.Text, default="")
     status = db.Column(db.String(32), default="Neu")
     line = db.Column(db.Integer, db.ForeignKey("line.id"))
-    needs_route = db.Column(db.Boolean, default=False)
-    participant = db.Column(db.Integer, unique=True)
-    transfer = db.Column(db.String(36), unique=True)
-    display = db.Column(db.String(100), default="")
-    bus = db.Column(db.Integer)
-    stop = db.Column(db.String(100), default="")
-    review = db.Column(db.Boolean, default=False)
+    closed_line = db.Column(db.String(100))
     archived = db.Column(db.BigInteger)
+    expires = db.Column(db.BigInteger)
     history = db.Column(db.JSON, default=list)
-    dismissed = db.Column(db.JSON, default=list)
     version = db.Column(db.Integer, nullable=False)
     __mapper_args__ = {"version_id_col": version}
 
-    def log(self, action, actor="Abgleich"):
+    def log(self, action, actor):
         self.history = [*self.history, dict(at=now(), action=action, actor=actor)]
 
     def data(self):
-        return {
-            key: getattr(self, key) for key in self.__table__.columns.keys() if key != "transfer"
-        } | {"pending": bool(self.transfer and not self.participant)}
-
-
-class Handled(db.Model):
-    """Verhindert erneute Archivierung nach Wiederverknüpfung."""
-
-    id = db.Column(db.Integer, primary_key=True)
-    deleted = db.Column(db.BigInteger)
+        return {key: getattr(self, key) for key in self.__table__.columns.keys()}

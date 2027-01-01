@@ -1,16 +1,9 @@
-# Optionales Overlay zum lokalen Stack. Portainer-Einrichtung in docs/mitlaufen.md.
+# Optionaler Anmeldedienst, siehe docs/mitlaufen.md.
 services:
-  web:
-    environment:
-      REGISTRATION_ENABLED: "1"
-      WALKING_BUSES: ${WALKING_BUSES:?Busse wie im Hauptdienst konfigurieren}
-  scheduler:
-    environment:
-      REGISTRATION_ENABLED: "1"
   registration:
     build: .
-    command: ["sh", "-ec", "flask --app mitlaufen init-registration && exec gunicorn -c mitlaufen/gunicorn.py -b 0.0.0.0:8001 -w 2 'mitlaufen:create_app()'"]
-    environment: &private
+    command: ["sh", "-ec", "flask --app mitlaufen init-registration && exec gunicorn -c mitlaufen/gunicorn.py -b 0.0.0.0:8001 'mitlaufen:create_app()'"]
+    environment:
       REGISTRATION_DATABASE_URL: postgresql://mitlaufen:${REGISTRATION_DB_PASSWORD:?}@db:5432/mitlaufen
       REGISTRATION_SECRET: ${REGISTRATION_SECRET:?}
       REGISTRATION_ORIGIN: ${REGISTRATION_ORIGIN:?}
@@ -25,30 +18,3 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-
-  registration-bridge:
-    build: .
-    command: ["gunicorn", "-c", "mitlaufen/gunicorn.py", "-b", "0.0.0.0:8002", "app.registration_bridge:create_app()"]
-    environment:
-      REGISTRATION_TOKEN: ${REGISTRATION_TOKEN:?}
-      DATABASE_URL: postgresql://walkingbus:password@db:5432/walkingbus
-      REDIS_URL: redis://redis:6379
-      WALKING_BUSES: ${WALKING_BUSES:?}
-    restart: unless-stopped
-    depends_on:
-      web:
-        condition: service_started
-
-  registration-worker:
-    build: .
-    command: ["python", "-m", "mitlaufen.worker"]
-    environment:
-      <<: *private
-      REGISTRATION_TOKEN: ${REGISTRATION_TOKEN:?}
-      REGISTRATION_BRIDGE: http://registration-bridge:8002
-    restart: unless-stopped
-    depends_on:
-      registration:
-        condition: service_healthy
-      registration-bridge:
-        condition: service_started

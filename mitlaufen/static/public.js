@@ -73,6 +73,7 @@ function showLines(line) {
 function wizard() {
   const titles = ['Euer Kind', 'Wie erreichen wir euch?', 'Wo startet ihr?', 'Alles richtig?'];
   let html = familyFields(entry, true, step) || '';
+  if (step < 2) html = `<div class="pair">${html}</div>`;
   if (step === 2)
     html +=
       `<p>Ein Treffpunkt in der Nähe genügt. Tippt auf die Karte oder gebt eine Adresse ein. Nur das Organisationsteam sieht eure Angaben.</p><div id="location" class="map small"></div>` +

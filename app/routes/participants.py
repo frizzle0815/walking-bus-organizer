@@ -202,8 +202,6 @@ def delete_participant(participant_id):
             walking_bus_id=walking_bus_id
         ).first_or_404()
 
-        from ..registration_bridge import record_deletion
-        record_deletion(participant)
         db.session.delete(participant)
         commit_bus_change(walking_bus_id)
         return jsonify({"success": True})

@@ -1,19 +1,12 @@
-"""Verträge zwischen öffentlicher Anmeldung, Admin-Bereich und Busbetrieb."""
+"""Eigenständige Registrierung ohne Zugriff auf Betriebsdaten."""
 
-import os
+from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
 
 import pyotp
-from flask import Flask
-
-from app import db as main
-from app.models import Participant, RegistrationTransfer
-from app.registration_bridge import install
-from mitlaufen import create_app, initialize, security, worker
-from mitlaufen.models import Child, Settings, Sync, Ticket, now, db
-from .bus_case import BusCase
+from mitlaufen import create_app, initialize, security, maintenance
+from mitlaufen.models import Child, Settings, Line, Ticket, now, db
 
 ORIGIN = "https://familien.example"
 FORM = dict(
@@ -25,11 +18,6 @@ FORM = dict(
     address="Am Markt",
     consent=True,
 )
-BUSES = [dict(id=73, name="Parkbus", stations={"2": "Baum"})]
-
-
-def person(pid, transfer=None):
-    return dict(id=pid, name="Ella", bus=73, station=2, transfer=transfer)
 
 
 class Families(unittest.TestCase):
@@ -45,7 +33,6 @@ class Families(unittest.TestCase):
         self.invite = security.invitation("Admin")
         self.pw = dict(name="Admin", password="test-password")
         db.session.get(Settings, 1).profile = dict(school="Schule", online=True, grades=["1a"])
-        db.session.get(Sync, 1).buses = BUSES
         db.session.commit()
 
     def post(self, path, expected=200, **body):
@@ -112,109 +99,76 @@ class Families(unittest.TestCase):
         self.assertEqual(self.client.get("/api/admin/state").status_code, 401)
         self.post("admin/child", 401, op="erase", id=1)
 
-    def test_draft_transfer_archive_and_manual_relink(self):
+    def setup_line(self):
         self.setup_factor()
-        draft = dict(name="Grün", points=[[51, 6], [51, 7]], color="#208842", bus=73)
+        draft = dict(name="Grün", points=[[51, 6], [51, 7]], color="#208842")
         ident = self.post("admin/line", op="save", **draft)["id"]
         self.assertFalse(self.client.get("/api/public").json["lines"])
         self.post("admin/line", id=ident, version=1, op="publish", **draft)
         self.assertEqual(self.client.get("/api/public").json["lines"][0]["name"], "Grün")
-        self.post("apply", 201, **FORM)
-        c = Child.query.one()
-        cid = c.id
-        self.post("admin/child", 400, op="transfer", id=cid, version=c.version, display="Ella")
-        self.post(
-            "admin/child", op="save", id=cid, version=c.version, line=ident, status="Zugesagt", **FORM
-        )
-        self.post("admin/child", op="transfer", id=cid, version=c.version, display="Ella")
-        transfer = c.transfer
-        worker.reconcile(BUSES, [person(152, transfer)], [])
-        self.assertEqual(c.participant, 152)
-        self.assertEqual(c.stop, "Baum")
-        worker.reconcile([], [], [])
-        self.assertFalse(c.archived)
-        deleted = [dict(id=152, deleted=now(), detail=person(152, transfer))]
-        worker.reconcile(BUSES, [person(193)], deleted)
-        self.assertTrue(c.archived)
-        self.assertEqual(Child.query.count(), 2)
-        other = Child.query.filter_by(participant=193).one()
+        self.post("apply", 201, **FORM, wish="Grün")
+        return Child.query.one(), Line.query.one()
+
+    def assign(self, child, line):
         self.post(
             "admin/child",
-            op="link",
-            id=cid,
-            version=c.version,
-            other=other.id,
-            otherVersion=other.version,
+            op="save",
+            id=child.id,
+            version=child.version,
+            line=line.id,
+            lineVersion=line.version,
+            status="Kontaktiert",
+            notes="Angerufen",
+            **FORM
         )
-        worker.reconcile(BUSES, [person(193)], deleted)
-        self.assertEqual(Child.query.count(), 1)
-        self.assertEqual(c.participant, 193)
-        self.assertFalse(c.archived)
-        self.assertEqual(c.form["last"], "Musterfrau")
-        worker.reconcile(BUSES, [{**person(193), "name": "E."}], deleted)
-        self.assertTrue(c.review)
-        self.assertEqual(c.form["first"], "Ella")
 
-    def test_preserve_wish_suppress_duplicates_and_reject_stale_changes(self):
-        self.setup_factor()
+    def test_assignment_archives_restore_preserves_contact(self):
+        child, line = self.setup_line()
+        self.assertIsNone(child.archived)
+        self.assertIsNone(child.line)
+        initial = child.version
+        self.assign(child, line)
+        self.assertEqual(child.closed_line, "Grün")
+        self.assertEqual(child.expires, maintenance.anniversary(child.archived))
+        self.assertEqual(child.form["wish"], "Grün")
+        state = self.client.get("/api/admin/state").json
+        self.assertNotIn("sync", state)
+        self.assertNotIn("participant", state["children"][0])
+        self.assertNotIn("bus", state["lines"][0])
+        self.post("admin/child", 409, op="restore", id=child.id, version=initial)
+        self.post("admin/child", op="restore", id=child.id, version=child.version)
+        self.assertIsNone(child.line)
+        self.assertIsNone(child.archived)
+        self.assertIsNone(child.expires)
+        self.assertEqual(child.notes, "Angerufen")
+        self.assertEqual(child.form["phone"], "+491711234567")
+        self.assertEqual(child.status, "Neu")
+
+    def test_expiry_erases_whole_record_and_retains_open_records(self):
+        child, line = self.setup_line()
+        self.assign(child, line)
+        deadline = child.expires
         self.post("apply", 201, **FORM, wish="Keine passende Linie")
-        c = Child.query.one()
-        self.post("admin/child", op="save", id=c.id, version=c.version, status="Kontaktiert", **FORM)
-        self.assertEqual(c.form["wish"], "Keine passende Linie")
-        self.post("admin/child", 409, op="erase", id=c.id, version=c.version - 1)
-        worker.reconcile(BUSES, [person(21)], [])
-        other = Child.query.filter_by(participant=21).one()
-        self.post(
-            "admin/child",
-            op="dismiss",
-            id=c.id,
-            version=c.version,
-            other=other.id,
-            otherVersion=other.version,
+        with patch.object(maintenance, "now", return_value=deadline - 1):
+            maintenance.cleanup()
+            self.assertEqual(Child.query.count(), 2)
+        with patch.object(maintenance, "now", return_value=deadline):
+            maintenance.cleanup()
+            maintenance.cleanup()
+            self.assertEqual(Child.query.one().status, "Warteliste")
+            self.assertIsNone(Child.query.one().archived)
+            self.assertEqual(Line.query.count(), 1)
+
+    def test_calendar_anniversary(self):
+        stamp = datetime(2024, 2, 29, 11, 45, tzinfo=timezone.utc)
+        self.assertEqual(
+            maintenance.anniversary(stamp.timestamp()), stamp.replace(year=2025, day=28).timestamp()
         )
-        self.assertIn(c.id, other.dismissed)
-        self.assertIn(other.id, c.dismissed)
 
-    def test_expiry_and_no_auto_merge(self):
-        self.post("apply", 201, **FORM)
-        worker.reconcile(BUSES, [person(1), person(2)], [])
-        self.assertEqual(Child.query.count(), 3)
-        worker.reconcile(BUSES, [person(1)], [dict(id=2, deleted=now() - 367 * 86400, detail=person(2))])
-        worker.cleanup()
-        self.assertEqual(Child.query.count(), 2)
-
-
-class Bridge(BusCase):
-    def test_idempotent_transfer_and_explicit_deletion(self):
-        key = "a" * 32
-        app = Flask("test-bridge")
-        app.config.update(self.app.config)
-        main.init_app(app)
-        engine = main.engine
-        with app.app_context():
-            main.engines[None] = engine
-        with patch.dict(os.environ, REGISTRATION_ENABLED="1", REGISTRATION_TOKEN=key):
-            install(app)
-            client = app.test_client()
-            prefix = "/internal/registration/"
-            headers = {"Authorization": "Bearer " + key}
-            self.assertEqual(client.get(prefix + "participants").status_code, 403)
-            data = dict(transfer=str(uuid4()), name="Ella", bus=73)
-
-            def send():
-                return client.post(prefix + "participants", json=data, headers=headers)
-
-            result = send()
-            self.assertEqual(result.status_code, 201)
-            pid = result.json["id"]
-            self.assertEqual(send().json["id"], pid)
-            main.session.expire_all()
-            self.assertIsNone(main.session.get(Participant, pid).station_id)
-            self.assertEqual(self.client.delete(f"/api/participants/{pid}").status_code, 200)
-            deleted = client.get(prefix + "changes", headers=headers).json
-            self.assertEqual(deleted[0]["id"], pid)
-            self.assertEqual(send().json["id"], pid)
-            self.assertTrue(send().json["deleted"])
-            client.post(prefix + "changes", json={"ack": [pid]}, headers=headers)
-            self.assertIsNone(main.session.get(RegistrationTransfer, pid).snapshot)
-            self.assertIsNone(main.session.get(Participant, pid))
+    def test_stale_line_and_unsupported_commands_cannot_close_a_child(self):
+        child, line = self.setup_line()
+        d = dict(id=child.id, version=child.version)
+        self.post("admin/child", 409, op="save", **d, line=line.id, lineVersion=0, status="Neu", **FORM)
+        self.post("admin/child", 404, op="save", **d, line=999, status="Neu", **FORM)
+        self.post("admin/child", 400, op="transfer", **d)
+        self.assertIsNone(child.archived)

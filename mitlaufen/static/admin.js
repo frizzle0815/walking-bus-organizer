@@ -1,5 +1,5 @@
 'use strict';
-const pages = ['Übersicht', 'Karte', 'Interessenten', 'Buslinien', 'Historie', 'Einstellungen', 'Sicherheit'];
+const pages = ['Interessenten', 'Karte', 'Buslinien', 'Historie', 'Einstellungen'];
 let page = pages[0],
   filters = {},
   pick,
@@ -11,62 +11,13 @@ let page = pages[0],
   range = null;
 const child = (id) => state.children.find((c) => c.id === id);
 const line = (id) => state.lines.find((l) => l.id === id);
-const assignment = (c) => (c.bus ? state.lines.find((l) => l.bus === c.bus) : line(c.line));
-const busName = (id) => state.sync.buses.find((b) => b.id === id)?.name || (id ? 'Bus ' + id : '');
-const lineName = (c) => assignment(c)?.draft.name || busName(c.bus) || '–';
-const name = (c) => [c.form.first, c.form.last].filter(Boolean).join(' ') || c.display;
-const date = (ts) => (ts ? new Date(ts * 1000).toLocaleString('de-DE') : '–');
-const active = () => state.children.filter((c) => !c.archived);
-const canonical = (s) =>
-  (s || '')
-    .trim()
-    .normalize('NFKC')
-    .toLowerCase()
-    .split(/[.\s]+/)[0];
-const source = (c) => c.participant && !Object.values(c.form).some(Boolean) && !c.notes;
-function matches(c) {
-  const first = canonical(c.form.first || c.display);
-  return state.children
-    .filter(
-      (o) =>
-        c.id !== o.id &&
-        !c.dismissed.includes(o.id) &&
-        !o.dismissed.includes(c.id) &&
-        ((first && first === canonical(o.form.first || o.display)) ||
-          (c.form.phone && o.form.phone === c.form.phone && c.form.first === o.form.first)),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.bus === c.bus) - Number(a.bus === c.bus) ||
-        Number(b.stop === c.stop) - Number(a.stop === c.stop),
-    );
-}
-const tests = {
-  Neu: (c) => c.status === 'Neu',
-  'Noch offen': (c) => !c.line && !c.bus && !c.needs_route,
-  'Neue Linie nötig': (c) => c.needs_route,
-  Zugeordnet: (c) => c.line || c.bus,
-  'Bereit zur Freigabe': (c) => c.status === 'Zugesagt' && c.line && !c.participant && !c.pending,
-  'Übernahme läuft': (c) => c.pending,
-  'In Haupt-App': (c) => c.participant,
-  'Ohne Station': (c) => c.participant && !c.stop,
-  'Ohne Kartenpunkt': (c) => !c.form.point,
-  Prüfen: (c) => c.review || matches(c).length,
-};
-function badge(c) {
-  return c.archived
-    ? 'Archiviert'
-    : c.review
-      ? 'Prüfen'
-      : c.pending
-        ? 'Übernahme läuft'
-        : c.participant
-          ? c.stop
-            ? 'Aktiv'
-            : 'Ohne Station'
-          : c.needs_route
-            ? 'Neue Linie nötig'
-            : c.status;
+const name = (c) => [c.form.first, c.form.last].filter(Boolean).join(' ') || 'Ohne Namen';
+const date = (t) => new Date(t * 1000).toLocaleDateString('de-DE', { dateStyle: 'medium' });
+const archived = () => page === 'Historie';
+const palette = { Neu: '#1262d6', Kontaktiert: '#187854', Warteliste: '#bb5206' };
+function contact(person, phone) {
+  if (!phone) return esc(person || '–');
+  return `<span class="contactName">${esc(person)}</span><span class="numbers"><a href="tel:${esc(phone)}">${esc(phone)}</a><a href="https://wa.me/${esc(phone.slice(1))}" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp mit ${esc(person)}">WhatsApp ↗</a></span>`;
 }
 async function reload(next = page) {
   try {
@@ -84,50 +35,77 @@ function render(next) {
   page = next;
   $('#school').textContent = state.profile.school || 'Organisation';
   $('#nav').innerHTML =
-    pages.map((t, i) => btn(t, 'page', t === page ? 'selected' : 'link', i)).join('') +
-    btn('Abmelden', 'logout');
+    pages
+      .map((t, i) =>
+        btn(t, 'page', t === (page === 'Sicherheit' ? 'Einstellungen' : page) ? 'selected' : 'link', i),
+      )
+      .join('') + btn('Abmelden', 'logout');
   $('#foot').innerHTML = '<a href="/">Zur Webseite ↗</a>';
   if (adminMap) {
     adminMap.remove();
     adminMap = null;
+    range = null;
   }
   root.innerHTML = `<div class="bar"><h1>${page}</h1>${btn('Aktualisieren', 'refresh', 'soft')}</div>`;
-  if (page === 'Übersicht') root.insertAdjacentHTML('beforeend', dashboard());
+  if (!state.profile.online && page === 'Interessenten')
+    root.insertAdjacentHTML(
+      'beforeend',
+      `<div class="banner">Anmeldung noch geschlossen. ${btn('Schule einrichten', 'page', 'link', 4)}</div>`,
+    );
   if (['Karte', 'Interessenten', 'Historie'].includes(page)) directory();
   if (page === 'Buslinien') root.insertAdjacentHTML('beforeend', routes());
-  if (page === 'Sicherheit') root.insertAdjacentHTML('beforeend', securityView());
-  if (page === 'Einstellungen') settings();
-}
-function dashboard() {
-  const sync = state.sync;
-  return `${!state.profile.online ? `<section class="banner"><h2>Willkommen im Organisationsteam!</h2><p>Die Anmeldung ist noch geschlossen. Hinterlege zuerst eure Schule und die Kontaktinformationen. Zeichne anschließend die Linien und schalte eure Seite frei.</p>${btn('Schule einrichten', 'page', 'primary', 5)}</section>` : ''}
- <section class="stats">${['Neu', 'Neue Linie nötig', 'In Haupt-App', 'Bereit zur Freigabe', 'Ohne Station', 'Prüfen'].map((label) => `<button data-action="filter" data-filter="${label}"><strong>${active().filter(tests[label]).length}</strong>${label}</button>`).join('')}</section>
- <div class="bar"><h2>Zuletzt eingegangen</h2>${btn('Zur Karte →', 'page', 'primary', 1)}</div>${list(active().slice(0, 6))}
- <p>${sync.error ? 'Abgleich fehlgeschlagen. Verbindung und Dienste prüfen. ' : ''}Letzter Abgleich · ${date(sync.success)}</p>`;
+  if (page === 'Sicherheit' || page === 'Einstellungen') {
+    root.insertAdjacentHTML(
+      'beforeend',
+      `<div class="actions">${btn('Schule & Webseite', 'page', page === 'Einstellungen' ? 'selected' : 'soft', 4)}${btn('Sicherheit & Zugänge', 'security', page === 'Sicherheit' ? 'selected' : 'soft')}</div>`,
+    );
+    if (page === 'Sicherheit') root.insertAdjacentHTML('beforeend', securityView());
+    else settings();
+  }
 }
 function list(rows) {
+  if (!rows.length) return '<p>Keine passenden Einträge.</p>';
+  const head = [
+    'Kind',
+    'Klasse',
+    'Eltern & Kontakt',
+    ...(archived() ? ['Linie', 'Abschluss', 'Löschung'] : ['Adresse', 'Wunschlinie', 'Status']),
+  ];
   return (
+    `<div class="row heading">${head.map((h) => `<span>${h}</span>`).join('')}</div>` +
     rows
-      .map(
-        (
-          c,
-        ) => `<article class="row" id="row-${c.id}"><button data-action="child" data-id="${c.id}" class="link"><strong>${esc(name(c))}</strong><small>${esc(c.form.grade || 'Klasse offen')} · ${esc(lineName(c))}</small></button>
- <div>${esc(c.form.parent)}<small><a href="tel:${esc(c.form.phone || '')}">${esc(c.form.phone)}</a></small></div>
- <span class="badge">${esc(badge(c))}</span>${page === 'Karte' && c.form.point ? btn('Zeigen', 'focus', 'link', c.id) : ''}${c.archived ? date(c.archived) : ''}</article>`,
-      )
-      .join('') || '<p>Keine passenden Einträge.</p>'
+      .map((c) => {
+        const f = c.form;
+        return `<article class="row" id="row-${c.id}">
+ <button data-action="child" data-id="${c.id}" class="link"><strong>${esc(name(c))}</strong></button>
+ <span class="grade">${esc(f.grade === 'Noch unbekannt' ? 'Offen' : f.grade || '–')}</span>
+ <div class="parent">${contact(f.parent, f.phone)}</div>
+ ${
+   archived()
+     ? `<span>${esc(c.closed_line || c.status)}</span><span><small>Abschluss </small>${date(c.archived)}</span><span><small>Löschung </small>${date(c.expires)}</span>`
+     : `<span class="address">${esc(f.address || (f.point ? 'Kartenpunkt' : '–'))}${adminMap && f.point ? btn('Zeigen', 'focus', 'link', c.id) : ''}</span>
+ <span class="wish">${esc(f.wish || '–')}</span><span class="badge"><i style="background:${palette[c.status]}"></i>${esc(c.status)}</span>`
+ }
+ </article>`;
+      })
+      .join('')
   );
 }
 function directory() {
   const map = page === 'Karte';
+  const all = state.children.filter((c) => !!c.archived === archived());
   root.insertAdjacentHTML(
     'beforeend',
-    `<form id="filters" class="filters">
- ${input('Suche', 'q', filters.q, 'search')}${select('Bearbeitung', 'status', [['', 'Alle'], ...new Set([...Object.keys(tests), ...state.states])], filters.status)}
- ${select('Linie', 'line', [['', 'Alle'], ...state.lines.map((l) => [l.id, l.draft.name]), ...state.sync.buses.filter((b) => !state.lines.some((l) => l.bus === b.id)).map((b) => ['b' + b.id, b.name])], filters.line)}
- ${select('Klasse', 'grade', [['', 'Alle'], ...new Set(state.children.map((c) => c.form.grade).filter(Boolean))], filters.grade)}${btn('Zurücksetzen', 'reset')}</form>
+    `
+ ${archived() ? '' : `<div class="actions tabs">${['', ...state.states].map((s, i) => btn((s || 'Alle') + ' · ' + all.filter((c) => !s || c.status === s).length, 'filter', (filters.status || '') === s ? 'selected' : 'soft', i)).join('')}</div>`}
+ <form id="filters" class="filters ${filters.route || filters.grade || filters.missing ? 'expanded' : ''}">
+ ${input('Suche', 'q', filters.q, 'search', 'placeholder="Kind, Eltern, Telefon, Adresse …"')}
+ ${btn('Filter', 'expand', 'more')}
+ ${select(archived() ? 'Linie' : 'Wunschlinie', 'route', [['', 'Alle'], ...new Set(all.map((c) => (archived() ? c.closed_line || c.status : c.form.wish)).filter(Boolean))], filters.route)}
+ ${select('Klasse', 'grade', [['', 'Alle'], ...new Set(all.map((c) => c.form.grade).filter(Boolean))], filters.grade)}
+ ${archived() ? '' : tick('Ohne Kartenpunkt', 'missing', filters.missing)}${btn('Zurücksetzen', 'reset', 'link')}</form>
  <div class="${map ? 'split' : ''}">${map ? `<div><div id="map" class="map tall"></div><div class="actions">${btn('Bereich auswählen', 'range')}${btn('Auswahl löschen', 'clear')}${btn('Linie planen', 'plan', 'primary')}</div><small id="rangeInfo"></small></div>` : ''}
- <div><p id="count"></p><div id="list"></div></div></div>`,
+ <div><small id="count"></small><div class="${archived() ? 'history' : ''}" id="list"></div></div></div>`,
   );
   if (map) {
     adminMap = mapAt(
@@ -140,34 +118,31 @@ function directory() {
   fill(true);
 }
 function fill(fit) {
-  filters = values($('#filters'));
+  filters = { status: filters.status, ...values($('#filters')) };
   const rows = state.children.filter(
     (c) =>
-      !!c.archived === (page === 'Historie') &&
-      (!filters.status || (tests[filters.status] ? tests[filters.status](c) : filters.status === c.status)) &&
-      (!filters.line || filters.line === String(assignment(c)?.id) || filters.line === 'b' + c.bus) &&
+      !!c.archived === archived() &&
+      (!filters.status || filters.status === c.status) &&
+      (!filters.route || filters.route === (archived() ? c.closed_line || c.status : c.form.wish)) &&
       (!filters.grade || c.form.grade === filters.grade) &&
-      [name(c), c.display, c.form.parent, c.form.phone, c.form.address, c.stop]
+      (!filters.missing || !c.form.point) &&
+      [name(c), c.form.parent, c.form.phone, c.form.second, c.form.phone2, c.form.address, c.closed_line]
         .join(' ')
         .toLowerCase()
         .includes(filters.q.toLowerCase()),
   );
+  if (archived()) rows.sort((a, b) => b.archived - a.archived);
   $('#list').innerHTML = list(rows);
   $('#count').textContent =
     rows.length +
-    (rows.length === 1 ? ' Kind · ' : ' Kinder · ') +
-    rows.filter((c) => !c.form.point).length +
-    ' ohne Kartenpunkt';
+    (rows.length === 1 ? ' Eintrag' : ' Einträge') +
+    (adminMap ? ' · ' + rows.filter((c) => !c.form.point).length + ' ohne Kartenpunkt' : '');
   if (!adminMap) return;
   group.clearLayers();
   for (const c of rows.filter((c) => c.form.point)) {
-    const l = assignment(c)?.draft;
     const marker = L.marker(c.form.point, {
       title: name(c),
-      icon: pin(
-        c.participant ? '✓' : c.needs_route ? '!' : l ? '●' : c.status === 'Neu' ? '+' : '?',
-        l?.color || (c.needs_route ? '#ca550a' : c.status === 'Neu' ? '#1262d6' : '#966a00'),
-      ),
+      icon: pin(c.status === 'Neu' ? '+' : c.status === 'Warteliste' ? '!' : '✓', palette[c.status]),
     });
     marker.on('click', () => {
       highlight(c.id);
@@ -209,98 +184,94 @@ function selectRange() {
 }
 function details(c) {
   editId = c.id;
-  const f = c.form,
-    arch = c.archived,
-    locked = arch || c.pending;
-  const similar = matches(c);
-  const contact = (person, phone) =>
-    phone
-      ? `<div class="actions">${esc(person)} <a href="tel:${esc(phone)}">${esc(phone)}</a><a href="https://wa.me/${phone.slice(1)}" target="_blank" rel="noopener noreferrer">WhatsApp ↗</a></div>`
-      : '';
-  const candidate = (o) =>
-    `${esc(name(o))} · ${esc(lineName(o))} · ${esc(o.stop || 'ohne Station')} · ${o.archived ? 'Archiv ' + date(o.archived) : date(o.created)}`;
-  const choices = state.children.filter(
-    (o) =>
-      o.id !== c.id &&
-      !c.dismissed.includes(o.id) &&
-      (source(c) ? !o.participant && !o.pending : !c.participant && !c.pending && source(o)),
-  );
+  const f = c.form;
+  const actions =
+    btn('Auskunft herunterladen', 'export', 'link') + btn('Dauerhaft löschen', 'erase', 'danger');
+  const summary = `<div class="facts">
+ <span>Klasse</span><strong>${esc(f.grade || '–')}</strong>
+ <span>Eltern</span><div>${contact(f.parent, f.phone)}${f.phone2 ? contact(f.second, f.phone2) : ''}</div>
+ <span>Start</span><div>${esc(f.address || (f.point ? 'Kartenpunkt' : '–'))}${f.point ? btn('Auf Karte', 'locateChild', 'link') : ''}</div>
+ <span>Begleitung</span><strong>${esc(f.help || '–')}</strong>
+ <span>Wunschlinie</span><strong>${esc(f.wish || 'Noch offen')}</strong>
+ ${f.message ? `<span>Nachricht</span><div class="pre">${esc(f.message)}</div>` : ''}</div>`;
+  const log = `<details><summary>Verlauf</summary>${c.history
+    .slice()
+    .reverse()
+    .map((e) => `<p>${date(e.at)} · ${esc(e.actor)} · ${esc(e.action)}</p>`)
+    .join('')}</details>`;
+  if (c.archived) {
+    popup(
+      name(c),
+      `<p><b>${esc(c.closed_line || c.status)}</b> · Abschluss ${date(c.archived)} · Löschung ${date(c.expires)}</p>
+ ${summary}<p class="pre">${esc(c.notes)}</p>${btn('Wieder öffnen', 'restore', 'primary')}${log}<div class="actions">${actions}</div>`,
+    );
+    return;
+  }
   popup(
     name(c),
-    `<p>${candidate(c)} · ${badge(c)} · ${esc(c.display)}</p>
- ${contact(f.parent, f.phone)}${contact(f.second, f.phone2)}
- ${similar.length ? `<div class="banner"><h3>Mögliche Übereinstimmung</h3>${similar.map((o) => `<p>${candidate(o)}</p>${choices.includes(o) ? btn('Wieder verknüpfen', 'link', 'primary', o.id) : ''}${btn('Unterschiedliche Kinder', 'dismiss', 'link', o.id)}`).join('')}</div>` : ''}
- ${
-   choices.length
-     ? `<details><summary>Mit vorhandenem Kind verknüpfen</summary>${select(
-         'Gegenstück',
-         'other',
-         choices.map((o) => [
-           o.id,
-           [name(o), lineName(o), o.stop, date(o.archived || o.created)].join(' · '),
-         ]),
-       )}${btn('Verknüpfen', 'link')}</details>`
-     : ''
- }
- <form id="child"><fieldset ${locked ? 'disabled' : ''}>
- <div class="grid">${familyFields(f, false, 0)}${familyFields(f, false, 1)}</div>
- ${familyFields(f, false, 2)}<p>Wunschlinie · ${esc(f.wish || 'offen')}</p>
- <div id="location" class="map small"></div>
- ${!c.participant ? select('Bearbeitungsstand', 'status', state.states, c.status) + select('Zuordnung', 'line', [['', 'Noch offen'], ...state.lines.map((l) => [l.id, l.draft.name])], c.line) + tick('Neue Linie nötig', 'needs_route', c.needs_route) : ''}
- ${area('Interne Notizen', 'notes', c.notes)}${c.review ? tick('Änderung geprüft', 'reviewed') : ''}
- ${locked ? '' : '<button class="primary">Speichern</button>'}</fieldset></form>
- ${!arch && tests['Bereit zur Freigabe'](c) ? btn('In Haupt-App übernehmen', 'transfer', 'primary') : ''}
- <details><summary>Verlauf</summary>${c.history
-   .slice()
-   .reverse()
-   .map((e) => `<p>${date(e.at)} · ${esc(e.actor)} · ${esc(e.action)}</p>`)
-   .join('')}</details>
- ${btn('Auskunft herunterladen', 'export', 'link')}
- ${c.participant && Object.keys(c.form).length ? btn('Private Angaben löschen', 'redact', 'danger') : ''}
- ${!c.participant && !c.pending ? btn('Dauerhaft löschen', 'erase', 'danger') : ''}`,
+    `${summary}
+ <form id="child">
+ <div class="grid">${select('Status', 'status', state.states, c.status)}${select('Buslinie', 'line', [['', 'Noch offen'], ...state.lines.map((l) => [l.id, l.draft.name])])}</div>
+ ${area('Interne Notizen', 'notes', c.notes, 2)}
+ <details id="corrections"><summary>Angaben & Standort bearbeiten</summary>
+ <div class="grid">${familyFields(f, false, 0)}${familyFields(f, false, 1)}</div>${familyFields(f, false, 2)}
+ <div id="location" class="map small"></div></details>
+ <button class="primary">Speichern</button></form>
+ ${log}<div class="actions">${actions}</div>`,
     true,
   );
-  pick = pointPicker(
-    'location',
-    f.point,
-    state.lines.map((l) => l.draft),
-  );
+  const form = $('#child');
+  form.elements.line.onchange = () =>
+    (form.querySelector('button.primary').textContent = form.elements.line.value
+      ? 'Zuordnen & abschließen'
+      : 'Speichern');
+  let marker;
+  pick = () => (marker ? marker() : f.point);
+  $('#corrections').ontoggle = () => {
+    if (!$('#corrections')?.open || marker) return;
+    marker = pointPicker(
+      'location',
+      f.point,
+      state.lines.map((l) => l.draft),
+    );
+  };
 }
 async function change(op, data = {}) {
   const c = child(editId);
   await api('admin/child', { ...data, op, id: c.id, version: c.version });
   await reload();
   modal.close();
-  if (op === 'save' && child(c.id) && !child(c.id).archived) details(child(c.id));
-  notify('Änderung gespeichert.');
+  notify(
+    op === 'restore'
+      ? 'Zurück in der Interessentenliste.'
+      : data.line
+        ? 'Zugeordnet und in der Historie gespeichert.'
+        : 'Gespeichert.',
+  );
 }
 function routes() {
-  return `<div class="actions">${btn('+ Neue Linie', 'plan', 'primary')}</div><div class="grid">${state.lines
-    .map(
-      (l) => `<article class="panel"><h2><i style="background:${l.draft.color}"></i>${esc(l.draft.name)}</h2>
- <p>${l.published ? 'Veröffentlicht' : 'Entwurf'} · ${esc(busName(l.bus) || 'Kein Bus verknüpft')}</p>${btn('Linie bearbeiten', 'edit', 'soft', l.id)}
- ${list(active().filter((c) => assignment(c) === l))}</article>`,
-    )
-    .join('')}
- ${state.sync.buses
-   .filter((b) => !state.lines.some((l) => l.bus === b.id))
-   .map(
-     (b) =>
-       `<article class="panel"><h2>${esc(b.name)}</h2>${btn('Auf Karte einzeichnen', 'fromBus', 'soft', b.id)}${list(active().filter((c) => c.bus === b.id))}</article>`,
-   )
-   .join('')}</div>`;
+  return `<div class="actions">${btn('+ Neue Linie', 'plan', 'primary')}</div><div class="routesList">${
+    state.lines
+      .map(
+        (
+          l,
+        ) => `<div class="bar panel"><strong><i style="background:${l.draft.color}"></i>${esc(l.draft.name)}</strong>
+ <span>${l.published ? 'Veröffentlicht' : 'Entwurf'} · ${l.draft.points.length} Wegpunkte</span>${btn('Bearbeiten', 'edit', 'soft', l.id)}</div>`,
+      )
+      .join('') || '<p>Zeichne eure erste Linie auf der Karte.</p>'
+  }</div>`;
 }
-function editor(id, bus, selection = []) {
+function editor(id, selection = []) {
   editId = id;
   const l = line(id),
     d = l?.draft || {};
-  bus = l?.bus || bus;
+
   points = d.points?.slice() || [];
   const undo = [];
   popup(
     'Linie bearbeiten',
-    `<form id="line"><div class="grid">${input('Linienname', 'name', d.name || busName(bus), 'text', 'required')}${input('Farbe', 'color', d.color || '#1262d6', 'color')}
- ${select('Bus aus der Haupt-App', 'bus', [['', 'Keine Verknüpfung'], ...state.sync.buses.map((b) => [b.id, b.name])], bus)}${tick('Geplante Linie', 'planned', d.planned)}</div>
+    `<form id="line"><div class="grid">${input('Linienname', 'name', d.name, 'text', 'required')}${input('Farbe', 'color', d.color || '#1262d6', 'color')}
+ ${tick('Geplante Linie', 'planned', d.planned)}</div>
  ${area('Öffentliche Beschreibung', 'description', d.description, 2)}
  <p>Tippen setzt einen Wegpunkt. Ziehen verschiebt ihn, Antippen löscht ihn. Über + fügst du Zwischenpunkte ein. Orange Punkte bleiben privat.</p>
  <div id="editor" class="map"></div><div class="actions">${btn('Rückgängig', 'undo')}${btn('Vorschau', 'preview')}</div>
@@ -385,9 +356,12 @@ async function action(op, id, button) {
       range = null;
       await reload();
       break;
+    case 'expand':
+      button.setAttribute('aria-expanded', String($('#filters').classList.toggle('expanded')));
+      break;
     case 'filter':
-      filters = { status: button.dataset.filter };
-      render('Interessenten');
+      filters.status = state.states[id - 1] || '';
+      render(page);
       break;
     case 'reset':
       filters = {};
@@ -414,41 +388,31 @@ async function action(op, id, button) {
       fill(false);
       break;
     case 'plan':
-      editor(0, null, adminMap && range ? selected : []);
-      break;
-    case 'fromBus':
-      editor(0, id);
+      editor(0, adminMap && range ? selected : []);
       break;
     case 'edit':
       editor(id);
       break;
-    case 'link':
-    case 'dismiss': {
-      const other = child(id || +modal.querySelector('[name=other]').value);
-      if (
-        op === 'link' &&
-        !confirm(
-          'Dasselbe Kind? Die privaten Angaben bleiben erhalten und werden mit diesem Haupt-App-Eintrag verbunden.',
-        )
-      )
-        return;
-      const original = child(editId);
-      if (op === 'link' && original.participant) {
-        editId = other.id;
-        await change(op, { other: original.id, otherVersion: original.version });
-      } else await change(op, { other: other.id, otherVersion: other.version });
+    case 'security':
+      render('Sicherheit');
       break;
-    }
-    case 'transfer': {
+    case 'restore':
+      await change(op);
+      break;
+    case 'locateChild': {
+      if ($('#child')) {
+        $('#corrections').open = true;
+        $('#location').scrollIntoView({ block: 'center' });
+        break;
+      }
       const c = child(editId);
-      let display = c.form.first || name(c);
-      if (active().some((o) => o.id !== c.id && canonical(o.display) === canonical(display)))
-        display += ' ' + (c.form.last || '').slice(0, 1) + '.';
-      const reply = prompt(
-        'Übernahme in ' + lineName(c) + ' ohne Station. Welcher Name soll für alle im Bus sichtbar sein?',
-        display,
+      popup(name(c), '<div id="position" class="map"></div>' + btn('Zurück', 'child', 'soft', editId), true);
+      const detailMap = mapAt(
+        'position',
+        state.lines.map((l) => l.draft),
       );
-      if (reply) await change(op, { display: reply });
+      L.marker(c.form.point, { icon: pin('●') }).addTo(detailMap);
+      detailMap.setView(c.form.point, 16);
       break;
     }
     case 'export': {
@@ -461,9 +425,7 @@ async function action(op, id, button) {
             {
               Anmeldung: c.form,
               Status: c.status,
-              Linie: lineName(c),
-              Station: c.stop,
-              Anzeigename: c.display,
+              Linie: c.closed_line,
             },
             null,
             2,
@@ -478,14 +440,6 @@ async function action(op, id, button) {
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       break;
     }
-    case 'redact':
-      if (
-        confirm(
-          'Alle privaten Angaben, Kontakte und Notizen dauerhaft löschen? Der Eintrag der Haupt-App bleibt bestehen.',
-        )
-      )
-        await change(op);
-      break;
     case 'erase':
       if (confirm('Diesen Datensatz unwiderruflich löschen?')) await change(op);
       break;
@@ -511,7 +465,21 @@ async function submit(f, d, b) {
       await api('admin/profile', { ...d, version: state.version, point: pick() });
       break;
     case 'child':
-      return change('save', { ...d, point: pick(), line: +d.line || null });
+      if (
+        d.line &&
+        !confirm(
+          'Mit der Zuordnung zu „' +
+            line(+d.line).draft.name +
+            '“ wird die Anmeldung für ein Jahr archiviert. Abschließen?',
+        )
+      )
+        return;
+      return change('save', {
+        ...d,
+        point: pick(),
+        line: +d.line || null,
+        lineVersion: line(+d.line)?.version,
+      });
     case 'line':
       await api('admin/line', {
         ...d,
@@ -519,7 +487,6 @@ async function submit(f, d, b) {
         id: editId,
         version: line(editId)?.version,
         points,
-        bus: +d.bus || null,
       });
       break;
   }

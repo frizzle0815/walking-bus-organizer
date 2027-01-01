@@ -46,9 +46,6 @@ def cleanup_database(app):
         ("Push-Abos gelöscht", PushService.cleanup_expired_subscriptions),
         ("Push-Protokolle gelöscht", PushService.cleanup_old_logs),
     )
-    if os.getenv("REGISTRATION_ENABLED") == "1":
-        from app.registration_bridge import expire_snapshots
-        tasks += (("Abgelaufene Löschmeldungen bereinigt", expire_snapshots),)
     failures = 0
     with app.app_context():
         for label, cleanup in tasks:

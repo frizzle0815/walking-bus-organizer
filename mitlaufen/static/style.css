@@ -221,15 +221,13 @@ p {
   aspect-ratio: 800/380;
 }
 .steps,
-.stats,
 .grid,
 .routes,
 .split {
   display: grid;
   gap: 20px;
 }
-.steps,
-.stats {
+.steps {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .steps {
@@ -344,9 +342,9 @@ pre {
 form,
 fieldset {
   display: grid;
-  gap: 15px;
+  gap: 9px;
   min-width: 0;
-  margin: 15px 0;
+  margin: 10px 0;
 }
 fieldset {
   border: 0;
@@ -354,7 +352,7 @@ fieldset {
 }
 label {
   display: grid;
-  gap: 5px;
+  gap: 3px;
   font-weight: 650;
   font-size: 0.9rem;
   align-content: start;
@@ -371,8 +369,8 @@ textarea {
     system-ui;
   color: var(--ink);
   background: var(--paper);
-  padding: 11px;
-  min-height: 46px;
+  padding: 7px 9px;
+  min-height: 36px;
 }
 input[type='checkbox'] {
   width: 21px;
@@ -385,9 +383,7 @@ textarea {
   line-height: 1.5;
 }
 dialog,
-.panel,
-.stats button,
-.row {
+.panel {
   background: var(--paper);
   border: 1px solid var(--border);
   color: var(--ink);
@@ -443,42 +439,14 @@ body:has(dialog[open]) {
   font-size: 2rem;
   margin-top: 0.5em;
 }
-.stats,
 .grid {
   margin: 24px 0;
-}
-.stats button {
-  text-align: left;
-  padding: 22px;
-}
-.stats strong {
-  display: block;
-  font-size: 2.2rem;
-  color: var(--blue);
-}
-.stats button:nth-child(3n) {
-  background: var(--mint);
 }
 .grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .panel .bar {
   margin: 10px 0;
-}
-.row {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin: 8px 0;
-  padding: 8px 14px;
-  border-radius: 13px;
-  font-size: 0.95rem;
-}
-.row > div,
-.row > button:first-child {
-  flex: 1 1 125px;
-  min-width: 0;
 }
 .selected {
   background: var(--soft);
@@ -493,7 +461,7 @@ body:has(dialog[open]) {
   color: var(--green);
 }
 .filters {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  grid-template-columns: minmax(190px, 2fr) minmax(110px, 1fr) minmax(90px, 0.75fr) auto auto;
   align-items: end;
 }
 .split {
@@ -505,7 +473,7 @@ body:has(dialog[open]) {
 #list {
   max-height: 68vh;
   overflow: auto;
-  padding: 3px;
+  padding: 0;
 }
 .map {
   height: 390px;
@@ -611,13 +579,6 @@ body:has(dialog[open]) {
     grid-template-columns: 1fr;
     margin: 8px 0;
   }
-  .stats {
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-  .stats button {
-    padding: 14px;
-  }
   .map {
     height: 300px;
   }
@@ -637,5 +598,395 @@ body:has(dialog[open]) {
   }
   #walking-scene {
     background: #223651;
+  }
+}
+
+/* Die Verwaltung nutzt die volle Breite für Kontakte und kurze Eingabezeilen. */
+.admin header .bar {
+  padding-block: 11px;
+}
+.admin .bar,
+.admin .actions,
+.admin nav,
+.admin .grid,
+.filters {
+  gap: 10px;
+}
+.admin h1 {
+  font-size: 1.55rem;
+  margin: 18px 0 12px;
+}
+.admin h2,
+dialog h2 {
+  font-size: 1.25rem;
+}
+.admin .grid {
+  margin: 4px 0;
+}
+.admin button,
+dialog button {
+  font-size: 0.89rem;
+  padding: 8px 11px;
+  border-radius: 9px;
+}
+.admin .panel,
+dialog {
+  padding: 17px;
+  border-radius: 14px;
+}
+.admin .banner {
+  padding: 3px 10px;
+  border-radius: 9px;
+  font-size: 0.88rem;
+}
+.admin .actions {
+  margin-block: 8px;
+}
+.admin .tick {
+  min-height: 36px;
+}
+.admin details,
+dialog details {
+  padding: 8px 0;
+}
+.admin summary,
+dialog summary {
+  font-size: 0.91rem;
+}
+.admin textarea,
+dialog textarea {
+  line-height: 1.35;
+}
+.admin form .grid,
+.admin fieldset {
+  margin: 0;
+}
+.admin .tabs {
+  gap: 8px;
+}
+.tabs button:not(.selected) {
+  background: var(--paper);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.admin .tabs button.selected {
+  background: var(--blue);
+  color: var(--paper);
+  outline: 0;
+}
+.admin .tabs button:nth-child(n + 2)::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1262d6;
+  margin-right: 6px;
+}
+.admin .tabs button:nth-child(3)::before {
+  background: #187854;
+}
+.admin .tabs button:nth-child(4)::before {
+  background: #bb5206;
+}
+.admin .tabs button.selected::before {
+  background: currentColor;
+}
+#count {
+  margin: 6px 0;
+}
+#list {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--paper);
+}
+#list > p {
+  padding: 5px 16px;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1.3fr 0.62fr 1.95fr 1.4fr 1fr 0.95fr;
+  align-items: center;
+  padding: 7px 14px;
+  gap: 12px;
+  font-size: 0.86rem;
+  line-height: 1.25;
+}
+.row + .row {
+  border-top: 1px solid var(--border);
+}
+.row.heading {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.77rem;
+  font-weight: 650;
+  z-index: 1;
+}
+.row:not(.heading):hover {
+  background: var(--soft);
+}
+.row.selected {
+  outline-offset: -2px;
+}
+.admin .row button.link {
+  padding: 2px 0;
+  min-width: 0;
+}
+.row small {
+  display: none;
+}
+.contactName {
+  display: block;
+}
+.numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 9px;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+.numbers a:last-child {
+  color: var(--green);
+  font-size: 0.8rem;
+}
+.row .badge {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 0.78rem;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+.badge i {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 20px;
+  align-items: baseline;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 0.92rem;
+  line-height: 1.35;
+  margin: 10px 0;
+}
+.facts > span {
+  color: var(--muted);
+}
+.facts .contactName,
+.facts .numbers {
+  display: inline-flex;
+  margin-right: 10px;
+}
+.admin .facts button.link {
+  padding: 0 6px;
+}
+.routesList .panel {
+  margin: 7px 0;
+  padding: 8px 14px;
+}
+.routesList strong {
+  flex: 1;
+}
+.admin .address button {
+  display: block;
+}
+.split .row {
+  grid-template-columns: 1.2fr auto auto;
+  gap: 4px 10px;
+  padding: 8px 12px;
+}
+.split .row.heading,
+.split .row .wish {
+  display: none;
+}
+.split .parent {
+  grid-column: 1/3;
+  grid-row: 2;
+}
+.split .badge {
+  grid-column: 3;
+  grid-row: 1;
+}
+.split .address {
+  grid-row: 2;
+  grid-column: 3;
+}
+#signup .pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+#signup p {
+  font-size: 0.9rem;
+  margin: 0;
+}
+#signup .actions {
+  margin: 4px 0;
+}
+#signup .map.small {
+  height: clamp(170px, 30dvh, 290px);
+}
+@media (max-width: 1000px) {
+  .row:not(.heading) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 5px 12px;
+    padding: 8px 12px;
+  }
+  .row.heading {
+    display: none;
+  }
+  .parent {
+    grid-column: 1/3;
+    grid-row: 2;
+  }
+  .address {
+    grid-column: 1/3;
+    grid-row: 3;
+  }
+  .badge {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .wish {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .history .row small {
+    display: block;
+  }
+  .history .row span:nth-child(5),
+  .history .row span:nth-child(6) {
+    grid-row: 3;
+  }
+  .admin .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .admin .filters label:first-child {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 600px) {
+  .admin .panel,
+  dialog {
+    padding: 12px;
+  }
+  .admin .tabs {
+    gap: 5px;
+  }
+  .admin .tabs button {
+    font-size: 0.78rem;
+    padding: 7px;
+  }
+  .admin .tabs button:nth-child(n + 2)::before {
+    display: none;
+  }
+  .admin .filters {
+    gap: 4px 9px;
+  }
+  .admin .row:not(.heading) {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 31%);
+    gap: 4px 6px;
+    padding: 7px 9px;
+  }
+  .admin .row button.link {
+    padding-block: 6px;
+  }
+  .row .badge {
+    font-size: 0.72rem;
+    padding: 4px 6px;
+  }
+  .admin .row .numbers a {
+    padding-block: 5px;
+  }
+  .facts {
+    gap: 6px 10px;
+    padding: 9px;
+  }
+  .facts .numbers a {
+    padding-block: 5px;
+  }
+  #signup .pair {
+    grid-template-columns: 1fr;
+  }
+  #list {
+    max-height: none;
+  }
+}
+@media (pointer: coarse) {
+  input:not([type='checkbox']),
+  select,
+  textarea,
+  .admin button:not(.link),
+  dialog button:not(.link) {
+    min-height: 44px;
+  }
+  input[type='checkbox'] {
+    width: 22px;
+    height: 22px;
+  }
+}
+.filters .more {
+  display: none;
+}
+@media (max-width: 900px) {
+  .admin header .bar {
+    position: relative;
+    padding: 9px 0 3px;
+    gap: 4px;
+  }
+  .admin .brand {
+    max-width: 65%;
+  }
+  .admin header #nav {
+    width: 100%;
+    padding: 3px;
+    gap: 2px;
+    justify-content: space-between;
+  }
+  #nav [data-action='logout'] {
+    position: absolute;
+    right: 2px;
+    top: 7px;
+    min-height: 36px;
+  }
+  .admin #nav [data-action='page'] {
+    font-size: clamp(0.65rem, 3.2vw, 0.9rem);
+    padding: 6px 3px;
+    min-height: 40px;
+  }
+  .admin h1 {
+    font-size: 1.28rem;
+    margin: 10px 0;
+  }
+  .admin .tabs {
+    margin: 4px 0;
+  }
+  .admin .filters {
+    margin: 5px 0 7px;
+  }
+  .admin .filters label:first-child {
+    grid-column: 1;
+  }
+  .filters .more {
+    display: block;
+  }
+  .admin .filters:not(.expanded) {
+    grid-template-columns: 1fr auto;
+  }
+  .filters:not(.expanded) > :nth-child(n + 3) {
+    display: none;
+  }
+  .admin .filters.expanded .more {
+    justify-self: end;
   }
 }

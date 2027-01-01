@@ -7,7 +7,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .models import db, Settings, Sync, Admin
+from .models import db, Settings, Admin
 
 
 def create_app(config=None):
@@ -117,8 +117,10 @@ def create_app(config=None):
 
 
 def initialize():
+    from .maintenance import upgrade, cleanup
+
     db.create_all()
-    for model in (Settings, Sync):
-        if not db.session.get(model, 1):
-            db.session.add(model(id=1))
-    db.session.commit()
+    upgrade()
+    if not db.session.get(Settings, 1):
+        db.session.add(Settings(id=1))
+    cleanup()

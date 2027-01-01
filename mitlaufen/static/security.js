@@ -64,7 +64,7 @@ async function verified(data) {
   const r = await api('factor/finish', data);
   modal.close();
   enrolling = false;
-  await reload(state.admin ? 'Sicherheit' : 'Übersicht');
+  await reload(state.admin ? 'Sicherheit' : 'Interessenten');
   if (r.codes) showCodes(r.codes);
 }
 async function authAction(op, id, data = {}) {

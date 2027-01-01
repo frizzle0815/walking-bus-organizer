@@ -111,7 +111,10 @@ function pin(label, color = '#1262d6') {
 }
 function mapAt(id, lines = [], school = true) {
   const p = state.profile.point;
-  const map = L.map(id, { scrollWheelZoom: false, maxZoom: 19 }).setView(p || [51.2, 10.4], p ? 15 : 6);
+  const map = L.map(id, { scrollWheelZoom: true, touchZoom: true, maxZoom: 19 }).setView(
+    p || [51.2, 10.4],
+    p ? 15 : 6,
+  );
   L.tileLayer(state.tiles, {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     maxZoom: 19,
