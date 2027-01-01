@@ -91,7 +91,9 @@ def create_app(config=None):
 
     @app.get("/assets/<path:name>")
     def assets(name):
-        if not name.startswith(("vendor/leaflet-", "vendor/markercluster-", "fonts/")) and name not in (
+        if not name.startswith(
+            ("vendor/leaflet-", "vendor/markercluster-", "vendor/libphonenumber-js-", "fonts/")
+        ) and name not in (
             "css/walking-scene.css",
             "js/walking-scene.js",
         ):

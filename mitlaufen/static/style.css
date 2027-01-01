@@ -286,7 +286,6 @@ aside,
 .panel,
 dialog,
 .contact,
-.summary,
 .banner {
   padding: clamp(16px, 3vw, 28px);
 }
@@ -310,8 +309,7 @@ i {
   margin-right: 10px;
 }
 .contact,
-.banner,
-.summary {
+.banner {
   border-radius: 20px;
   background: var(--mint);
   color: var(--green);
@@ -821,6 +819,58 @@ dialog textarea {
   grid-row: 2;
   grid-column: 3;
 }
+#signup {
+  grid-template-columns: minmax(0, 1fr);
+}
+#signup .tick {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 3px 8px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+#signup [aria-invalid] {
+  border-color: #c93742;
+  box-shadow: 0 0 0 1px #c93742;
+}
+.field-error {
+  color: #b02033;
+  line-height: 1.4;
+  grid-column: 1 / -1;
+}
+@media (prefers-color-scheme: dark) {
+  .field-error {
+    color: #ffabb3;
+  }
+}
+.review {
+  padding: 3px 12px 10px;
+  border-radius: 12px;
+  background: var(--bg);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.review h3 {
+  margin: 0;
+  color: var(--green);
+  font-size: 1rem;
+}
+.review dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: 3px 10px;
+}
+.review dt {
+  color: var(--muted);
+}
+.review dd {
+  margin: 0;
+  white-space: pre-wrap;
+  font-weight: 550;
+}
 #signup .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -832,6 +882,7 @@ dialog textarea {
 }
 #signup .actions {
   margin: 4px 0;
+  justify-content: space-between;
 }
 #signup .map.small {
   height: clamp(170px, 30dvh, 290px);

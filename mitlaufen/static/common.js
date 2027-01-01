@@ -57,7 +57,9 @@ async function api(url, body) {
   const data = await r.json().catch(() => ({ error: 'Dienst nicht erreichbar.' }));
   if (!r.ok) {
     if (r.status === 401 && state.admin) location.reload();
-    throw new Error(data.error || 'Bitte Eingaben prüfen.');
+    const error = new Error(data.error || 'Bitte Eingaben prüfen.');
+    error.field = data.field;
+    throw error;
   }
   return data;
 }
@@ -172,7 +174,9 @@ function pointPicker(id, initial, lines = [], school = true) {
 }
 function familyFields(f = {}, required = false, step = 0) {
   const must = required ? 'required' : '';
-  const grades = [...new Set(['Noch unbekannt', ...(state.profile.grades || []), f.grade].filter(Boolean))];
+  const grades = [
+    ...new Set(['Noch unbekannt', ...(state.profile.grades || []), !required && f.grade].filter(Boolean)),
+  ];
   return [
     input('Vorname des Kindes', 'first', f.first, 'text', must) +
       input('Nachname des Kindes', 'last', f.last, 'text', must) +
@@ -180,9 +184,17 @@ function familyFields(f = {}, required = false, step = 0) {
     input('Name eines Elternteils', 'parent', f.parent, 'text', must) +
       input('Handynummer', 'phone', f.phone, 'tel', must) +
       input('Zweiter Elternteil (optional)', 'second', f.second) +
-      input('Weitere Handynummer', 'phone2', f.phone2, 'tel') +
-      select('Könnt ihr begleiten?', 'help', ['', 'Gelegentlich', 'Regelmäßig', 'Aktuell nicht'], f.help),
-    input('Adresse mit Ort oder Punkt auf der Karte', 'address', f.address) +
-      area('Nachricht', 'message', f.message),
+      input('Zweite Handynummer (optional)', 'phone2', f.phone2, 'tel') +
+      select(
+        'Könnt ihr begleiten?',
+        'help',
+        [['', 'Noch offen'], 'Gelegentlich', 'Regelmäßig', 'Aktuell nicht'],
+        f.help,
+      ),
+    input(
+      required ? 'Adresse mit Ort (alternativ Kartenpunkt)' : 'Adresse mit Ort oder Punkt auf der Karte',
+      'address',
+      f.address,
+    ) + area('Nachricht', 'message', f.message),
   ][step];
 }

@@ -3,13 +3,18 @@
 import re
 from .maintenance import anniversary
 import phonenumbers
-from flask import abort, Blueprint, current_app, request, g
+from flask import abort, Blueprint, current_app, make_response, request, g
 from .models import db, Settings, Child, Admin, Line, LoginPolicy, now
 from .security import limit
 
 bp = Blueprint("api", __name__)
 STATES = ["Neu", "Kontaktiert", "Warteliste"]
 PROFILE = ["school", "address", "initiative", "intro", "contact", "legal", "privacy", "faq"]
+
+
+def invalid(key, message):
+    # Die Familie kann vom letzten Schritt aus direkt das betroffene Feld korrigieren.
+    abort(make_response({"field": key, "error": message}, 400))
 
 
 def field(data, key, size=100, required=False):
@@ -20,7 +25,7 @@ def field(data, key, size=100, required=False):
         or (required and not value.strip())
         or "\x00" in value
     ):
-        abort(400)
+        invalid(key, f"Bitte Eingabe prüfen (maximal {size} Zeichen).")
     return value.strip()
 
 
@@ -60,8 +65,10 @@ def public():
 
 
 def phone(d, key, required):
-    raw = field(d, key, 35, required)
+    raw = field(d, key, 35)
     if not raw:
+        if required:
+            invalid(key, "Bitte die Handynummer ergänzen.")
         return ""
     try:
         n = phonenumbers.parse(raw, "DE")
@@ -69,7 +76,7 @@ def phone(d, key, required):
             return phonenumbers.format_number(n, phonenumbers.PhoneNumberFormat.E164)
     except phonenumbers.NumberParseException:
         pass
-    abort(400, "Bitte eine gültige Telefonnummer eingeben.")
+    invalid(key, "Bitte eine gültige Telefonnummer eingeben, z. B. 0171 1234567.")
 
 
 def form(d, public=False):
@@ -85,13 +92,13 @@ def form(d, public=False):
         help=field(d, "help", 50),
         wish=field(d, "wish", 100),
     )
-    if bool(result["second"]) != bool(result["phone2"]):
-        abort(400, "Zweiten Kontakt vollständig eintragen.")
+    if result["phone2"] and not result["second"]:
+        invalid("second", "Bitte den Namen zur zweiten Handynummer ergänzen.")
     if public:
         if result["grade"] not in [*profile().profile["grades"], "Noch unbekannt"]:
-            abort(400, "Klasse prüfen.")
+            invalid("grade", "Die Klasse ist nicht mehr verfügbar. Bitte neu auswählen.")
         if not result["address"] and not result["point"]:
-            abort(400, "Bitte Adresse oder Kartenpunkt angeben.")
+            invalid("address", "Bitte Adresse oder Kartenpunkt angeben.")
         if d.get("consent") != True or d.get("website"):
             abort(400)
     return result
@@ -106,7 +113,7 @@ def apply():
     values = form(request.json, True)
     wishes = {l.published["name"] for l in Line.query.all() if l.published}
     if values["wish"] not in wishes | {"", "Keine passende Linie"}:
-        abort(400, "Bitte Linienauswahl prüfen.")
+        invalid("wish", "Die Wunschlinie ist nicht mehr verfügbar. Bitte neu auswählen.")
     child = Child(
         form=values, status="Warteliste" if values["wish"] == "Keine passende Linie" else "Neu"
     )

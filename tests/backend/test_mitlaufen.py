@@ -131,6 +131,25 @@ class Families(unittest.TestCase):
         self.post("passkey/finish", 403, credential={})
         self.assertEqual(self.client.get("/api/admin/state").status_code, 401)
 
+    def test_signup_errors_identify_the_field_without_storing_a_child(self):
+        for key, changes in [
+            ("phone", dict(phone="1234")),
+            ("phone2", dict(second="Pia")),
+            ("second", dict(phone2="01711234568")),
+            ("phone2", dict(second="Pia", phone2="1234")),
+            ("grade", dict(grade="Alte Klasse")),
+            ("address", dict(address=" ")),
+            ("wish", dict(wish="Alte Linie")),
+            ("message", dict(message="x" * 1501)),
+        ]:
+            with self.subTest(field=key):
+                error = self.post("apply", 400, **{**FORM, **changes})
+                self.assertEqual(error["field"], key)
+                self.assertTrue(error["error"])
+        self.assertEqual(Child.query.count(), 0)
+        self.post("apply", 201, **FORM, second="Pia", phone2="+49 171 1234568")
+        self.assertEqual(Child.query.one().form["phone2"], "+491711234568")
+
     def test_privacy_and_validation(self):
         self.post("apply", 201, **FORM)
         self.post("apply", 201, **{**FORM, "address": "", "point": [51.123, 6.456]})
