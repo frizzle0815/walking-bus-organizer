@@ -4,7 +4,7 @@ import re
 from .maintenance import anniversary
 import phonenumbers
 from flask import abort, Blueprint, current_app, request, g
-from .models import db, Settings, Child, Admin, Line, now
+from .models import db, Settings, Child, Admin, Line, LoginPolicy, now
 from .security import limit
 
 bp = Blueprint("api", __name__)
@@ -126,6 +126,7 @@ def state():
         version=p.version,
         tiles=current_app.config["TILES"],
         states=STATES,
+        require2fa=db.session.get(LoginPolicy, 1).require_2fa,
         lines=[
             dict(id=l.id, draft=l.draft, published=l.published, version=l.version)
             for l in Line.query.all()

@@ -1,11 +1,13 @@
 'use strict';
 let enrolling = false;
 function login(invited = false) {
+  enrolling = false;
   $('#nav').innerHTML = '';
   root.innerHTML = `<section class="panel narrow"><div class="eyebrow">Organisation</div><h1>${invited ? 'Zugang einrichten' : 'Willkommen zurück!'}</h1>
+ ${invited || !window.PublicKeyCredential ? '' : `<div class="direct-login">${btn('Mit Passkey anmelden', 'direct', 'primary big')}<small>Mit Gesicht, Fingerabdruck oder Geräte-PIN</small></div>`}
  <form id="login">${invited ? input('Einladungscode', 'invite', '', 'text', 'required') : input('Benutzername', 'name', '', 'text', 'required autocomplete="username"')}
  ${input(invited ? 'Neues Passwort · mindestens 12 Zeichen' : 'Passwort', 'password', '', 'password', 'required autocomplete="' + (invited ? 'new' : 'current') + '-password"')}
- <button class="primary">Weiter →</button></form>
+ <button class="${invited || !window.PublicKeyCredential ? 'primary' : 'soft'}">${invited ? 'Weiter →' : 'Mit Passwort anmelden'}</button></form>
  ${btn(invited ? 'Zur Anmeldung' : 'Ich habe eine Einladung', invited ? 'login' : 'claim', 'link')}</section>`;
 }
 function factors(result) {
@@ -18,12 +20,16 @@ function factors(result) {
 function securityView() {
   const a = state.admin;
   return `<section class="grid"><div class="panel"><h2>Meine Sicherheit</h2><p>${esc(a.name)} · Änderungen bis fünf Minuten nach Anmeldung möglich.</p>
- <h3>Passkeys</h3>${a.keys.map((k) => `<div class="bar">${esc(k.name)}${btn('Umbenennen', 'rename', 'link', k.id)}${btn('Entfernen', 'remove', 'link', k.id)}</div>`).join('')}
+ <h3>Passkeys</h3><p>Mit einem Passkey kannst du dich direkt ohne Benutzername und Passwort anmelden.</p>${a.keys.map((k) => `<div class="bar">${esc(k.name)}${btn('Umbenennen', 'rename', 'link', k.id)}${btn('Entfernen', 'remove', 'link', k.id)}</div>`).join('')}
  ${btn('+ Passkey hinzufügen', 'passkey', 'primary')}
  <h3>Authenticator-App</h3>${a.totp ? btn('Entfernen', 'removeTotp') : btn('Einrichten', 'totp')}
  <h3>${a.codes} Wiederherstellungscodes verfügbar</h3>${btn('Neue Codes erzeugen', 'codes')}
  <details><summary>Passwort ändern</summary><form id="password">${input('Neues Passwort', 'password', '', 'password', 'required minlength="12"')}<button>Ändern</button></form></details></div>
- <div class="panel"><h2>Organisationsteam</h2>${state.admins.map((u) => `<div class="bar">${esc(u.name)} · ${!u.active ? 'Deaktiviert' : u.invited ? 'Eingeladen' : 'Aktiv'}${u.active && u.id !== a.id ? btn('Deaktivieren', 'disable', 'link', u.id) : ''}</div>`).join('')}
+ <div class="panel"><h2>Passwort-Anmeldung</h2>
+ <p><strong>Zwei-Faktor-Authentifizierung für alle Admins · ${state.require2fa ? 'Aktiv' : 'Aus'}</strong></p>
+ <p>${state.require2fa ? 'Nach dem Passwort wird ein zweiter Nachweis abgefragt.' : 'Benutzername und Passwort genügen.'} Die direkte Passkey-Anmeldung bleibt immer möglich.</p>
+ ${btn(state.require2fa ? '2FA deaktivieren' : '2FA aktivieren', 'policy')}
+ <h2>Organisationsteam</h2>${state.admins.map((u) => `<div class="bar">${esc(u.name)} · ${!u.active ? 'Deaktiviert' : u.invited ? 'Eingeladen' : 'Aktiv'}${u.active && u.id !== a.id ? btn('Deaktivieren', 'disable', 'link', u.id) : ''}</div>`).join('')}
  <form id="invite">${input('Neuer Benutzername', 'name', '', 'text', 'required')}<button>Einladung erstellen</button></form></div></section>`;
 }
 const decode = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -32,17 +38,28 @@ const encode = (bytes) =>
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
-async function passkey() {
+async function passkey(direct = false) {
   if (!window.PublicKeyCredential)
     throw Error('Dieser Browser unterstützt keine Passkeys. Bitte die Authenticator-App verwenden.');
-  const create = enrolling || !!state.admin;
+  const create = !direct && (enrolling || !!state.admin);
   const name = create ? prompt('Name für den Passkey', 'Mein Gerät') : '';
   if (create && !name) return;
-  const o = await api('factor/start', { method: 'passkey' });
+  const o = await api(direct ? 'passkey/start' : 'factor/start', { method: 'passkey' });
   o.challenge = decode(o.challenge);
   if (o.user) o.user.id = decode(o.user.id);
   for (const k of o.allowCredentials || o.excludeCredentials || []) k.id = decode(k.id);
-  const c = await navigator.credentials[create ? 'create' : 'get']({ publicKey: o });
+  let c;
+  try {
+    c = await navigator.credentials[create ? 'create' : 'get']({ publicKey: o });
+  } catch (error) {
+    if (error.name === 'NotAllowedError')
+      throw Error(
+        direct
+          ? 'Kein Passkey ausgewählt. Versuche es erneut oder verwende dein Passwort.'
+          : 'Vorgang abgebrochen. Bitte erneut versuchen.',
+      );
+    throw error;
+  }
   const r = c.response;
   const response = { clientDataJSON: encode(r.clientDataJSON) };
   if (create) response.attestationObject = encode(r.attestationObject);
@@ -52,7 +69,7 @@ async function passkey() {
       signature: encode(r.signature),
       userHandle: r.userHandle ? encode(r.userHandle) : null,
     });
-  await verified({ credential: { id: c.id, rawId: encode(c.rawId), type: c.type, response }, name });
+  await verified({ credential: { id: c.id, rawId: encode(c.rawId), type: c.type, response }, name }, direct);
 }
 function showCodes(codes) {
   popup(
@@ -60,8 +77,8 @@ function showCodes(codes) {
     `<p>Jeder Code gilt einmal. Speichere diese Liste jetzt getrennt von deinem Gerät. Bisherige Codes sind ungültig.</p><pre>${codes.join('\n')}</pre>${btn('Gesichert', 'close', 'primary')}`,
   );
 }
-async function verified(data) {
-  const r = await api('factor/finish', data);
+async function verified(data, direct = false) {
+  const r = await api(direct ? 'passkey/finish' : 'factor/finish', data);
   modal.close();
   enrolling = false;
   await reload(state.admin ? 'Sicherheit' : 'Interessenten');
@@ -74,7 +91,15 @@ async function authAction(op, id, data = {}) {
     location.reload();
     return;
   }
+  if (op === 'direct') return passkey(true);
   if (op === 'passkey') return passkey();
+  if (op === 'policy') {
+    const message = state.require2fa
+      ? '2FA für alle Admins deaktivieren? Für den Zugriff auf die vertraulichen Anmeldedaten reichen dann Benutzername und Passwort.'
+      : '2FA für alle Passwort-Anmeldungen aktivieren? Alle Admins werden abgemeldet, auch du.';
+    if (!confirm(message)) return;
+    data.required = !state.require2fa;
+  }
   if (op === 'totp') {
     const r = await api('factor/start', { method: 'totp' });
     popup(
@@ -90,6 +115,10 @@ async function authAction(op, id, data = {}) {
   if (['disable', 'remove', 'removeTotp', 'codes'].includes(op) && !confirm('Änderung wirklich durchführen?'))
     return;
   const result = await api('admin/security', { op, id, ...data });
+  if (result.signOut) {
+    location.reload();
+    return;
+  }
   await reload('Sicherheit');
   if (result.codes) showCodes(result.codes);
   if (result.invite)

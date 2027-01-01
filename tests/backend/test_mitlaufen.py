@@ -66,6 +66,7 @@ class Families(unittest.TestCase):
         opts = self.post("factor/start")
         self.assertEqual(opts["rp"]["id"], "familien.example")
         self.assertEqual(opts["authenticatorSelection"]["userVerification"], "required")
+        self.assertEqual(opts["authenticatorSelection"]["residentKey"], "required")
         self.assertEqual(
             self.client.post(
                 "/api/factor/start", json={}, headers={"Origin": "https://other.example"}
@@ -79,6 +80,56 @@ class Families(unittest.TestCase):
         t.challenge = {**t.challenge, "until": now() - 1}
         db.session.commit()
         self.post("factor/finish", 403, credential={})
+
+    def test_optional_2fa_and_session_revocation(self):
+        off = dict(op="policy", required=False)
+        self.post("admin/security", 401, **off)
+        self.setup_factor()
+        self.assertTrue(self.client.get("/api/admin/state").json["require2fa"])
+        self.post("admin/security", 400, op="policy", required="false")
+        self.post("admin/security", **off)
+        initialize()
+        self.post("logout")
+        self.post("login", 403, name="Admin", password="wrong")
+        self.assertEqual(self.post("login", **self.pw)["stage"], "full")
+        state = self.client.get("/api/admin/state").json
+        self.assertFalse(state["require2fa"])
+        self.assertTrue(state["admin"]["totp"])
+        self.post("admin/security", op="policy", required=True)
+        self.assertEqual(self.client.get("/api/admin/state").status_code, 401)
+        self.assertEqual(self.post("login", **self.pw)["stage"], "login")
+        self.post("admin/security", 401, **off)
+
+    def test_password_only_invitation_and_lockout_guard(self):
+        self.setup_factor()
+        self.post("admin/security", op="policy", required=False)
+        invite = self.post("admin/security", op="invite", name="Anna")["invite"]
+        self.post("logout")
+        self.assertEqual(self.post("login", invite=invite, password="new-password")["stage"], "full")
+        self.post("login", 403, invite=invite, password="new-password")
+        self.post("logout")
+        self.post("login", **self.pw)
+        error = self.post("admin/security", 409, op="policy", required=True)
+        self.assertIn("Anna", error["error"])
+        self.post("admin/security", op="removeTotp")
+        error = self.post("admin/security", 409, op="policy", required=True)
+        self.assertIn("Admin", error["error"])
+
+    def test_direct_passkey_requires_fresh_challenge(self):
+        options = self.post("passkey/start")
+        self.assertFalse(options.get("allowCredentials"))
+        self.assertEqual(options["userVerification"], "required")
+        self.assertEqual(options["rpId"], "familien.example")
+        self.assertIsNone(Ticket.query.one().owner)
+        self.assertEqual(self.client.get("/api/admin/state").status_code, 401)
+        self.post("passkey/finish", 403, credential={"id": "unknown", "response": {}})
+        self.assertEqual(Ticket.query.count(), 0)
+        self.post("passkey/finish", 403, credential={})
+        self.post("passkey/start")
+        Ticket.query.one().until = now() - 1
+        db.session.commit()
+        self.post("passkey/finish", 403, credential={})
+        self.assertEqual(self.client.get("/api/admin/state").status_code, 401)
 
     def test_privacy_and_validation(self):
         self.post("apply", 201, **FORM)

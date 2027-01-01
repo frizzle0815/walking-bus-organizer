@@ -990,3 +990,16 @@ dialog textarea {
     justify-self: end;
   }
 }
+
+.direct-login {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 0 16px;
+  margin-bottom: 16px;
+  text-align: center;
+}
+.direct-login button {
+  width: 100%;
+}
+.direct-login small {
+  margin-top: 7px;
+}

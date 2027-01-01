@@ -54,6 +54,13 @@ class Attempt(db.Model):
     at = db.Column(db.BigInteger, default=now)
 
 
+class LoginPolicy(db.Model):
+    """Gemeinsame Anmelderegel, getrennt vom öffentlichen Schulprofil."""
+
+    id = db.Column(db.Integer, primary_key=True)
+    require_2fa = db.Column(db.Boolean, nullable=False, default=True)
+
+
 class Settings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     profile = db.Column(db.JSON, default=dict)

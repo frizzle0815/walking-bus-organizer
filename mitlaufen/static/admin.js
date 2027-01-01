@@ -452,9 +452,12 @@ async function submit(f, d, b) {
     case 'filters':
       fill(false);
       return;
-    case 'login':
-      factors(await api('login', d));
+    case 'login': {
+      const result = await api('login', d);
+      if (result.stage === 'full') return reload('Interessenten');
+      factors(result);
       return;
+    }
     case 'code':
       await verified(d);
       return;

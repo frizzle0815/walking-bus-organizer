@@ -7,7 +7,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .models import db, Settings, Admin
+from .models import db, Settings, Admin, LoginPolicy
 
 
 def create_app(config=None):
@@ -121,6 +121,8 @@ def initialize():
 
     db.create_all()
     upgrade()
+    if not db.session.get(LoginPolicy, 1):
+        db.session.add(LoginPolicy(id=1))
     if not db.session.get(Settings, 1):
         db.session.add(Settings(id=1))
     cleanup()

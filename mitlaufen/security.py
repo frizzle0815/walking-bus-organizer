@@ -1,10 +1,11 @@
-"""Persönliche Konten mit Passwort und Passkey oder TOTP."""
+"""Anmeldung per Passkey oder Passwort mit konfigurierbarer 2FA."""
 
 import base64
 import hashlib
 import hmac
 import io
 import json
+import re
 import secrets
 import pyotp
 import qrcode
@@ -19,10 +20,21 @@ from webauthn.helpers.structs import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask import abort, Blueprint, current_app, request, jsonify, g
-from .models import db, Admin, Passkey, Ticket, Attempt, token, now
+from .models import db, Admin, Passkey, Ticket, Attempt, LoginPolicy, token, now
 
 bp = Blueprint("security", __name__)
 COOKIE = "__Host-mitlaufen"
+PASSKEY_COOKIE = "__Host-mitlaufen-challenge"
+
+
+def policy():
+    # Änderungen und neue Passwort-Sitzungen in derselben Reihenfolge abwickeln.
+    return db.session.get(LoginPolicy, 1, with_for_update=True)
+
+
+def user_handle(admin):
+    # Derselbe Handle wie bei bereits eingerichteten Passkeys.
+    return hashlib.sha256(str(admin.id).encode()).digest()
 
 
 def digest(value):
@@ -94,16 +106,26 @@ def login():
     if not isinstance(pw, str) or len(pw) > 256:
         abort(400)
     if data.get("invite"):
-        a = Admin.query.filter_by(invite=digest(str(data["invite"])), active=True).first()
+        a = (
+            Admin.query.filter_by(invite=digest(str(data["invite"])), active=True)
+            .with_for_update()
+            .first()
+        )
         if not a or a.until <= now():
             abort(403, "Einladung ungültig oder abgelaufen.")
         if len(pw) < 12:
             abort(400, "Bitte mindestens 12 Zeichen wählen.")
-        return open_session(a, "setup", password=generate_password_hash(pw))
-    a = Admin.query.filter_by(name=str(data.get("name")), active=True).first()
+        password = generate_password_hash(pw)
+        if policy().require_2fa:
+            return open_session(a, "setup", password=password)
+        a.password = password
+        a.invite = None
+        Ticket.query.filter_by(owner=a.id).delete()
+        return open_session(a, "full")
+    a = Admin.query.filter_by(name=str(data.get("name")), active=True).with_for_update().first()
     if not a or not a.password or not check_password_hash(a.password, pw):
         abort(403, "Zugangsdaten prüfen.")
-    return open_session(a, "login")
+    return open_session(a, "login" if policy().require_2fa else "full")
 
 
 @bp.post("/api/logout")
@@ -111,7 +133,8 @@ def logout():
     Ticket.query.filter_by(id=digest(request.cookies.get(COOKIE, ""))).delete()
     db.session.commit()
     response = jsonify(ok=True)
-    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="Strict")
+    for cookie in (COOKIE, PASSKEY_COOKIE):
+        response.delete_cookie(cookie, secure=True, httponly=True, samesite="Strict")
     return response
 
 
@@ -135,6 +158,90 @@ def complete(a, t):
     else:
         db.session.delete(t)
     return open_session(a, "full", extra)
+
+
+def verification_args(credential, challenge):
+    return dict(
+        credential=credential,
+        expected_challenge=wa.base64url_to_bytes(challenge),
+        expected_rp_id=current_app.config["RP_ID"],
+        expected_origin=current_app.config["ORIGIN"],
+        require_user_verification=True,
+    )
+
+
+def verify_key(key, args):
+    auth = wa.verify_authentication_response(
+        **args, credential_public_key=key.public, credential_current_sign_count=key.counter
+    )
+    key.counter = auth.new_sign_count
+
+
+@bp.post("/api/passkey/start")
+def start_signin():
+    limit("passkey-start", 30)
+    options = wa.generate_authentication_options(
+        rp_id=current_app.config["RP_ID"], user_verification=UserVerificationRequirement.REQUIRED
+    )
+    data = json.loads(wa.options_to_json(options))
+    cookie = token()
+    db.session.add(
+        Ticket(id=digest(cookie), stage="passkey", until=now() + 120, challenge=data["challenge"])
+    )
+    db.session.commit()
+    response = jsonify(data)
+    response.set_cookie(
+        PASSKEY_COOKIE, cookie, max_age=120, secure=True, httponly=True, samesite="Strict"
+    )
+    return response
+
+
+@bp.post("/api/passkey/finish")
+def finish_signin():
+    limit("passkey-finish", 30)
+    # Atomar verbrauchen, auch bei einem ungültigen Anmeldeversuch.
+    challenge = db.session.scalar(
+        db.delete(Ticket)
+        .where(
+            Ticket.id == digest(request.cookies.get(PASSKEY_COOKIE, "")),
+            Ticket.stage == "passkey",
+            Ticket.until > now(),
+        )
+        .returning(Ticket.challenge)
+    )
+    db.session.commit()
+    if not challenge:
+        abort(403, "Passkey bitte erneut anfordern.")
+    cred = request.json.get("credential")
+    error = "Passkey konnte nicht bestätigt werden."
+    if (
+        not isinstance(cred, dict)
+        or not isinstance(cred.get("id"), str)
+        or not re.fullmatch(r"[a-zA-Z0-9_-]+", cred["id"])
+        or not isinstance(cred.get("response"), dict)
+    ):
+        abort(403, error)
+    match = (
+        db.session.query(Admin, Passkey)
+        .join(Passkey)
+        .filter(Passkey.credential == cred["id"], Admin.active.is_(True), Admin.invite.is_(None))
+        .with_for_update()
+        .first()
+    )
+    if not match:
+        abort(403, error)
+    a, key = match
+    handle = cred["response"].get("userHandle")
+    expected = base64.urlsafe_b64encode(user_handle(a)).rstrip(b"=")
+    if not isinstance(handle, str) or handle != expected.decode():
+        abort(403, error)
+    try:
+        verify_key(key, verification_args(cred, challenge))
+    except (WebAuthnException, ValueError, TypeError, KeyError):
+        abort(403, error)
+    response = open_session(a, "full")
+    response.delete_cookie(PASSKEY_COOKIE, secure=True, httponly=True, samesite="Strict")
+    return response
 
 
 @bp.post("/api/factor/start")
@@ -164,10 +271,12 @@ def start():
             rp_id=rp,
             rp_name="Walking Bus",
             user_name=a.name,
-            user_id=hashlib.sha256(str(a.id).encode()).digest(),
+            user_id=user_handle(a),
             exclude_credentials=keys,
             authenticator_selection=AuthenticatorSelectionCriteria(
-                resident_key=ResidentKeyRequirement.PREFERRED, user_verification=uv
+                resident_key=ResidentKeyRequirement.REQUIRED,
+                require_resident_key=True,
+                user_verification=uv,
             ),
         )
     result = json.loads(wa.options_to_json(options))
@@ -205,22 +314,13 @@ def finish():
         cred = data.get("credential")
         if not isinstance(cred, dict):
             abort(400)
-        args = dict(
-            credential=cred,
-            expected_challenge=wa.base64url_to_bytes(challenge["value"]),
-            expected_rp_id=current_app.config["RP_ID"],
-            expected_origin=current_app.config["ORIGIN"],
-            require_user_verification=True,
-        )
+        args = verification_args(cred, challenge["value"])
         try:
             if t.stage == "login":
                 key = next((k for k in a.keys if k.credential == cred.get("id")), None)
                 if not key:
                     abort(403)
-                auth = wa.verify_authentication_response(
-                    **args, credential_public_key=key.public, credential_current_sign_count=key.counter
-                )
-                key.counter = auth.new_sign_count
+                verify_key(key, args)
             else:
                 verified = wa.verify_registration_response(**args)
                 identifier = base64.urlsafe_b64encode(verified.credential_id).decode().rstrip("=")
@@ -245,6 +345,26 @@ def manage():
     data = request.json
     op = data.get("op")
     name = str(data.get("name", "")).strip()[:80]
+    if op == "policy":
+        required = data.get("required")
+        if type(required) is not bool:
+            abort(400)
+        rule = policy()
+        if required and not rule.require_2fa:
+            missing = Admin.query.filter(
+                Admin.active.is_(True), Admin.invite.is_(None), Admin.totp.is_(None), ~Admin.keys.any()
+            ).all()
+            if missing:
+                abort(
+                    409,
+                    "Zuerst Passkey oder Authenticator einrichten für "
+                    + ", ".join(u.name for u in missing),
+                )
+            # Nach der Umstellung muss sich auch eine reine Passwort-Sitzung neu anmelden.
+            Ticket.query.filter_by(stage="full").delete()
+        rule.require_2fa = required
+        db.session.commit()
+        return {"ok": True, "signOut": required}
     if op == "invite" and name:
         return {"invite": invitation(name)}
     if op == "disable":
@@ -258,13 +378,13 @@ def manage():
         db.session.commit()
         return {"codes": result}
     elif op == "removeTotp":
-        if not a.keys:
+        if not a.keys and policy().require_2fa:
             abort(400, "Richte zuerst einen Passkey ein.")
         a.totp = None
     elif op in ("remove", "rename"):
         key = Passkey.query.filter_by(owner=a.id, id=data.get("id")).first_or_404()
         if op == "remove":
-            if not a.totp and len(a.keys) < 2:
+            if not a.totp and len(a.keys) < 2 and policy().require_2fa:
                 abort(400, "Ein zweiter Faktor muss erhalten bleiben.")
             db.session.delete(key)
         elif name:
