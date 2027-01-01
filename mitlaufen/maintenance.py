@@ -21,7 +21,13 @@ def anniversary(stamp):
 def upgrade():
     """Nur die alte Registrierungsdatenbank lesen, niemals die Betriebsdatenbank."""
     with db.engine.begin() as conn:
-        if "participant" not in {col["name"] for col in sa.inspect(conn).get_columns("child")}:
+        ops = Operations(MigrationContext.configure(conn))
+        columns = {col["name"] for col in sa.inspect(conn).get_columns("child")}
+        if "symbol" not in columns:
+            ops.add_column("child", sa.Column("symbol", sa.String(16)))
+        if "whatsapp" not in {col["name"] for col in sa.inspect(conn).get_columns("settings")}:
+            ops.add_column("settings", sa.Column("whatsapp", sa.Text()))
+        if "participant" not in columns:
             return
 
         metadata = sa.MetaData()
@@ -30,7 +36,6 @@ def upgrade():
         buses = sa.Table("sync", metadata, autoload_with=conn)
         names = {b["id"]: b["name"] for b in (conn.scalar(sa.select(buses.c.buses)) or [])}
         routes = {r.id: r.draft["name"] for r in conn.execute(lines.select())}
-        ops = Operations(MigrationContext.configure(conn))
         ops.add_column("child", sa.Column("closed_line", sa.String(100)))
         ops.add_column("child", sa.Column("expires", sa.BigInteger()))
 

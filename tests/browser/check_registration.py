@@ -1,6 +1,7 @@
 """Optionaler HTTPS-Test mit Playwright und virtuellem Plattform-Authenticator."""
 
 from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 from shutil import which
 from werkzeug.serving import make_server
 from mitlaufen import create_app, initialize, security
@@ -267,11 +268,76 @@ def browser(invite):
         page.wait_for_selector("#list .row strong")
         assert page.locator("main h1").inner_text() == "Interessenten"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.locator("#list").evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.locator("#list .kid small").first.get_attribute("title").startswith("Angemeldet am")
+        assert "Luftlinie" in page.locator("#list .wish").inner_text()
+        assert (
+            "Walking Bus"
+            in parse_qs(urlsplit(page.locator("#list .numbers a").last.get_attribute("href")).query)[
+                "text"
+            ][0]
+        )
+
+        def update(key, value):
+            with page.expect_response("**/api/admin/child") as saved:
+                page.locator("#list select[name=" + key + "]").select_option(value)
+            assert saved.value.status == 200
+
+        update("status", "Kontaktiert")
+        update("symbol", "star")
+        click("＋ Notiz")
+        with page.expect_response("**/api/admin/child") as saved:
+            page.locator(".note-box textarea").fill("Nachmittags anrufen")
+        assert saved.value.json()["child"]["notes"] == "Nachmittags anrufen"
+        # Eine parallele Änderung darf einen lokalen Entwurf nicht verwerfen.
+        current = saved.value.json()["child"]
+        res = page.request.post(
+            "https://localhost:5043/api/admin/child",
+            headers={"Origin": "https://localhost:5043"},
+            data=dict(id=current["id"], version=current["version"], op="update", notes="Andere Notiz"),
+        )
+        assert res.ok
+        page.locator(".note-box textarea").fill("Mein Entwurf")
+        page.wait_for_selector(".retry:not([hidden])")
+        assert "Andere Notiz" in page.locator(".retry").inner_text()
+        assert page.locator(".note-box textarea").input_value() == "Mein Entwurf"
+        with page.expect_response("**/api/admin/child") as saved:
+            click("Meinen Text übernehmen")
+        assert saved.value.json()["child"]["notes"] == "Mein Entwurf"
         click("Karte")
+        page.wait_for_selector("#map .pin")
+        page.locator("#list [data-action=focus]").click()
+        assert page.locator("#map").evaluate(
+            "el => [[50.94,6.96],...state.children.map(c=>c.form.point)].every(p=>el.testMap.getBounds().contains(p))"
+        )
+        assert "⭐" in page.locator("#map").text_content()
+        click("Bereich auswählen")
+        bounds = page.locator("#map").bounding_box()
+        page.locator("#map").click(position={"x": bounds["width"] - 10, "y": 12})
+        page.locator("#map").click(position={"x": 10, "y": bounds["height"] - 23})
+        page.wait_for_selector("#bulk select")
+        page.locator("#bulk select").select_option("moon")
+        with page.expect_response("**/api/admin/group") as bulk:
+            click("Gruppe zuweisen")
+        assert bulk.value.json()["children"][0]["symbol"] == "moon"
+        click("Linie planen")
+        assert page.locator("#planning [name=scope]").input_value() == "area"
+        page.wait_for_selector("#editor [title='Testkind Muster']")
+        click("Schließen")
+        click("Auswahl löschen")
+        update("symbol", "star")
         zoom("#map", True)
         click("Buslinien")
         click("+ Neue Linie")
         field("name", "Sonnenbus")
+        page.wait_for_selector("#editor [title='Testkind Muster']")
+        page.locator("#planning [name=filterSymbol]").select_option("moon")
+        assert page.locator("#editor [title='Testkind Muster']").count() == 0
+        page.locator("#planning [name=filterSymbol]").select_option("star")
+        click("Vorschau")
+        assert page.locator("#editor [title='Testkind Muster']").count() == 0
+        click("Weiter bearbeiten")
+        page.wait_for_selector("#editor [title='Testkind Muster']")
         zoom("#editor", True)
         page.locator("#editor").click(position={"x": 90, "y": 70})
         page.locator("#editor").click(position={"x": 165, "y": 125})
@@ -279,24 +345,47 @@ def browser(invite):
         page.wait_for_selector("text=Veröffentlicht · 2 Wegpunkte")
         click("Interessenten")
         click("Testkind Muster")
-        click("Angaben & Standort bearbeiten")
-        zoom("#location", True)
-        click("Angaben & Standort bearbeiten")
-        page.locator("#child [name=line]").select_option("1")
+        page.wait_for_selector("#list .facts")
+        assert not page.locator("#modal").is_visible()
+        assert page.locator("#list input, #list [name=phone]").count() == 0
+        assert "Ab September" in page.locator("#list .facts").inner_text()
+        page.locator("#list [name=line]").select_option("1")
         click("Zuordnen & abschließen")
         page.wait_for_selector("#list p")
         click("Historie")
         click("Testkind Muster")
+        assert "Mein Entwurf" in page.locator("#list .facts").inner_text()
+        page.locator("#list [data-action=historyMap]").click()
+        assert page.locator("#list .map").evaluate(
+            "el => [state.profile.point, state.children[0].form.point].every(p=>el.testMap.getBounds().contains(p))"
+        )
         click("Wieder öffnen")
         page.wait_for_selector("#list p")
         click("Interessenten")
         page.wait_for_selector("#list .row strong")
         page.set_viewport_size(dict(width=1260, height=920))
+        page.locator("#filters [name=symbol]").select_option("moon")
+        assert not page.locator("#list article").count()
+        page.locator("#filters [name=symbol]").select_option("star")
+        assert page.locator("#list article").count() == 1
         click("Karte")
         zoom("#map")
         click("Einstellungen")
+        click("Kommunikation")
+        field("whatsapp", "Hallo {Elternname} & {Kind} 👋\n{Initiative} · {Schule}")
+        assert "Anna Fischer & Emma" in page.locator("#sample").inner_text()
+        click("Vorlage speichern")
+        page.wait_for_selector("text=Gespeichert.")
+        click("Interessenten")
+        url = page.locator("#list .numbers a").last.get_attribute("href")
+        assert parse_qs(urlsplit(url).query)["text"] == [
+            "Hallo Anna & Testkind 👋\nLaufgruppe · Grundschule am Park"
+        ]
+        assert page.locator("#list [name=status]").input_value() == "Neu"
+        click("Einstellungen")
         zoom("#schoolmap")
-        click("Einstellungen speichern")
+        with page.expect_response("**/api/admin/profile"):
+            click("Einstellungen speichern")
         page.wait_for_selector("text=Gespeichert.")
         click("Sicherheit & Zugänge")
         click("Umbenennen")

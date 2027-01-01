@@ -64,6 +64,7 @@ class LoginPolicy(db.Model):
 class Settings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     profile = db.Column(db.JSON, default=dict)
+    whatsapp = db.Column(db.Text)
     version = db.Column(db.Integer, nullable=False)
     __mapper_args__ = {"version_id_col": version}
 
@@ -81,6 +82,7 @@ class Child(db.Model):
     created = db.Column(db.BigInteger, default=now)
     form = db.Column(db.JSON, default=dict)
     notes = db.Column(db.Text, default="")
+    symbol = db.Column(db.String(16))
     status = db.Column(db.String(32), default="Neu")
     line = db.Column(db.Integer, db.ForeignKey("line.id"))
     closed_line = db.Column(db.String(100))

@@ -215,6 +215,34 @@ function validate(form, data) {
   return !invalid;
 }
 
+function familyFields(f, step) {
+  if (step === 0) {
+    const grades = [...new Set(['Noch unbekannt', ...(state.profile.grades || [])].filter(Boolean))];
+    return (
+      input('Vorname des Kindes', 'first', f.first, 'text', 'required') +
+      input('Nachname des Kindes', 'last', f.last, 'text', 'required') +
+      select('Schulklasse', 'grade', grades, f.grade)
+    );
+  }
+  if (step === 1) {
+    const second =
+      input('Zweiter Elternteil', 'second', f.second) +
+      input('Zweite Handynummer', 'phone2', f.phone2, 'tel');
+    return (
+      input('Name eines Elternteils', 'parent', f.parent, 'text', 'required') +
+      input('Handynummer', 'phone', f.phone, 'tel', 'required') +
+      `<details id="second-contact" ${f.second || f.phone2 ? 'open' : ''}>
+        <summary>Zweiter Elternteil (optional)</summary><div class="pair">${second}</div></details>` +
+      select(
+        'Könnt ihr begleiten?',
+        'help',
+        [['', 'Noch offen'], 'Gelegentlich', 'Regelmäßig', 'Aktuell nicht'],
+        f.help,
+      )
+    );
+  }
+}
+
 function startFields() {
   return (
     `<p>Tippt auf die Karte, um euren ungefähren Wohnort oder einen frei gewählten Startpunkt zu markieren. Ihr könnt den Marker verschieben.</p>
@@ -246,7 +274,7 @@ function wizard(next, edit = false) {
       ? review()
       : step === 2
         ? startFields()
-        : `<div class="pair">${familyFields(entry, true, step)}</div>`;
+        : `<div class="pair">${familyFields(entry, step)}</div>`;
   const back = editing ? btn('Abbrechen', 'cancel') : step ? btn('Zurück', 'back') : '';
   const forward = editing ? 'Änderungen übernehmen' : step === 3 ? 'Interesse anmelden' : 'Weiter →';
   popup(

@@ -217,18 +217,90 @@ class Families(unittest.TestCase):
         self.post("apply", 201, **FORM, wish="Grün")
         return Child.query.one(), Line.query.one()
 
+    def update_child(self, child, expected=200, **changes):
+        return self.post(
+            "admin/child", expected, id=child.id, version=child.version, op="update", **changes
+        )
+
     def assign(self, child, line):
+        self.update_child(child, notes="Angerufen", status="Kontaktiert")
         self.post(
             "admin/child",
-            op="save",
+            op="assign",
             id=child.id,
             version=child.version,
             line=line.id,
             lineVersion=line.version,
-            status="Kontaktiert",
-            notes="Angerufen",
-            **FORM
         )
+
+    def test_private_inline_changes_and_conflict(self):
+        child, _ = self.setup_line()
+        original = dict(child.form)
+        v = child.version
+        result = self.update_child(child, notes="Teamnotiz", symbol="star")
+        self.assertGreater(result["child"]["version"], v)
+        self.post("admin/child", 409, op="update", id=child.id, version=v, notes="Andere Notiz")
+        self.update_child(child, status="Kontaktiert")
+        self.assertEqual(child.notes, "Teamnotiz")
+        self.assertEqual(child.symbol, "star")
+        for change in (
+            dict(first="Neu"),
+            dict(form={}),
+            dict(point=None),
+            dict(line=1),
+            dict(symbol="invalid"),
+            dict(status="Zugeordnet"),
+            dict(notes="x" * 4001),
+        ):
+            self.update_child(child, 400, **change)
+        self.assertEqual(child.form, original)
+        self.update_child(child, symbol="")
+        self.assertIsNone(child.symbol)
+        self.assertNotIn("Teamnotiz", self.client.get("/api/public").text)
+
+    def test_group_changes_are_atomic_and_private(self):
+        child, line = self.setup_line()
+        self.post("apply", 201, **FORM)
+        other = Child.query.filter(Child.id != child.id).one()
+
+        def selected():
+            return [dict(id=c.id, version=c.version) for c in [child, other]]
+
+        stale = selected()
+        self.update_child(other, notes="Hallo")
+        self.post("admin/group", 409, children=stale, symbol="heart")
+        self.assertIsNone(child.symbol)
+        self.post("admin/group", children=selected(), symbol="moon")
+        self.assertEqual([child.symbol, other.symbol], ["moon", "moon"])
+        self.assertNotIn("moon", self.client.get("/api/public").text)
+        self.assign(child, line)
+        self.post("admin/group", 409, children=selected(), symbol="tree")
+        self.update_child(child, 400, notes="Nicht erlaubt")
+        self.assertEqual(other.symbol, "moon")
+
+    def test_communication_is_private_and_versioned(self):
+        self.setup_factor()
+        state = self.client.get("/api/admin/state").json
+        self.assertIn("Walking Bus", state["whatsapp"])
+        msg = "Privater Text für {Elternname} & {Kind} 👋"
+        self.post("admin/communication", version=state["version"], whatsapp=msg)
+        self.post("admin/communication", 409, version=state["version"], whatsapp="Alt")
+        self.assertEqual(self.client.get("/api/admin/state").json["whatsapp"], msg)
+        self.assertNotIn("Privater Text", self.client.get("/api/public").text)
+        self.assertNotIn("whatsapp", self.client.get("/api/public").json["profile"])
+
+    def test_upgrade_preserves_registrations_and_settings(self):
+        self.post("apply", 201, **FORM)
+        db.session.remove()
+        with db.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE child DROP COLUMN symbol")
+            conn.exec_driver_sql("ALTER TABLE settings DROP COLUMN whatsapp")
+        initialize()
+        initialize()
+        self.assertIsNone(Child.query.one().symbol)
+        self.assertEqual(Child.query.one().form["phone"], "+491711234567")
+        self.assertIsNone(Settings.query.one().whatsapp)
+        self.assertTrue(Settings.query.one().profile["online"])
 
     def test_assignment_archives_restore_preserves_contact(self):
         child, line = self.setup_line()
@@ -272,9 +344,7 @@ class Families(unittest.TestCase):
         old = {**child.form, "address": "Am Markt", "point": None, "phone": "+49221234567"}
         child.form = old
         db.session.commit()
-        self.post(
-            "admin/child", op="save", id=child.id, version=child.version, status="Kontaktiert", **old
-        )
+        self.update_child(child, status="Kontaktiert")
         self.assertEqual(child.form["address"], "Am Markt")
         self.assertEqual(child.form["phone"], "+49221234567")
         self.assertIsNone(child.form["point"])
@@ -288,7 +358,7 @@ class Families(unittest.TestCase):
     def test_stale_line_and_unsupported_commands_cannot_close_a_child(self):
         child, line = self.setup_line()
         d = dict(id=child.id, version=child.version)
-        self.post("admin/child", 409, op="save", **d, line=line.id, lineVersion=0, status="Neu", **FORM)
-        self.post("admin/child", 404, op="save", **d, line=999, status="Neu", **FORM)
+        self.post("admin/child", 409, op="assign", **d, line=line.id, lineVersion=0)
+        self.post("admin/child", 404, op="assign", **d, line=999, lineVersion=1)
         self.post("admin/child", 400, op="transfer", **d)
         self.assertIsNone(child.archived)

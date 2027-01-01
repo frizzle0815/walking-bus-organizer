@@ -58,6 +58,7 @@ async function api(url, body) {
   if (!r.ok) {
     if (r.status === 401 && state.admin) location.reload();
     const error = new Error(data.error || 'Bitte Eingaben prüfen.');
+    error.status = r.status;
     error.field = data.field;
     throw error;
   }
@@ -186,7 +187,9 @@ function pointPicker(id, initial, lines = [], school = true, onChange = null) {
   }
   if (p) {
     place(p);
-    map.setView(p, 16, { animate: false });
+    if (school && state.profile.point)
+      map.fitBounds([p, state.profile.point], { padding: [52, 64], maxZoom: 17, animate: false });
+    else map.setView(p, 16, { animate: false });
   }
   map.on('click', (e) => place(toPoint(e.latlng)));
   if (!onChange) {
@@ -203,41 +206,4 @@ function pointPicker(id, initial, lines = [], school = true, onChange = null) {
     value: () => p,
     placeCenter: () => place(toPoint(map.getCenter())),
   };
-}
-
-function familyFields(f = {}, required = false, step = 0) {
-  const must = required ? 'required' : '';
-  if (step === 0) {
-    const grades = [
-      ...new Set(['Noch unbekannt', ...(state.profile.grades || []), !required && f.grade].filter(Boolean)),
-    ];
-    return (
-      input('Vorname des Kindes', 'first', f.first, 'text', must) +
-      input('Nachname des Kindes', 'last', f.last, 'text', must) +
-      select('Schulklasse', 'grade', grades, f.grade)
-    );
-  }
-  if (step === 1) {
-    const second =
-      input('Zweiter Elternteil', 'second', f.second) +
-      input('Zweite Handynummer', 'phone2', f.phone2, 'tel');
-    return (
-      input('Name eines Elternteils', 'parent', f.parent, 'text', must) +
-      input('Handynummer', 'phone', f.phone, 'tel', must) +
-      (required
-        ? `<details id="second-contact" ${f.second || f.phone2 ? 'open' : ''}>
-        <summary>Zweiter Elternteil (optional)</summary><div class="pair">${second}</div></details>`
-        : second) +
-      select(
-        'Könnt ihr begleiten?',
-        'help',
-        [['', 'Noch offen'], 'Gelegentlich', 'Regelmäßig', 'Aktuell nicht'],
-        f.help,
-      )
-    );
-  }
-  return (
-    input('Adresse mit Ort oder Punkt auf der Karte', 'address', f.address) +
-    area('Nachricht', 'message', f.message)
-  );
 }

@@ -8,6 +8,24 @@ from .models import db, Settings, Child, Admin, Line, LoginPolicy, now
 from .security import limit
 
 bp = Blueprint("api", __name__)
+SYMBOLS = {
+    "star": "⭐ Stern",
+    "moon": "🌙 Mond",
+    "sun": "☀️ Sonne",
+    "heart": "❤️ Herz",
+    "clover": "🍀 Kleeblatt",
+    "tree": "🌳 Baum",
+    "butterfly": "🦋 Schmetterling",
+    "rocket": "🚀 Rakete",
+}
+GREETING = """Hallo 👋
+vielen Dank für eure Anmeldung beim Walking Bus! 😊
+Wir freuen uns sehr über euer Interesse und würden gerne gemeinsam mit euch schauen, wie wir euren Schulweg organisieren können.
+
+Wann passt es euch für einen kurzen Austausch?
+
+Liebe Grüße
+Euer Walking-Bus-Team"""
 STATES = ["Neu", "Kontaktiert", "Warteliste"]
 PROFILE = ["school", "address", "initiative", "intro", "contact", "legal", "privacy", "faq"]
 
@@ -64,14 +82,12 @@ def public():
     )
 
 
-def phone(d, key, required, previous=None):
+def phone(d, key, required):
     raw = field(d, key, 35)
     if not raw:
         if required:
             invalid(key, "Bitte die Handynummer ergänzen.")
         return ""
-    if raw == previous:
-        return raw
     message = "Bitte eine gültige Handynummer eingeben, z. B. 0171 1234567."
     if not re.fullmatch(r"(?:0|\+)[0-9 ()/.-]+", raw):
         invalid(key, message)
@@ -86,18 +102,14 @@ def phone(d, key, required, previous=None):
     invalid(key, message)
 
 
-def form(d, public=False, previous=None):
-    previous = previous or {}
+def signup_form(d):
     result = {
-        k: field(d, k, 200, public and k in ("first", "last", "parent"))
+        k: field(d, k, 200, k in ("first", "last", "parent"))
         for k in ("first", "last", "parent", "second", "grade")
     }
-    # Alte Anmeldungen mit Festnetznummer oder Adresse bleiben im Admin bearbeitbar.
-    if not public and d.get("address"):
-        result["address"] = field(d, "address", 200)
     result.update(
-        phone=phone(d, "phone", public, previous.get("phone")),
-        phone2=phone(d, "phone2", bool(result["second"]), previous.get("phone2")),
+        phone=phone(d, "phone", True),
+        phone2=phone(d, "phone2", bool(result["second"])),
         point=point(d.get("point")),
         message=field(d, "message", 1500),
         help=field(d, "help", 50),
@@ -105,13 +117,12 @@ def form(d, public=False, previous=None):
     )
     if result["phone2"] and not result["second"]:
         invalid("second", "Bitte den Namen zur zweiten Handynummer ergänzen.")
-    if public:
-        if result["grade"] not in [*profile().profile["grades"], "Noch unbekannt"]:
-            invalid("grade", "Die Klasse ist nicht mehr verfügbar. Bitte neu auswählen.")
-        if result["point"] is None:
-            invalid("point", "Bitte setzt euren Startpunkt auf der Karte.")
-        if d.get("consent") != True or d.get("website"):
-            abort(400)
+    if result["grade"] not in [*profile().profile["grades"], "Noch unbekannt"]:
+        invalid("grade", "Die Klasse ist nicht mehr verfügbar. Bitte neu auswählen.")
+    if result["point"] is None:
+        invalid("point", "Bitte setzt euren Startpunkt auf der Karte.")
+    if d.get("consent") != True or d.get("website"):
+        abort(400)
     return result
 
 
@@ -121,7 +132,7 @@ def apply():
     p = profile()
     if not p.profile.get("online"):
         abort(404)
-    values = form(request.json, True)
+    values = signup_form(request.json)
     wishes = {l.published["name"] for l in Line.query.all() if l.published}
     if values["wish"] not in wishes | {"", "Keine passende Linie"}:
         invalid("wish", "Die Wunschlinie ist nicht mehr verfügbar. Bitte neu auswählen.")
@@ -144,6 +155,9 @@ def state():
         version=p.version,
         tiles=current_app.config["TILES"],
         states=STATES,
+        symbols=SYMBOLS,
+        whatsapp=p.whatsapp or GREETING,
+        defaultWhatsapp=GREETING,
         require2fa=db.session.get(LoginPolicy, 1).require_2fa,
         lines=[
             dict(id=l.id, draft=l.draft, published=l.published, version=l.version)
@@ -167,6 +181,15 @@ def state():
             for u in Admin.query.all()
         ],
     )
+
+
+@bp.post("/api/admin/communication")
+def communication():
+    p = profile()
+    check(p, request.json)
+    p.whatsapp = field(request.json, "whatsapp", 2000) or None
+    db.session.commit()
+    return {"ok": True}
 
 
 @bp.post("/api/admin/profile")
@@ -227,43 +250,98 @@ def line():
     return {"ok": True, "id": l.id}
 
 
+def symbol_value(d):
+    symbol = field(d, "symbol", 16)
+    if symbol and symbol not in SYMBOLS:
+        abort(400)
+    return symbol or None
+
+
+def set_symbol(c, symbol):
+    if c.symbol != symbol:
+        c.symbol = symbol
+        c.log("Gruppe · " + SYMBOLS.get(symbol, "Ohne Gruppe"), g.admin.name)
+
+
+@bp.post("/api/admin/group")
+def group():
+    d = request.json
+    items = d.get("children")
+    if not isinstance(items, list) or not items or "symbol" not in d:
+        abort(400)
+    symbol = symbol_value(d)
+    versions = {}
+    for item in items:
+        if not isinstance(item, dict) or type(item.get("id")) is not int or item["id"] in versions:
+            abort(400)
+        versions[item["id"]] = item
+    # In fester Reihenfolge sperren und erst nach vollständiger Prüfung schreiben.
+    children = (
+        Child.query.filter(Child.id.in_(versions), Child.archived.is_(None))
+        .order_by(Child.id)
+        .with_for_update()
+        .all()
+    )
+    if len(children) != len(versions):
+        abort(409, "Auswahl inzwischen geändert. Bitte aktualisieren.")
+    for c in children:
+        check(c, versions[c.id])
+    for c in children:
+        set_symbol(c, symbol)
+    db.session.commit()
+    return {"children": [c.data() for c in children]}
+
+
 @bp.post("/api/admin/child")
 def child():
     d = request.json
-    c = db.get_or_404(Child, d.get("id"), with_for_update=True)
-    check(c, d)
     op = d.get("op")
+    allowed = {
+        "update": {"status", "notes", "symbol"},
+        "assign": {"line", "lineVersion"},
+        "restore": set(),
+        "erase": set(),
+    }
+    if not isinstance(op, str) or op not in allowed or type(d.get("id")) is not int:
+        abort(400)
+    if d.keys() - {"id", "version", "op"} - allowed[op]:
+        abort(400, "Die Angaben der Familie können nicht geändert werden.")
+    c = db.get_or_404(Child, d["id"], with_for_update=True)
+    check(c, d)
     actor = g.admin.name
     if c.expires is not None and c.expires <= now():
         abort(404)
     if op == "erase":
         db.session.delete(c)
-    elif op == "restore" and c.archived is not None:
+        db.session.commit()
+        return {"ok": True}
+    if op == "restore" and c.archived is not None:
         c.status = "Neu"
         c.line = c.closed_line = c.archived = c.expires = None
         c.log("Wieder geöffnet", actor)
-    elif op == "save" and c.archived is None:
-        c.status = field(d, "status")
-        if c.status not in STATES:
-            abort(400)
-        values = form(d, previous=c.form)
-        values["wish"] = c.form.get("wish", "")
-        c.form = values
-        c.notes = field(d, "notes", 4000)
-        if d.get("line") is not None:
-            if type(d["line"]) is not int:
+    elif op == "update" and c.archived is None:
+        if "status" in d:
+            if d["status"] not in STATES:
                 abort(400)
-            route = db.get_or_404(Line, d["line"], with_for_update=True)
-            check(route, {"version": d.get("lineVersion")})
-            c.line = route.id
-            c.closed_line = route.draft["name"]
-            c.status = "Zugeordnet"
-            c.archived = now()
-            c.expires = anniversary(c.archived)
-            c.log(f"Zugeordnet · {c.closed_line}", actor)
-        else:
-            c.log(f"Bearbeitet · {c.status}", actor)
+            if c.status != d["status"]:
+                c.status = d["status"]
+                c.log("Status · " + c.status, actor)
+        if "symbol" in d:
+            set_symbol(c, symbol_value(d))
+        if "notes" in d:
+            c.notes = field(d, "notes", 4000)
+    elif op == "assign" and c.archived is None:
+        if type(d.get("line")) is not int:
+            abort(400)
+        route = db.get_or_404(Line, d["line"], with_for_update=True)
+        check(route, {"version": d.get("lineVersion")})
+        c.line = route.id
+        c.closed_line = route.draft["name"]
+        c.status = "Zugeordnet"
+        c.archived = now()
+        c.expires = anniversary(c.archived)
+        c.log(f"Zugeordnet · {c.closed_line}", actor)
     else:
         abort(400)
     db.session.commit()
-    return {"ok": True}
+    return {"ok": True, "child": c.data()}
