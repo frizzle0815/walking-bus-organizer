@@ -280,7 +280,7 @@ function wizard(next, edit = false) {
   popup(
     titles[step],
     `<div class="progress"><div style="width:${25 * (step + 1)}%"></div></div><small>${editing ? sections[step] + ' ändern' : 'Schritt ' + (step + 1) + ' von 4'}</small>
-     <form id="signup" novalidate><input hidden name="website" autocomplete="off">
+     <form id="signup" novalidate><label class="signup-check" aria-hidden="true">Webseite<input name="website" tabindex="-1" autocomplete="off" value="${esc(entry.website)}"></label>
      <div class="signup-body">${html}</div>
      <div class="actions">${back}<button class="primary">${forward}</button></div></form>`,
   );
@@ -346,11 +346,50 @@ function fitSignup() {
 }
 window.visualViewport?.addEventListener('resize', fitSignup);
 window.visualViewport?.addEventListener('scroll', fitSignup);
+let signupTicket;
+function startSignup() {
+  // Bereits beim Öffnen starten. Bei kurzzeitigem Netzausfall vor dem Absenden erneut versuchen.
+  signupTicket = api('signup/start', {})
+    .then((result) => result.ticket)
+    .catch(() => null);
+}
+async function sendSignup(data) {
+  let ticket = await signupTicket;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!ticket) ticket = (await api('signup/start', {})).ticket;
+    try {
+      const answer = await api('apply', { ...data, ticket });
+      if (answer.ok) return;
+      if (!answer.challenge) throw Error('Bitte die Anmeldung erneut abschicken.');
+      const encode = (value) => new TextEncoder().encode(value);
+      const key = await crypto.subtle.importKey('raw', encode(ticket), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          hash: 'SHA-256',
+          salt: encode(answer.challenge),
+          iterations: answer.iterations,
+        },
+        key,
+        256,
+      );
+      const proof = Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const result = await api('apply', { ...data, ticket, proof });
+      if (result.ok) return;
+      throw Error('Bitte die Anmeldung erneut abschicken.');
+    } catch (error) {
+      if (error.status !== 410 || attempt) throw error;
+      ticket = null;
+    }
+  }
+}
+
 function action(op, id) {
   if (op === 'center') picker.placeCenter();
   if (op === 'removePoint') picker.clear();
   if (op === 'route') showLines(state.lines.find((l) => l.id === id));
   if (op === 'join' || op === 'sibling') {
+    startSignup();
     entry = op === 'join' ? { wish } : { ...entry, first: '', grade: '', message: '', consent: false };
     wizard(0);
   }
@@ -374,7 +413,7 @@ async function submit(form, data) {
   Object.assign(entry, data);
   if (step < 3) return wizard(editing ? 3 : step + 1);
   try {
-    await api('apply', entry);
+    await sendSignup({ ...entry });
     if (!form.isConnected || !modal.open) return;
   } catch (error) {
     const index = fields.findIndex((group) => group.includes(error.field));

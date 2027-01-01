@@ -1273,3 +1273,33 @@ dialog:has(#signup) .progress {
 .direct-login small {
   margin-top: 7px;
 }
+
+.signup-check {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+#mail-panel {
+  margin-top: 16px;
+}
+#mail-panel h2,
+#mail-panel h3 {
+  margin: 0;
+}
+#mail-panel .grid {
+  align-items: start;
+  gap: 14px;
+}
+.review-item {
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.review-item p {
+  margin-block: 4px;
+  font-weight: 650;
+}
+.admin .tabs [data-action='review']::before {
+  background: #c93742;
+}

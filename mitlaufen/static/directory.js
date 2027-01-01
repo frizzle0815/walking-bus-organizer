@@ -1,5 +1,7 @@
 'use strict';
 
+const reviewStatus = 'Prüfen';
+const needsReview = (c) => c.status === reviewStatus;
 const drafts = new Map();
 const directoryPages = ['Interessenten', 'Karte', 'Historie'];
 const rowFor = (id) => $('#row-' + id);
@@ -41,6 +43,7 @@ function communication() {
   <div><h3>Vorschau mit Beispieldaten</h3><div class="pre banner" id="sample"></div>
   <small>Der Text im Link wird beim Öffnen an WhatsApp übermittelt. Verwendet persönliche Angaben nur, wenn sie nötig sind.</small></div></div></section>`,
   );
+  root.insertAdjacentHTML('beforeend', mailPanel());
   const el = $('#communication textarea');
   el.maxLength = 2000;
   el.oninput = () =>
@@ -141,9 +144,26 @@ function list(rows) {
       .join('')
   );
 }
+function reviewList(rows) {
+  return (
+    rows
+      .map(
+        (c) => `<article class="review-item" id="row-${c.id}">
+    <div class="bar"><strong>${esc(name(c))} · ${esc(c.form.grade)}</strong><small>${stamp(c.created)} · Löschung am ${date(c.expires)}</small></div>
+    <p>${esc(c.history.at(-1)?.action)}</p>
+    <div>${esc(c.form.parent)} · ${esc(c.form.phone)} ${esc(c.form.second)} ${esc(c.form.phone2)}</div>
+    <div class="pre">${esc(c.form.message)}</div><small>${esc(c.form.wish || 'Wunschlinie offen')} · ${distance(c)}</small>
+    <div class="actions">${btn('Freigeben', 'approve', 'primary', c.id)} ${btn('Spam löschen', 'erase', 'danger', c.id)}</div>
+  </article>`,
+      )
+      .join('') || '<p>Keine offenen Prüfungen.</p>'
+  );
+}
+
 function updateTabs() {
   if (archived()) return;
-  const all = state.children.filter((c) => !c.archived);
+  const all = state.children.filter((c) => !c.archived && !needsReview(c));
+  const count = state.children.filter(needsReview).length;
   $('.tabs').innerHTML = ['', ...state.states]
     .map((s, i) =>
       btn(
@@ -154,10 +174,17 @@ function updateTabs() {
       ),
     )
     .join('');
+  if (count || filters.status === reviewStatus)
+    $('.tabs').insertAdjacentHTML(
+      'beforeend',
+      btn('Prüfen · ' + count, 'review', filters.status === reviewStatus ? 'selected' : 'soft'),
+    );
 }
 function directory() {
   const map = page === 'Karte';
-  const all = state.children.filter((c) => !!c.archived === archived());
+  const all = state.children.filter(
+    (c) => !!c.archived === archived() && needsReview(c) === (filters.status === reviewStatus),
+  );
   const expanded = filters.route || filters.grade || filters.symbol || filters.missing;
   root.insertAdjacentHTML(
     'beforeend',
@@ -207,6 +234,7 @@ function fill(fit, keep = false) {
   filters = { status: filters.status, ...values($('#filters')) };
   const rows = state.children.filter(
     (c) =>
+      needsReview(c) === (filters.status === reviewStatus) &&
       !!c.archived === archived() &&
       (!filters.status || filters.status === c.status) &&
       (!filters.route || filters.route === (archived() ? c.closed_line || c.status : c.form.wish)) &&
@@ -220,6 +248,11 @@ function fill(fit, keep = false) {
   );
   if (archived()) rows.sort((a, b) => b.archived - a.archived);
   updateTabs();
+  if (filters.status === reviewStatus) {
+    $('#list').innerHTML = reviewList(rows);
+    $('#count').textContent = 'Ungeprüfte Anmeldungen · Keine Benachrichtigung vor der Freigabe';
+    return;
+  }
   const ids = new Set(rows.map((c) => c.id));
   const container = $('#list');
   if (keep && rows.length && rows.every((c) => rowFor(c.id))) {
@@ -510,6 +543,11 @@ async function directoryAction(op, id) {
     case 'cancelAssign':
       row.querySelector('[name=line]').value = '';
       row.querySelector('.confirmation').hidden = true;
+      break;
+    case 'approve':
+      await writeChild(c, 'approve');
+      fill(false);
+      notify('Anmeldung freigegeben.');
       break;
     case 'assign':
     case 'restore':

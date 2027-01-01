@@ -1,12 +1,35 @@
 """Eigenständige Registrierung ohne Zugriff auf Betriebsdaten."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
+from ipaddress import ip_network
+import os
+import re
+from threading import Barrier
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 import pyotp
-from mitlaufen import create_app, initialize, security, maintenance
-from mitlaufen.models import Child, Settings, Line, Ticket, now, db
+from sqlalchemy.engine import make_url
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from mitlaufen import create_app, initialize, mail, maintenance, security
+from mitlaufen.models import (
+    Admin,
+    Child,
+    Line,
+    MailAccount,
+    MailConfig,
+    MailJob,
+    Settings,
+    SignupEvent,
+    SignupTicket,
+    Ticket,
+    now,
+    db,
+)
 
 ORIGIN = "https://familien.example"
 FORM = dict(
@@ -22,12 +45,33 @@ FORM = dict(
 
 class Families(unittest.TestCase):
     def setUp(self):
-        app = create_app(
-            dict(SECRET_KEY="s" * 32, ORIGIN=ORIGIN, TESTING=True, SQLALCHEMY_DATABASE_URI="sqlite://")
+        config = dict(
+            SECRET_KEY="s" * 32, ORIGIN=ORIGIN, TESTING=True, SQLALCHEMY_DATABASE_URI="sqlite://"
         )
+        url = make_url(os.getenv("TEST_TOKEN_DB", "sqlite://"))
+        if url.get_backend_name() == "postgresql":
+            schema = "mitlaufen_test_" + uuid4().hex
+            config.update(
+                SQLALCHEMY_DATABASE_URI=url,
+                SQLALCHEMY_ENGINE_OPTIONS={"connect_args": {"options": f"-csearch_path={schema}"}},
+            )
+        app = create_app(config)
         ctx = app.app_context()
         ctx.push()
         self.addCleanup(ctx.pop)
+        if db.engine.dialect.name == "postgresql":
+            engine = db.engine
+            with engine.begin() as conn:
+                conn.execute(CreateSchema(schema))
+                self.assertEqual(conn.scalar(db.select(db.func.current_schema())), schema)
+
+            def cleanup_schema():
+                db.session.remove()
+                with engine.begin() as conn:
+                    conn.execute(DropSchema(schema, cascade=True))
+                engine.dispose()
+
+            self.addCleanup(cleanup_schema)
         initialize()
         self.client = app.test_client()
         self.invite = security.invitation("Admin")
@@ -36,7 +80,15 @@ class Families(unittest.TestCase):
         db.session.commit()
 
     def post(self, path, expected=200, **body):
+        if path == "apply" and "ticket" not in body:
+            body.update(self.post("signup/start"))
         response = self.client.post("/api/" + path, json=body, headers={"Origin": ORIGIN})
+        if path == "apply" and response.status_code == 202 and expected == 201:
+            check = response.json
+            body["proof"] = hashlib.pbkdf2_hmac(
+                "sha256", body["ticket"].encode(), check["challenge"].encode(), check["iterations"]
+            ).hex()
+            response = self.client.post("/api/apply", json=body, headers={"Origin": ORIGIN})
         self.assertEqual(response.status_code, expected, response.get_json())
         return response.get_json()
 
@@ -179,7 +231,7 @@ class Families(unittest.TestCase):
                 "phone2": "+43 664 1234567",
                 "address": "Am Markt",
                 "message": "Ab Mai",
-            }
+            },
         )
         values = Child.query.one().form
         self.assertNotIn("address", values)
@@ -362,3 +414,228 @@ class Families(unittest.TestCase):
         self.post("admin/child", 404, op="assign", **d, line=999, lineVersion=1)
         self.post("admin/child", 400, op="transfer", **d)
         self.assertIsNone(child.archived)
+
+    smtp = dict(
+        op="save",
+        revision=0,
+        host="smtp.example.org",
+        port=587,
+        username="account",
+        password="app-PW-abc",
+        name="Laufgruppe",
+        sender="team@example.org",
+        enabled=True,
+    )
+
+    def verify_mail(self):
+        self.setup_factor()
+        self.post("admin/mail", **self.smtp)
+        with patch.object(mail, "send") as send:
+            self.post("admin/mail", op="verify", address="someone@example.org")
+            code = re.search(r"\d{8}", send.call_args.args[3]).group()
+        self.post("admin/mail", op="confirm", code=code)
+        return MailAccount.query.one()
+
+    def test_smtp_private_and_fresh(self):
+        self.post("admin/mail", 401, **self.smtp)
+        self.setup_factor()
+        for change in (
+            dict(host="127.0.0.1"),
+            dict(port=25),
+            dict(sender="a@example.org\nBcc: other"),
+            dict(password=""),
+        ):
+            self.post("admin/mail", 400, **(self.smtp | change))
+        saved = self.post("admin/mail", **self.smtp)
+        self.assertNotIn("password", saved["mail"])
+        secret = self.smtp["password"]
+        self.assertNotIn(secret, self.client.get("/api/admin/state").text)
+        self.assertNotIn("smtp.example.org", self.client.get("/api/public").text)
+        cfg = MailConfig.query.one()
+        self.assertNotIn(secret.encode(), cfg.encrypted)
+        self.assertNotIn(b"smtp.example.org", cfg.encrypted)
+        change = self.smtp | dict(revision=1, password="")
+        self.post("admin/mail", 400, **(change | dict(host="other.example.org")))
+        self.post("admin/mail", **change)
+        self.assertEqual(mail.read_config(cfg)["password"], secret)
+        self.post("admin/mail", 409, **change)
+        Ticket.query.one().verified = now() - 301
+        db.session.commit()
+        self.post("admin/mail", 403, **(change | dict(revision=2)))
+        with patch.object(
+            mail.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.10", 587))]
+        ):
+            with self.assertRaises(OSError):
+                mail.public_socket("smtp.example.org", 587, 1)
+
+    def test_confirmation_expiry_and_limits(self):
+        self.setup_factor()
+        self.post("admin/mail", **self.smtp)
+        with patch.object(mail, "send") as send:
+            self.post("admin/mail", 400, op="test")
+            self.post("admin/mail", op="verify", address="abc@example.org")
+            code = re.search(r"\d{8}", send.call_args.args[3]).group()
+            self.post("admin/mail", 400, op="confirm", code="invalid")
+            self.post("apply", 201, **FORM)
+            self.assertEqual(MailJob.query.count(), 0)
+            MailAccount.query.one().expires = now() - 1
+            db.session.commit()
+            self.post("admin/mail", 400, op="confirm", code=code)
+            maintenance.cleanup()
+            self.assertIsNone(MailAccount.query.one().pending)
+            self.post("admin/mail", op="verify", address="abc@example.org")
+            self.post("admin/mail", 429, op="verify", address="abc@example.org")
+            self.assertEqual(send.call_count, 2)
+
+    def test_notification_retry_and_privacy(self):
+        owner = self.verify_mail().owner
+        with patch.object(mail, "send", side_effect=OSError("secret details")) as failed:
+            self.post("apply", 201, **FORM)
+            self.post("apply", 201, **FORM)
+            self.assertEqual(Child.query.count(), 1)
+            failed.assert_not_called()
+            mail.dispatch()
+            mail.dispatch()
+            failed.assert_called_once()
+        job = MailJob.query.one()
+        self.assertEqual(job.attempts, 1)
+        self.assertIsNone(job.sent)
+        self.assertNotIn("secret details", mail.settings(owner)["error"])
+        retry = job.due + 1
+        db.session.remove()
+        with patch.object(mail, "now", return_value=retry), patch.object(mail, "send") as sent:
+            mail.dispatch()
+            mail.dispatch()
+            sent.assert_called_once()
+            _, recipient, subject, body, identifier = sent.call_args.args
+            self.assertEqual(identifier, failed.call_args.args[-1])
+            self.assertEqual(recipient, "someone@example.org")
+            self.assertIn(ORIGIN + "/admin", body)
+            for private in ("Ella", "Musterfrau", "Lisa", "1711234567", "51.1"):
+                self.assertNotIn(private, subject + body)
+        self.assertEqual(mail.settings(owner)["queued"], 0)
+        self.post("admin/mail", op="remove")
+        self.assertEqual(MailAccount.query.count() + MailJob.query.count(), 0)
+
+    def test_batch_and_admin_recipients(self):
+        self.verify_mail()
+        for name, active in (("Anna", True), ("Tim", False)):
+            person = Admin(name=name, active=active)
+            db.session.add(person)
+            db.session.flush()
+            db.session.add(MailAccount(owner=person.id, address=name + "@example.org"))
+        for i in range(7):
+            child = Child()
+            db.session.add(child)
+            mail.enqueue(child)
+        db.session.commit()
+        self.assertEqual(MailJob.query.count(), 14)
+        with patch.object(mail, "send") as send:
+            mail.dispatch()
+            self.assertEqual(send.call_count, 10)
+            self.assertEqual(MailJob.query.filter_by(summary=True).count(), 4)
+            with patch.object(mail, "now", return_value=now() + 901):
+                mail.dispatch()
+                self.assertEqual(send.call_count, 12)
+                self.assertIn("2 neue", send.call_args.args[2])
+        security.invitation("Anna", Admin.query.filter_by(name="Anna").one())
+        self.assertEqual(MailJob.query.count(), 7)
+
+    def test_review_approval_and_expiry(self):
+        self.verify_mail()
+        self.post("apply", 201, **FORM, message="www.example.org", wish="Keine passende Linie")
+        child = Child.query.one()
+        self.assertEqual(child.status, "Prüfen")
+        self.assertEqual(MailJob.query.count(), 0)
+        self.update_child(child, 400, status="Neu")
+        data = dict(id=child.id, version=child.version)
+        self.post("admin/group", 409, children=[data], symbol="star")
+        self.post("admin/child", op="approve", **data)
+        self.assertIsNone(child.expires)
+        self.assertEqual(child.status, "Warteliste")
+        self.assertEqual(MailJob.query.count(), 1)
+        self.post("apply", 201, **FORM, message="Casino")
+        self.assertEqual(Child.query.filter_by(status="Prüfen").count(), 1)
+        with patch.object(maintenance, "now", return_value=now() + 14 * 86400 + 1):
+            maintenance.cleanup()
+        self.assertEqual(Child.query.count(), 1)
+        self.assertEqual(SignupEvent.query.count(), 0)
+
+    def test_signup_ticket_and_challenge(self):
+        self.post("apply", 400, ticket=None, **FORM)
+        expired = self.post("signup/start")
+        SignupTicket.query.one().created = now() - 3601
+        db.session.commit()
+        self.post("apply", 410, **expired, **FORM)
+        current = self.post("signup/start")
+        self.post("apply", 400, **current, **FORM, website="spam")
+        self.post("apply", 202, **current, **FORM, message="www.example.org")
+        self.post("apply", 400, **current, **FORM, message="www.example.org", proof="wrong")
+        self.assertEqual(Child.query.count(), 0)
+        current = self.post("signup/start")
+        self.post("apply", 201, **current, **FORM)
+        self.post("apply", 410, **current, **FORM)
+        self.assertEqual(Child.query.count(), 1)
+
+    def test_siblings_and_proxy(self):
+        for first in ("Emma", "Paul", "Anna", "Otto"):
+            self.post("apply", 201, **(FORM | dict(first=first)))
+        self.assertEqual(Child.query.filter_by(status="Neu").count(), 3)
+        self.assertEqual(Child.query.filter_by(status="Prüfen").one().form["first"], "Otto")
+        event = SignupEvent.query.first()
+        self.assertNotIn("1711234567", event.phone)
+        self.assertNotIn("127.0.0.1", event.ip)
+        app = self.client.application
+        with app.test_request_context(
+            "/",
+            environ_base={"REMOTE_ADDR": "10.1.2.3"},
+            headers={"X-Forwarded-For": "1.1.1.1, 198.51.100.42, 10.1.2.2"},
+        ):
+            self.assertEqual(security.client_ip(), "10.1.2.3")
+            app.config["TRUSTED_PROXIES"] = (ip_network("10.1.2.0/24"),)
+            self.assertEqual(security.client_ip(), "198.51.100.42")
+
+    def test_concurrent_signup_and_dispatch(self):
+        if db.engine.dialect.name != "postgresql":
+            self.skipTest("Zeilensperren benötigen PostgreSQL")
+        self.verify_mail()
+        app = self.client.application
+        barrier = Barrier(2, timeout=10)
+        clients = [app.test_client(), app.test_client()]
+        headers = {"Origin": ORIGIN}
+        tickets = [c.post("/api/signup/start", json={}, headers=headers).json for c in clients]
+        SignupTicket.query.update({"created": now() - 30})
+        db.session.commit()
+
+        def apply(i):
+            barrier.wait()
+            return clients[i].post("/api/apply", json=FORM | tickets[i], headers=headers).status_code
+
+        def deliver(i):
+            with app.app_context():
+                barrier.wait()
+                mail.dispatch()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(apply, range(2))), [201, 201])
+            self.assertEqual(Child.query.count(), 1)
+            self.assertEqual(MailJob.query.count(), 1)
+            with patch.object(mail, "send") as send:
+                list(pool.map(deliver, range(2)))
+                send.assert_called_once()
+
+    def test_ip_threshold_and_ticket_binding(self):
+        for i in range(4):
+            self.post("apply", 201, **(FORM | dict(first="Kind" + str(i), phone="0171123456" + str(i))))
+        ticket = self.post("signup/start")
+        foreign = self.client.application.test_client()
+        self.assertEqual(
+            foreign.post("/api/apply", json=FORM | ticket, headers={"Origin": ORIGIN}).status_code, 410
+        )
+        SignupTicket.query.update({"created": now() - 30})
+        db.session.commit()
+        self.post("apply", 202, **ticket, **FORM)
+        self.post("apply", 201, **ticket, **FORM)
+        self.assertEqual(Child.query.filter_by(status="Neu").count(), 5)
+        self.post("apply", 201, **(FORM | dict(first="Karl")))
+        self.assertIn("Netz", Child.query.filter_by(status="Prüfen").one().history[-1]["action"])

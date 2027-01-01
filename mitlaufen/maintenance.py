@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-from .models import Attempt, Child, Ticket, db, now
+from .models import Attempt, Child, Ticket, MailJob, MailAccount, SignupTicket, SignupEvent, db, now
 
 
 def anniversary(stamp):
@@ -94,6 +94,15 @@ def upgrade():
 
 def cleanup():
     stamp = now()
+    SignupTicket.query.filter(SignupTicket.created <= stamp - 3600).delete()
+    SignupEvent.query.filter(SignupEvent.created <= stamp - 86400).delete()
+    MailAccount.query.filter(MailAccount.expires <= stamp).update(
+        {"proof": None, "pending": None, "expires": None}
+    )
+    MailJob.query.filter(MailJob.sent <= stamp - 86400).delete()
+    MailJob.query.filter(MailJob.child_id.in_(db.select(Child.id).where(Child.expires <= stamp))).delete(
+        synchronize_session=False
+    )
     Child.query.filter(Child.expires <= stamp).delete()
     Ticket.query.filter(Ticket.until <= stamp).delete()
     Attempt.query.filter(Attempt.at <= stamp - 300).delete()

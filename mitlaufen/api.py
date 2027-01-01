@@ -4,8 +4,9 @@ import re
 from .maintenance import anniversary
 import phonenumbers
 from flask import abort, Blueprint, current_app, make_response, request, g
-from .models import db, Settings, Child, Admin, Line, LoginPolicy, now
+from .models import db, Settings, Child, Admin, Line, LoginPolicy, MailJob, now
 from .security import limit
+from . import mail, spam
 
 bp = Blueprint("api", __name__)
 SYMBOLS = {
@@ -121,7 +122,7 @@ def signup_form(d):
         invalid("grade", "Die Klasse ist nicht mehr verfügbar. Bitte neu auswählen.")
     if result["point"] is None:
         invalid("point", "Bitte setzt euren Startpunkt auf der Karte.")
-    if d.get("consent") != True or d.get("website"):
+    if d.get("consent") is not True or d.get("website"):
         abort(400)
     return result
 
@@ -132,16 +133,26 @@ def apply():
     p = profile()
     if not p.profile.get("online"):
         abort(404)
+    ticket = spam.check_ticket()
     values = signup_form(request.json)
     wishes = {l.published["name"] for l in Line.query.all() if l.published}
     if values["wish"] not in wishes | {"", "Keine passende Linie"}:
         invalid("wish", "Die Wunschlinie ist nicht mehr verfügbar. Bitte neu auswählen.")
+    response, reasons = spam.screen(ticket, values)
+    if response:
+        return response
     child = Child(
         form=values, status="Warteliste" if values["wish"] == "Keine passende Linie" else "Neu"
     )
     child.history = []
     child.log(f"Interesse angemeldet · Datenschutz bestätigt (Stand {p.version})", "Familie")
     db.session.add(child)
+    if reasons:
+        child.status = spam.REVIEW
+        child.expires = now() + 14 * 86400
+        child.log(" · ".join(reasons), "Spam-Schutz")
+    else:
+        mail.enqueue(child)
     db.session.commit()
     return {"ok": True}, 201
 
@@ -155,6 +166,7 @@ def state():
         version=p.version,
         tiles=current_app.config["TILES"],
         states=STATES,
+        mail=mail.settings(a.id),
         symbols=SYMBOLS,
         whatsapp=p.whatsapp or GREETING,
         defaultWhatsapp=GREETING,
@@ -277,7 +289,7 @@ def group():
         versions[item["id"]] = item
     # In fester Reihenfolge sperren und erst nach vollständiger Prüfung schreiben.
     children = (
-        Child.query.filter(Child.id.in_(versions), Child.archived.is_(None))
+        Child.query.filter(Child.id.in_(versions), Child.archived.is_(None), Child.status != spam.REVIEW)
         .order_by(Child.id)
         .with_for_update()
         .all()
@@ -300,6 +312,7 @@ def child():
         "update": {"status", "notes", "symbol"},
         "assign": {"line", "lineVersion"},
         "restore": set(),
+        "approve": set(),
         "erase": set(),
     }
     if not isinstance(op, str) or op not in allowed or type(d.get("id")) is not int:
@@ -312,10 +325,18 @@ def child():
     if c.expires is not None and c.expires <= now():
         abort(404)
     if op == "erase":
+        MailJob.query.filter_by(child_id=c.id).delete()
         db.session.delete(c)
         db.session.commit()
         return {"ok": True}
-    if op == "restore" and c.archived is not None:
+    if c.status == spam.REVIEW:
+        if op != "approve":
+            abort(400)
+        c.status = "Warteliste" if c.form.get("wish") == "Keine passende Linie" else "Neu"
+        c.expires = None
+        c.log("Freigegeben", actor)
+        mail.enqueue(c)
+    elif op == "restore" and c.archived is not None:
         c.status = "Neu"
         c.line = c.closed_line = c.archived = c.expires = None
         c.log("Wieder geöffnet", actor)

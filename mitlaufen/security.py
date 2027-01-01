@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import io
+from ipaddress import ip_address
 import json
 import re
 import secrets
@@ -41,8 +42,24 @@ def digest(value):
     return hmac.new(current_app.secret_key.encode(), value.encode(), "sha256").hexdigest()
 
 
-def limit(kind, count=12):
-    bucket = digest(kind + ":" + str(request.remote_addr))
+def client_ip():
+    peer = ip_address(request.remote_addr)
+    trusted = current_app.config["TRUSTED_PROXIES"]
+    for raw in reversed(request.access_route):
+        if not any(peer in network for network in trusted):
+            break
+        try:
+            peer = ip_address(raw.strip())
+        except ValueError:
+            break
+    return str(peer)
+
+
+def limit(kind, count=12, *, identity=None):
+    bucket = digest(kind + ":" + (identity or client_ip()))
+    if db.engine.dialect.name == "postgresql":
+        # Auch bei gleichzeitigen Anfragen darf das Limit nicht überschritten werden.
+        db.session.execute(db.select(db.func.pg_advisory_xact_lock(int(bucket[:15], 16))))
     if Attempt.query.filter(Attempt.bucket == bucket, Attempt.at > now() - 300).count() >= count:
         abort(429)
     db.session.add(Attempt(bucket=bucket))
@@ -52,6 +69,9 @@ def limit(kind, count=12):
 def invitation(name, admin=None):
     if admin:
         Ticket.query.filter_by(owner=admin.id).delete()
+        from .mail import forget_account
+
+        forget_account(admin.id)
         admin.keys = []
         admin.totp = admin.password = None
         admin.codes = []
@@ -371,6 +391,9 @@ def manage():
         other = db.get_or_404(Admin, data.get("id"))
         if other.id == a.id:
             abort(400)
+        from .mail import forget_account
+
+        forget_account(other.id)
         other.active = False
         Ticket.query.filter_by(owner=other.id).delete()
     elif op == "codes":

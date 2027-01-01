@@ -1,4 +1,5 @@
 import os
+from ipaddress import ip_network
 from pathlib import Path
 from urllib.parse import urlparse
 import click
@@ -7,7 +8,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .models import db, Settings, Admin, LoginPolicy
+from .models import db, Settings, Admin, LoginPolicy, MailConfig
 
 
 def create_app(config=None):
@@ -16,11 +17,15 @@ def create_app(config=None):
         SQLALCHEMY_DATABASE_URI=os.getenv("REGISTRATION_DATABASE_URL"),
         ORIGIN=os.getenv("REGISTRATION_ORIGIN", "").rstrip("/"),
         SECRET_KEY=os.getenv("REGISTRATION_SECRET"),
+        TRUSTED_PROXIES=os.getenv("REGISTRATION_TRUSTED_PROXIES", ""),
         MAX_CONTENT_LENGTH=131072,
         TILES=os.getenv("MAP_TILES", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
         SQLALCHEMY_ENGINE_OPTIONS={"hide_parameters": True, "pool_pre_ping": True},
     )
     app.config.update(config or {})
+    app.config["TRUSTED_PROXIES"] = tuple(
+        ip_network(cidr.strip()) for cidr in app.config["TRUSTED_PROXIES"].split(",") if cidr.strip()
+    )
     origin = urlparse(app.config["ORIGIN"])
     if (
         origin.scheme != "https"
@@ -35,10 +40,12 @@ def create_app(config=None):
         raise ValueError("REGISTRATION_ORIGIN (HTTPS), REGISTRATION_SECRET und MAP_TILES prüfen.")
     app.config["RP_ID"] = origin.hostname
     db.init_app(app)
-    from . import security, api
+    from . import security, api, mail, spam
 
     app.register_blueprint(security.bp)
     app.register_blueprint(api.bp)
+    app.register_blueprint(mail.bp)
+    app.register_blueprint(spam.bp)
 
     @app.before_request
     def guard():
@@ -123,6 +130,8 @@ def initialize():
 
     db.create_all()
     upgrade()
+    if not db.session.get(MailConfig, 1):
+        db.session.add(MailConfig(id=1))
     if not db.session.get(LoginPolicy, 1):
         db.session.add(LoginPolicy(id=1))
     if not db.session.get(Settings, 1):

@@ -97,3 +97,56 @@ class Child(db.Model):
 
     def data(self):
         return {key: getattr(self, key) for key in self.__table__.columns.keys()}
+
+
+class MailConfig(db.Model):
+    """Getrennt vom öffentlich sichtbaren Schulprofil."""
+
+    id = db.Column(db.Integer, primary_key=True)
+    encrypted = db.Column(db.LargeBinary)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    revision = db.Column(db.Integer, nullable=False, default=0)
+    last_success = db.Column(db.BigInteger)
+    last_failure = db.Column(db.BigInteger)
+    error = db.Column(db.String(160))
+
+
+class MailAccount(db.Model):
+    owner = db.Column(db.Integer, db.ForeignKey("admin.id"), primary_key=True)
+    address = db.Column(db.String(254), unique=True)
+    pending = db.Column(db.String(254))
+    proof = db.Column(db.String(64))
+    expires = db.Column(db.BigInteger)
+    lease = db.Column(db.String(64))
+    locked_until = db.Column(db.BigInteger, nullable=False, default=0)
+
+
+class MailJob(db.Model):
+    """Ein Eintrag pro Anmeldung und Empfänger, ohne Nachrichtentext."""
+
+    owner = db.Column(db.Integer, db.ForeignKey("admin.id"), primary_key=True)
+    child_id = db.Column(db.Integer, db.ForeignKey("child.id", ondelete="CASCADE"), primary_key=True)
+    due = db.Column(db.BigInteger, default=now, nullable=False, index=True)
+    attempts = db.Column(db.Integer, default=0, nullable=False)
+    summary = db.Column(db.Boolean, default=False, nullable=False)
+    sent = db.Column(db.BigInteger)
+
+
+class SignupTicket(db.Model):
+    id = db.Column(db.String(64), primary_key=True)
+    browser = db.Column(db.String(64), nullable=False)
+    created = db.Column(db.BigInteger, default=now, nullable=False)
+    challenge = db.Column(db.String(64))
+    fast = db.Column(db.Boolean)
+    submission = db.Column(db.String(64))
+
+
+class SignupEvent(db.Model):
+    """Kurzlebige pseudonyme Schlüssel zur Erkennung von Mehrfacheinträgen."""
+
+    fingerprint = db.Column(db.String(64), primary_key=True)
+    ip = db.Column(db.String(64), index=True, nullable=False)
+    phone = db.Column(db.String(64), index=True, nullable=False)
+    phone2 = db.Column(db.String(64))
+    child_key = db.Column(db.String(64), nullable=False)
+    created = db.Column(db.BigInteger, default=now, nullable=False)

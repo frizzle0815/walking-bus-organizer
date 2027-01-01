@@ -104,7 +104,7 @@ function editor(id, selection = null) {
   );
   const map = mapAt('editor', []),
     layer = L.layerGroup().addTo(map);
-  const interested = state.children.filter((c) => !c.archived && c.form.point);
+  const interested = state.children.filter((c) => !c.archived && !needsReview(c) && c.form.point);
   const privateLayer = L.layerGroup().addTo(map);
   const routesLayer = L.layerGroup().addTo(map);
   let preview = false;
@@ -219,6 +219,7 @@ async function action(op, id, button) {
     case 'page':
       if (!['Karte', 'Interessenten'].includes(pages[id]) || !['Karte', 'Interessenten'].includes(page))
         filters = {};
+      if (filters.status === reviewStatus) filters = {};
       range = null;
       render(pages[id]);
       break;
@@ -230,8 +231,10 @@ async function action(op, id, button) {
       button.setAttribute('aria-expanded', String($('#filters').classList.toggle('expanded')));
       break;
     case 'filter':
+      const wasReview = filters.status === reviewStatus;
       filters.status = state.states[id - 1] || '';
-      fill(true);
+      if (wasReview) render(page);
+      else fill(true);
       break;
     case 'reset':
       filters = {};
@@ -248,6 +251,7 @@ async function action(op, id, button) {
     case 'discard':
     case 'bulk':
     case 'cancelAssign':
+    case 'approve':
     case 'assign':
     case 'restore':
     case 'erase':
@@ -260,6 +264,14 @@ async function action(op, id, button) {
       break;
     case 'security':
       render('Sicherheit');
+      break;
+    case 'mail-test':
+      return mailAction('test');
+    case 'mail-remove':
+      return mailAction('remove');
+    case 'review':
+      filters = { status: reviewStatus };
+      render('Interessenten');
       break;
     case 'communication':
       render('Kommunikation');
@@ -322,6 +334,12 @@ async function submit(f, d, b) {
     case 'settings':
       await api('admin/profile', { ...d, version: state.version, point: pick() });
       break;
+    case 'smtp':
+      return mailAction('save', d);
+    case 'verify-email':
+      return mailAction('verify', d);
+    case 'confirm-email':
+      return mailAction('confirm', d);
     case 'communication':
       await api('admin/communication', { ...d, version: state.version });
       break;

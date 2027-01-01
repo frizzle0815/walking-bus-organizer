@@ -1,5 +1,7 @@
 """Optionaler HTTPS-Test mit Playwright und virtuellem Plattform-Authenticator."""
 
+import re
+from unittest.mock import patch
 from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 from shutil import which
@@ -36,13 +38,14 @@ def exercise():
     server = make_server("127.0.0.1", 5043, app, ssl_context="adhoc")
     Thread(target=server.serve_forever, daemon=True).start()
     try:
-        browser(invite)
+        with patch("mitlaufen.mail.send") as send:
+            browser(invite, send)
     finally:
         server.shutdown()
         server.server_close()
 
 
-def browser(invite):
+def browser(invite, send):
     with sync_playwright() as pw:
         b = pw.chromium.launch(executable_path=which("chromium"))
         page = b.new_page(ignore_https_errors=True, viewport={"width": 1260, "height": 920})
@@ -255,6 +258,19 @@ def browser(invite):
         assert payload["message"] == "Ab September" and "address" not in payload
         assert len(payload["point"]) == 2 and payload["point"] != [50.982, 6.993]
         click("Schön, dass ihr mitlaufen möchtet!")
+        click("Weiteres Kind anmelden")
+        field("first", "Prüfkind")
+        page.locator("[name=grade]").select_option("1a")
+        for _ in range(3):
+            click("Weiter →")
+        # Auch nach Ablauf des Formularcodes bleiben alle Eingaben für die Browserprüfung erhalten.
+        page.route(
+            "**/api/apply", lambda r: r.fulfill(status=410, json={"error": "Abgelaufen"}), times=1
+        )
+        field("message", "www.example.org")
+        page.locator("[name=consent]").check()
+        page.locator("#signup button.primary").click()
+        click("Schön, dass ihr mitlaufen möchtet!")
         visit("/admin")
         click("Ich habe eine Einladung")
         field("invite", invite)
@@ -277,6 +293,13 @@ def browser(invite):
                 "text"
             ][0]
         )
+
+        assert "Prüfkind" not in page.locator("#list").inner_text()
+        click("Prüfen · 1")
+        assert "Weblink" in page.locator("#list").inner_text()
+        click("Spam löschen")
+        page.wait_for_selector("text=Keine offenen Prüfungen.")
+        click("Alle · 1")
 
         def update(key, value):
             with page.expect_response("**/api/admin/child") as saved:
@@ -372,10 +395,26 @@ def browser(invite):
         zoom("#map")
         click("Einstellungen")
         click("Kommunikation")
+        for key, value in dict(
+            host="smtp.example.org", username="test", password="testSMTP123", sender="team@example.org"
+        ).items():
+            page.locator(f"#smtp [name={key}]").fill(value)
+        page.locator("#smtp [name=enabled]").check()
+        click("SMTP speichern")
+        field("address", "tester@example.org")
+        click("Code anfordern")
+        page.wait_for_selector("#confirm-email")
+        field("code", re.search(r"\d{8}", send.call_args.args[3]).group())
+        click("Code bestätigen")
+        page.wait_for_selector("[data-action=mail-test]")
+        with page.expect_response("**/api/admin/mail") as saved:
+            click("Testmail senden")
+        assert saved.value.status == 200 and send.call_count == 2
+        assert page.locator("#smtp [name=password]").input_value() == ""
         field("whatsapp", "Hallo {Elternname} & {Kind} 👋\n{Initiative} · {Schule}")
         assert "Anna Fischer & Emma" in page.locator("#sample").inner_text()
         click("Vorlage speichern")
-        page.wait_for_selector("text=Gespeichert.")
+        page.get_by_text("Gespeichert.", exact=True).wait_for()
         click("Interessenten")
         url = page.locator("#list .numbers a").last.get_attribute("href")
         assert parse_qs(urlsplit(url).query)["text"] == [
@@ -386,7 +425,7 @@ def browser(invite):
         zoom("#schoolmap")
         with page.expect_response("**/api/admin/profile"):
             click("Einstellungen speichern")
-        page.wait_for_selector("text=Gespeichert.")
+        page.get_by_text("Gespeichert.", exact=True).wait_for()
         click("Sicherheit & Zugänge")
         click("Umbenennen")
         page.wait_for_selector("text=Testgerät")
