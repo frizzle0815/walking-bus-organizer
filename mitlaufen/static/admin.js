@@ -226,7 +226,7 @@ function details(c) {
       ? 'Zuordnen & abschließen'
       : 'Speichern');
   let marker;
-  pick = () => (marker ? marker() : f.point);
+  pick = () => (marker ? marker.value() : f.point);
   $('#corrections').ontoggle = () => {
     if (!$('#corrections')?.open || marker) return;
     marker = pointPicker(
@@ -342,7 +342,7 @@ function settings() {
  <h2>3 · Veröffentlichung</h2>${area('Impressum', 'legal', p.legal, 5)}${area('Datenschutzinformationen', 'privacy', p.privacy, 6)}
  ${tick('Webseite und Anmeldung freischalten', 'online', p.online)}<button class="primary">Einstellungen speichern</button></form>`,
   );
-  pick = pointPicker('schoolmap', p.point, [], false);
+  pick = pointPicker('schoolmap', p.point, [], false).value;
 }
 async function action(op, id, button) {
   switch (op) {
@@ -411,7 +411,7 @@ async function action(op, id, button) {
         'position',
         state.lines.map((l) => l.draft),
       );
-      L.marker(c.form.point, { icon: pin('●') }).addTo(detailMap);
+      L.marker(c.form.point, { icon: startIcon() }).addTo(detailMap);
       detailMap.setView(c.form.point, 16);
       break;
     }

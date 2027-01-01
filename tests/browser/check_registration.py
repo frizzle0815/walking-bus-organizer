@@ -45,6 +45,8 @@ def browser(invite):
     with sync_playwright() as pw:
         b = pw.chromium.launch(executable_path=which("chromium"))
         page = b.new_page(ignore_https_errors=True, viewport={"width": 1260, "height": 920})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(error.stack))
         page.set_default_timeout(8000)
         page.route("https://tile.openstreetmap.org/**", lambda r: r.fulfill(status=204))
         c = page.context.new_cdp_session(page)
@@ -113,33 +115,74 @@ def browser(invite):
             page.wait_for_timeout(300)
             print("Pinch" if pinch else "Mausrad", selector, "OK")
 
+        def locate(selector):
+            button = page.locator(selector + " .locate-control")
+            button.click()
+            page.wait_for_function(
+                """selector => {
+                    const el = document.querySelector(selector);
+                    const map = el.testMap;
+                    return el.querySelectorAll('.current-location').length === 1 &&
+                        [[50.94, 6.96], [50.982, 6.993]].every(p => {
+                            const pt = map.latLngToContainerPoint(p);
+                            return pt.x > 18 && pt.y > 18 && pt.x < el.clientWidth-18 && pt.y < el.clientHeight-18;
+                        });
+                }""",
+                arg=selector,
+            )
+
+        def keyboard(selector):
+            page.locator(selector).focus()
+            page.set_viewport_size(dict(width=375, height=360))
+            page.wait_for_function(
+                """selector => {
+                    const input = document.querySelector(selector).getBoundingClientRect();
+                    const body = document.querySelector('.signup-body').getBoundingClientRect();
+                    const button = document.querySelector('#signup .primary').getBoundingClientRect();
+                    return input.top >= body.top && input.bottom <= body.bottom &&
+                      button.bottom <= innerHeight && button.top >= body.bottom - 1;
+                }""",
+                arg=selector,
+            )
+            page.set_viewport_size(dict(width=375, height=812))
+
+        page.context.grant_permissions(["geolocation"])
+        page.context.set_geolocation({"latitude": 50.982, "longitude": 6.993})
         visit("/")
         page.wait_for_selector("#walking-scene svg")
         zoom("#overview")
+        locate("#overview")
         c.send("Emulation.setTouchEmulationEnabled", dict(enabled=True, maxTouchPoints=5))
         page.set_viewport_size(dict(width=375, height=812))
         page.reload()
         page.wait_for_selector("#overview .pin")
         zoom("#overview", True)
+        locate("#overview")
         click("Mitlaufen →")
         field("first", "  ")
         field("last", "Muster")
         click("Weiter →")
         page.wait_for_selector("#error-first")
         field("first", "Testkind")
+        page.locator("[name=first]").press("Enter")
+        assert page.locator("[name=last]").evaluate("el => el === document.activeElement")
         page.locator("[name=grade]").select_option("1a")
         click("Weiter →")
         field("parent", "Anna")
-        field("phone", "123")
+        field("phone", "0221 234567")
         page.locator("[name=phone]").press("Tab")
         page.wait_for_selector("#error-phone")
         click("Weiter →")
         assert page.locator("[name=phone]").evaluate("el => el === document.activeElement")
+        field("phone", "0171123")
+        click("Weiter →")
+        page.wait_for_selector("#error-phone")
         field("phone", "0171 1234567")
+        click("Zweiter Elternteil (optional)")
         field("second", "Max")
         click("Weiter →")
         page.wait_for_selector("#error-phone2")
-        field("phone2", "123")
+        field("phone2", "+49 30 12345678")
         click("Weiter →")
         page.wait_for_selector("#error-phone2")
         field("phone2", "+49 171 1234568")
@@ -150,15 +193,24 @@ def browser(invite):
         assert page.locator("#error-second").count() == 0
         field("second", "Max")
         field("phone2", "+49 171 1234568")
+        keyboard("[name=phone2]")
         page.locator("[name=help]").select_option("Gelegentlich")
         click("Weiter →")
         click("Weiter →")
-        page.wait_for_selector("#error-address")
-        field("address", "Musterstr. 1")
-        field("message", "Ab September")
+        page.wait_for_selector("#error-point")
+        assert page.locator("#signup [name=address], #signup [name=message]").count() == 0
+        locate("#location")
+        assert page.locator("#location .start-pin").count() == 0
+        click("Kartenmitte wählen")
+        page.wait_for_selector("#location .start-pin")
+        click("Punkt entfernen")
+        click("Weiter →")
+        page.wait_for_selector("#error-point")
         zoom("#location", True)
         page.locator("#location").click(position={"x": 90, "y": 110})
         click("Weiter →")
+        field("message", "Ab September")
+        keyboard("[name=message]")
         assert page.locator(".review h3").all_text_contents() == ["Kind", "Kontakt", "Schulweg"]
         assert page.locator("#modal").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert "Gelegentlich" in page.locator(".review").nth(1).inner_text()
@@ -172,10 +224,10 @@ def browser(invite):
         click("Änderungen übernehmen")
         assert "0171 1234569" in page.locator(".review").nth(1).inner_text()
         assert "Auf der Karte markiert" in page.locator(".review").last.inner_text()
-        assert "Ab September" in page.locator(".review").last.inner_text()
-        page.get_by_role("button", name="Schulweg ändern").click()
         assert page.locator("[name=message]").input_value() == "Ab September"
-        field("address", "")
+        page.get_by_role("button", name="Schulweg ändern").click()
+        page.wait_for_selector("#location .start-pin")
+        assert page.locator("[name=message]").count() == 0
         click("Änderungen übernehmen")
         assert "Auf der Karte markiert" in page.locator(".review").last.inner_text()
         assert "Adresse" not in page.locator(".review").last.inner_text()
@@ -196,7 +248,11 @@ def browser(invite):
         field("phone2", "+49 171 1234567")
         click("Änderungen übernehmen")
         assert page.locator("[name=consent]").is_checked()
-        page.locator("#signup button.primary").click()
+        with page.expect_request("**/api/apply") as submitted:
+            page.locator("#signup button.primary").click()
+        payload = submitted.value.post_data_json
+        assert payload["message"] == "Ab September" and "address" not in payload
+        assert len(payload["point"]) == 2 and payload["point"] != [50.982, 6.993]
         click("Schön, dass ihr mitlaufen möchtet!")
         visit("/admin")
         click("Ich habe eine Einladung")
@@ -265,6 +321,9 @@ def browser(invite):
         visit("/")
         click("Sonnenbus")
         page.wait_for_selector(".route.selected")
+        click("Alle Linien anzeigen")
+        page.wait_for_timeout(350)  # Auch Fehler einer noch laufenden Leaflet-Animation erfassen.
+        assert not errors, errors
         assert "Testkind" not in page.content()
         print("browser ok")
         b.close()

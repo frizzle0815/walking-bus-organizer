@@ -15,7 +15,7 @@ FORM = dict(
     grade="1a",
     parent="Lisa",
     phone="01711234567",
-    address="Am Markt",
+    point=[51.1, 6.4],
     consent=True,
 )
 
@@ -138,7 +138,7 @@ class Families(unittest.TestCase):
             ("second", dict(phone2="01711234568")),
             ("phone2", dict(second="Pia", phone2="1234")),
             ("grade", dict(grade="Alte Klasse")),
-            ("address", dict(address=" ")),
+            ("point", dict(point=None, address="Am Markt")),
             ("wish", dict(wish="Alte Linie")),
             ("message", dict(message="x" * 1501)),
         ]:
@@ -150,12 +150,50 @@ class Families(unittest.TestCase):
         self.post("apply", 201, **FORM, second="Pia", phone2="+49 171 1234568")
         self.assertEqual(Child.query.one().form["phone2"], "+491711234568")
 
+    def test_mobile_numbers_and_marker_only(self):
+        for number in (
+            "123456",
+            "221234567",
+            "0221 234567",
+            "+49 30 12345678",
+            "0800 1234567",
+            "0171123",
+            "017112345678901",
+            "Tel. 0171 1234567",
+            "0171 1234567 ext 3",
+        ):
+            for key in ("phone", "phone2"):
+                with self.subTest(key=key, number=number):
+                    changes = {key: number}
+                    if key == "phone2":
+                        changes["second"] = "Pia"
+                    self.assertEqual(self.post("apply", 400, **{**FORM, **changes})["field"], key)
+        self.assertEqual(Child.query.count(), 0)
+        self.post(
+            "apply",
+            201,
+            **{
+                **FORM,
+                "phone": "0049 171 1234567",
+                "second": "Pia",
+                "phone2": "+43 664 1234567",
+                "address": "Am Markt",
+                "message": "Ab Mai",
+            }
+        )
+        values = Child.query.one().form
+        self.assertNotIn("address", values)
+        self.assertEqual(values["point"], FORM["point"])
+        self.assertEqual(values["message"], "Ab Mai")
+        self.assertEqual(values["phone"], "+491711234567")
+        self.assertEqual(values["phone2"], "+436641234567")
+
     def test_privacy_and_validation(self):
         self.post("apply", 201, **FORM)
         self.post("apply", 201, **{**FORM, "address": "", "point": [51.123, 6.456]})
         for invalid in [
             dict(phone="x"),
-            dict(address=""),
+            dict(point=None),
             dict(first=""),
             dict(consent=False),
             dict(point=[100, 2]),
@@ -228,6 +266,18 @@ class Families(unittest.TestCase):
             self.assertEqual(Child.query.one().status, "Warteliste")
             self.assertIsNone(Child.query.one().archived)
             self.assertEqual(Line.query.count(), 1)
+
+    def test_legacy_registration_can_be_edited_without_changing_contact(self):
+        child, line = self.setup_line()
+        old = {**child.form, "address": "Am Markt", "point": None, "phone": "+49221234567"}
+        child.form = old
+        db.session.commit()
+        self.post(
+            "admin/child", op="save", id=child.id, version=child.version, status="Kontaktiert", **old
+        )
+        self.assertEqual(child.form["address"], "Am Markt")
+        self.assertEqual(child.form["phone"], "+49221234567")
+        self.assertIsNone(child.form["point"])
 
     def test_calendar_anniversary(self):
         stamp = datetime(2024, 2, 29, 11, 45, tzinfo=timezone.utc)

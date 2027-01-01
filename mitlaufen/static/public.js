@@ -40,7 +40,7 @@ function landing() {
  <div class="routes"><div id="overview" class="map"></div><aside>
  <h3>${esc(p.school)}</h3><p>${esc(p.address)}</p>
  ${state.lines.map((l) => `<button data-action="route" data-id="${l.id}" class="route"><i style="background:${l.color}"></i>${esc(l.name)}${l.planned ? ' · geplant' : ''}</button>`).join('')}
- <div id="info"></div>${btn('Meinen Standort zeigen', 'locate', 'link')}
+ <div id="info"></div>
  <p>Kein Weg in eurer Nähe? Mit eurer Anmeldung helft ihr, neue Linien ins Leben zu rufen.</p>${btn('Interesse anmelden', 'join', 'primary')}</aside></div></section>
  <section id="fragen"><div class="eyebrow">Gut zu wissen</div><h2>Häufige Fragen</h2>
  ${(p.faq || faq)
@@ -59,10 +59,58 @@ function landing() {
     '<a href="/admin">Organisation</a>';
   showLines();
 }
+// Die Ortung dient nur der Orientierung. Ein Startpunkt wird immer von Hand gesetzt.
+function addLocationControl(map) {
+  let dot;
+  const control = L.control({ position: 'topright' });
+  control.onAdd = () => {
+    const button = L.DomUtil.create('button', 'locate-control');
+    button.type = 'button';
+    button.title = 'Meinen Standort anzeigen';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>
+      <path d="M12 0v5m0 14v5M0 12h5m14 0h5"/></svg>Mein Standort`;
+    L.DomEvent.disableClickPropagation(button);
+    button.onclick = () => {
+      if (!navigator.geolocation) return notify('Standortfunktion nicht verfügbar.');
+      button.disabled = true;
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => {
+          if (!button.isConnected) return;
+          button.disabled = false;
+          const here = [coords.latitude, coords.longitude];
+          dot?.remove();
+          dot = L.marker(here, {
+            icon: L.divIcon({ className: 'current-location', iconSize: [20, 20] }),
+            title: 'Euer Standort',
+            keyboard: false,
+            interactive: false,
+          }).addTo(map);
+          map.fitBounds([here, state.profile.point], {
+            paddingTopLeft: [40, 76],
+            paddingBottomRight: [40, 38],
+            maxZoom: 18,
+            animate: false,
+          });
+        },
+        () => {
+          if (!button.isConnected) return;
+          button.disabled = false;
+          notify('Standort nicht verfügbar. Ihr könnt die Karte von Hand verschieben.');
+        },
+        { timeout: 10000 },
+      );
+    };
+    return button;
+  };
+  control.addTo(map);
+}
 function showLines(line) {
   if (overview) overview.remove();
   wish = line?.name || '';
   overview = mapAt('overview', line ? [line] : state.lines);
+  addLocationControl(overview);
   $('#info').innerHTML = line
     ? `<p>${esc(line.description)}</p>${btn('Alle Linien anzeigen', 'route', 'link')}`
     : '';
@@ -74,7 +122,8 @@ const sections = ['Kind', 'Kontakt', 'Schulweg'];
 const fields = [
   ['first', 'last', 'grade'],
   ['parent', 'phone', 'second', 'phone2', 'help'],
-  ['address', 'message', 'wish'],
+  ['point', 'wish'],
+  ['message', 'consent'],
 ];
 let editing = false;
 
@@ -105,11 +154,10 @@ function review() {
       ['Begleitung', f.help],
     ]) +
     reviewSection(2, [
-      ['Adresse', f.address],
       ['Startpunkt', f.point && 'Auf der Karte markiert'],
       ['Wunschlinie', f.wish || 'Noch offen'],
-      ['Nachricht', f.message],
     ]) +
+    area('Nachricht an das Organisationsteam (optional)', 'message', f.message, 2) +
     `<p>Die Anmeldung ist unverbindlich. Wir Eltern melden uns bei euch, meist per WhatsApp.</p>
     <details><summary>Datenschutz lesen</summary><p class="pre">${esc(state.profile.privacy)}</p></details>
     ${tick('Ich habe die Datenschutzinformationen gelesen und bin mit der Verarbeitung und Kontaktaufnahme einverstanden.', 'consent', f.consent)}`
@@ -117,7 +165,7 @@ function review() {
 }
 
 function showError(control, message) {
-  const id = 'error-' + control.name;
+  const id = 'error-' + (control.name || 'point');
   $('#' + id)?.remove();
   control.removeAttribute('aria-invalid');
   control.removeAttribute('aria-describedby');
@@ -132,8 +180,16 @@ function showError(control, message) {
   control.setAttribute('aria-describedby', id);
 }
 function phoneError(number) {
-  if (number && !libphonenumber.isValidPhoneNumber(number, 'DE'))
-    return 'Bitte prüft die Nummer, z. B. 0171 1234567. Für andere Länder die Landesvorwahl angeben.';
+  if (!number) return;
+  const parsed = libphonenumber.parsePhoneNumberFromString(number, { defaultCountry: 'DE', extract: false });
+  if (!/^(?:0|\+)[0-9 ()/.-]+$/.test(number) || parsed?.getType() !== 'MOBILE' || !parsed.isValid())
+    return 'Bitte gebt eine gültige Handynummer ein, z. B. 0171 1234567. Für andere Länder mit Landesvorwahl.';
+}
+function fieldError(form, key, message) {
+  if (message && ['second', 'phone2'].includes(key)) $('#second-contact').open = true;
+  const control = key === 'point' ? $('#location') : form.elements[key];
+  showError(control, message);
+  return control;
 }
 function validate(form, data) {
   const errors = {};
@@ -148,44 +204,91 @@ function validate(form, data) {
       data.second && !data.phone2
         ? 'Bitte ergänzt die zweite Nummer oder entfernt den Namen.'
         : phoneError(data.phone2);
-  } else if (step === 2 && !data.address && !data.point) {
-    errors.address = 'Bitte gebt eine Adresse an oder setzt einen Punkt auf der Karte.';
+  } else if (step === 2 && !data.point) {
+    errors.point = 'Bitte setzt euren Startpunkt auf der Karte.';
   } else if (step === 3 && !data.consent) {
     errors.consent = 'Bitte bestätigt die Datenschutzinformationen.';
   }
-  for (const key of fields[step] || ['consent']) showError(form.elements[key], errors[key]);
+  for (const key of fields[step]) fieldError(form, key, errors[key]);
   const invalid = form.querySelector('[aria-invalid]');
   invalid?.focus();
   return !invalid;
 }
 
+function startFields() {
+  return (
+    `<p>Tippt auf die Karte, um euren ungefähren Wohnort oder einen frei gewählten Startpunkt zu markieren. Ihr könnt den Marker verschieben.</p>
+    <div id="location" class="map" aria-label="Startpunkt wählen"></div>
+    <div class="marker-tools">${btn('Kartenmitte wählen', 'center', 'link')}
+    ${btn('Punkt entfernen', 'removePoint', 'link')}</div>` +
+    select(
+      'Wunschlinie',
+      'wish',
+      [['', 'Noch offen'], ...state.lines.map((l) => l.name), 'Keine passende Linie'],
+      entry.wish,
+    ) +
+    '<small>Nur das Organisationsteam sieht euren Startpunkt.</small>'
+  );
+}
+function removePicker() {
+  picker?.map.remove();
+  picker = null;
+}
+modal.addEventListener('close', removePicker);
+
 function wizard(next, edit = false) {
+  removePicker();
   step = next;
   editing = edit;
   const titles = ['Euer Kind', 'Wie erreichen wir euch?', 'Wo startet ihr?', 'Alles richtig?'];
-  let html = step === 3 ? review() : familyFields(entry, true, step);
-  if (step < 2) html = `<div class="pair">${html}</div>`;
-  if (step === 2)
-    html +=
-      `<p>Ein Treffpunkt in der Nähe genügt. Tippt auf die Karte oder gebt eine Adresse ein. Nur das Organisationsteam sieht eure Angaben.</p><div id="location" class="map small"></div>` +
-      select(
-        'Wunschlinie',
-        'wish',
-        [['', 'Noch offen'], ...state.lines.map((l) => l.name), 'Keine passende Linie'],
-        entry.wish,
-      );
+  const html =
+    step === 3
+      ? review()
+      : step === 2
+        ? startFields()
+        : `<div class="pair">${familyFields(entry, true, step)}</div>`;
   const back = editing ? btn('Abbrechen', 'cancel') : step ? btn('Zurück', 'back') : '';
   const forward = editing ? 'Änderungen übernehmen' : step === 3 ? 'Interesse anmelden' : 'Weiter →';
   popup(
     titles[step],
     `<div class="progress"><div style="width:${25 * (step + 1)}%"></div></div><small>${editing ? sections[step] + ' ändern' : 'Schritt ' + (step + 1) + ' von 4'}</small>
-     <form id="signup" novalidate><input hidden name="website" autocomplete="off">${html}
+     <form id="signup" novalidate><input hidden name="website" autocomplete="off">
+     <div class="signup-body">${html}</div>
      <div class="actions">${back}<button class="primary">${forward}</button></div></form>`,
   );
-  modal.scrollTop = 0;
   const form = $('#signup');
-  for (const el of form.querySelectorAll('input[type="text"], input[type="tel"], textarea')) {
+  setupInputs(form);
+  if (step === 2) {
+    const changed = (point) => {
+      if (point) fieldError(form, 'point');
+      form.querySelector('[data-action="removePoint"]').hidden = !point;
+    };
+    picker = pointPicker('location', entry.point, state.lines, true, changed);
+    if (!entry.point) changed(null);
+    addLocationControl(picker.map);
+  }
+  fitSignup();
+}
+
+function setupInputs(form) {
+  const inputs = [...form.querySelectorAll('input[type="text"], input[type="tel"], textarea')];
+  for (const el of inputs) {
     el.maxLength = el.type === 'tel' ? 35 : el.name === 'message' ? 1500 : 200;
+    if (el.name === 'message') continue;
+    el.autocomplete = { parent: 'name', phone: 'tel' }[el.name] || 'off';
+    if (el.type === 'text') el.autocapitalize = 'words';
+    const next = { first: 'last', parent: 'phone', second: 'phone2' }[el.name];
+    el.enterKeyHint = next ? 'next' : 'done';
+    el.onkeydown = (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (next) form.elements[next].focus();
+      else el.blur();
+    };
+    if (el.type === 'tel')
+      el.onblur = (event) => {
+        if (!event.relatedTarget?.matches('button')) showError(el, phoneError(el.value.trim()));
+      };
   }
   form.oninput = ({ target }) => {
     if (target.hasAttribute('aria-invalid')) showError(target);
@@ -193,51 +296,52 @@ function wizard(next, edit = false) {
     if (target.name === 'second' && !target.value.trim() && !form.elements.phone2.value.trim())
       showError(form.elements.phone2);
   };
-  for (const el of form.querySelectorAll('input[type="tel"]')) {
-    el.onblur = (event) => {
-      if (!event.relatedTarget?.matches('button')) showError(el, phoneError(el.value.trim()));
-    };
-  }
-  if (step === 2) {
-    picker = pointPicker('location', entry.point, state.lines);
-    $('#location').addEventListener('click', () => {
-      if (picker()) showError(form.elements.address);
-    });
-  }
+  form.addEventListener('focusin', fitSignup);
 }
+
+// Auf iOS verkleinert die Tastatur nur den sichtbaren Teil der Seite.
+function fitSignup() {
+  const form = $('#signup');
+  if (!form || !modal.open) return;
+  const viewport = window.visualViewport;
+  modal.style.setProperty('--visible-top', (viewport?.offsetTop || 0) + 'px');
+  modal.style.setProperty('--visible-height', (viewport?.height || innerHeight) + 'px');
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (!form.contains(active) || !active.matches('input, textarea, select')) return;
+    const body = form.querySelector('.signup-body');
+    const box = active.getBoundingClientRect();
+    const frame = body.getBoundingClientRect();
+    if (box.top < frame.top + 28 || box.bottom > frame.bottom - 12)
+      body.scrollTop += box.top + box.height / 2 - frame.top - frame.height / 2;
+  });
+}
+window.visualViewport?.addEventListener('resize', fitSignup);
+window.visualViewport?.addEventListener('scroll', fitSignup);
 function action(op, id) {
-  if (op === 'locate') {
-    if (!navigator.geolocation) throw Error('Standortfunktion nicht verfügbar.');
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        const here = [coords.latitude, coords.longitude];
-        L.circleMarker(here, { radius: 9, color: '#1262d6', fillOpacity: 0.65 }).addTo(overview);
-        overview.setView(here, 16);
-      },
-      () => notify('Standort nicht verfügbar. Du kannst die Karte auch von Hand verschieben.'),
-    );
-  }
+  if (op === 'center') picker.placeCenter();
+  if (op === 'removePoint') picker.clear();
   if (op === 'route') showLines(state.lines.find((l) => l.id === id));
   if (op === 'join' || op === 'sibling') {
     entry = op === 'join' ? { wish } : { ...entry, first: '', grade: '', message: '', consent: false };
     wizard(0);
   }
   if (op === 'edit') {
-    entry.consent = $('#signup').elements.consent.checked;
+    Object.assign(entry, values($('#signup')));
     wizard(id, true);
   }
   if (op === 'cancel') wizard(3);
   if (op === 'back') {
     Object.assign(entry, values($('#signup')));
-    if (step === 2) entry.point = picker();
+    if (step === 2) entry.point = picker.value();
     wizard(step - 1);
   }
   if (['privacy', 'legal'].includes(op))
     popup(op === 'privacy' ? 'Datenschutz' : 'Impressum', `<p class="pre">${esc(state.profile[op])}</p>`);
 }
 async function submit(form, data) {
-  for (const key of fields[step] || []) data[key] = data[key].trim();
-  if (step === 2) data.point = picker();
+  for (const key of fields[step]) if (typeof data[key] === 'string') data[key] = data[key].trim();
+  if (step === 2) data.point = picker.value();
   if (!validate(form, data)) return;
   Object.assign(entry, data);
   if (step < 3) return wizard(editing ? 3 : step + 1);
@@ -255,10 +359,8 @@ async function submit(form, data) {
       if (state.profile.privacy !== current.profile.privacy) entry.consent = false;
       state = current;
     }
-    wizard(index, true);
-    const control = $('#signup').elements[error.field];
-    showError(control, error.message);
-    control.focus();
+    wizard(index, index !== 3);
+    fieldError($('#signup'), error.field, error.message).focus();
     return;
   }
   popup(

@@ -113,10 +113,13 @@ function pin(label, color = '#1262d6') {
 }
 function mapAt(id, lines = [], school = true) {
   const p = state.profile.point;
-  const map = L.map(id, { scrollWheelZoom: true, touchZoom: true, maxZoom: 19 }).setView(
-    p || [51.2, 10.4],
-    p ? 15 : 6,
-  );
+  // Beim Linien- oder Schrittwechsel kann die Karte noch während des Zooms verschwinden.
+  const map = L.map(id, {
+    scrollWheelZoom: true,
+    touchZoom: true,
+    maxZoom: 19,
+    zoomAnimation: !document.body.classList.contains('public'),
+  }).setView(p || [51.2, 10.4], p ? 15 : 6);
   L.tileLayer(state.tiles, {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     maxZoom: 19,
@@ -141,60 +144,100 @@ function mapAt(id, lines = [], school = true) {
     }).addTo(map);
     bounds.push(...l.points);
   }
-  if (bounds.length > 1) map.fitBounds(bounds, { padding: [28, 28], maxZoom: 16 });
-  setTimeout(() => map.invalidateSize(), 100);
+  if (bounds.length > 1) map.fitBounds(bounds, { padding: [28, 28], maxZoom: 16, animate: false });
+  const resize = new ResizeObserver(() => map.invalidateSize({ animate: false }));
+  resize.observe(map.getContainer());
+  map.on('unload', () => resize.disconnect());
   return map;
 }
-function pointPicker(id, initial, lines = [], school = true) {
+function startIcon() {
+  return L.divIcon({
+    className: 'start-pin',
+    iconSize: [42, 52],
+    iconAnchor: [21, 50],
+    html: `<svg viewBox="0 0 42 52" aria-hidden="true">
+      <path d="M21 49C17 43 2 31 2 21a19 19 0 1 1 38 0c0 10-15 22-19 28Z" fill="#ffd356" stroke="white" stroke-width="3"/>
+      <g fill="#163e39" transform="translate(21 20) scale(.8) rotate(19) translate(-23 -23)">
+        <path d="M12 30Q4 14 14 13Q23 13 21 29Z M13 33L21 32Q24 44 15 40Z"/>
+        <path d="M27 21Q23 6 33 6Q43 8 35 23Z M27 24L35 26Q33 37 26 31Z"/>
+      </g></svg>`,
+  });
+}
+function pointPicker(id, initial, lines = [], school = true, onChange = null) {
   const map = mapAt(id, lines, school);
   let p = initial,
     marker;
-  const place = (ll) => {
+  function place(ll) {
     p = ll;
-    if (marker) marker.remove();
+    marker?.remove();
     if (p) {
-      marker = L.marker(p, { draggable: true, icon: pin('●'), zIndexOffset: 1200 }).addTo(map);
+      marker = L.marker(p, {
+        draggable: true,
+        icon: school ? startIcon() : pin('⚑', '#15483e'),
+        title: school ? 'Startpunkt verschieben' : 'Schule verschieben',
+        zIndexOffset: 1200,
+      }).addTo(map);
       marker.on('dragend', () => {
         p = toPoint(marker.getLatLng());
+        onChange?.(p);
       });
     }
-  };
+    onChange?.(p);
+  }
   if (p) {
     place(p);
-    map.setView(p, 16);
+    map.setView(p, 16, { animate: false });
   }
   map.on('click', (e) => place(toPoint(e.latlng)));
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'link';
-  button.textContent = 'Punkt entfernen';
-  button.onclick = () => place(null);
-  $('#' + id).after(button);
-  return () => p;
+  if (!onChange) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link';
+    button.textContent = 'Punkt entfernen';
+    button.onclick = () => place(null);
+    $('#' + id).after(button);
+  }
+  return {
+    map,
+    clear: () => place(null),
+    value: () => p,
+    placeCenter: () => place(toPoint(map.getCenter())),
+  };
 }
+
 function familyFields(f = {}, required = false, step = 0) {
   const must = required ? 'required' : '';
-  const grades = [
-    ...new Set(['Noch unbekannt', ...(state.profile.grades || []), !required && f.grade].filter(Boolean)),
-  ];
-  return [
-    input('Vorname des Kindes', 'first', f.first, 'text', must) +
+  if (step === 0) {
+    const grades = [
+      ...new Set(['Noch unbekannt', ...(state.profile.grades || []), !required && f.grade].filter(Boolean)),
+    ];
+    return (
+      input('Vorname des Kindes', 'first', f.first, 'text', must) +
       input('Nachname des Kindes', 'last', f.last, 'text', must) +
-      select('Schulklasse', 'grade', grades, f.grade),
-    input('Name eines Elternteils', 'parent', f.parent, 'text', must) +
+      select('Schulklasse', 'grade', grades, f.grade)
+    );
+  }
+  if (step === 1) {
+    const second =
+      input('Zweiter Elternteil', 'second', f.second) +
+      input('Zweite Handynummer', 'phone2', f.phone2, 'tel');
+    return (
+      input('Name eines Elternteils', 'parent', f.parent, 'text', must) +
       input('Handynummer', 'phone', f.phone, 'tel', must) +
-      input('Zweiter Elternteil (optional)', 'second', f.second) +
-      input('Zweite Handynummer (optional)', 'phone2', f.phone2, 'tel') +
+      (required
+        ? `<details id="second-contact" ${f.second || f.phone2 ? 'open' : ''}>
+        <summary>Zweiter Elternteil (optional)</summary><div class="pair">${second}</div></details>`
+        : second) +
       select(
         'Könnt ihr begleiten?',
         'help',
         [['', 'Noch offen'], 'Gelegentlich', 'Regelmäßig', 'Aktuell nicht'],
         f.help,
-      ),
-    input(
-      required ? 'Adresse mit Ort (alternativ Kartenpunkt)' : 'Adresse mit Ort oder Punkt auf der Karte',
-      'address',
-      f.address,
-    ) + area('Nachricht', 'message', f.message),
-  ][step];
+      )
+    );
+  }
+  return (
+    input('Adresse mit Ort oder Punkt auf der Karte', 'address', f.address) +
+    area('Nachricht', 'message', f.message)
+  );
 }

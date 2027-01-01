@@ -819,8 +819,136 @@ dialog textarea {
   grid-row: 2;
   grid-column: 3;
 }
+.locate-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  color: #1151ac;
+  background: white;
+  font:
+    680 0.84rem Inter,
+    system-ui;
+  box-shadow: 0 1px 5px #172e3b45;
+}
+.current-location {
+  background: #1262d6;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 7px #1262d62b,
+    0 2px 6px #163e3966;
+  pointer-events: none;
+}
+.start-pin svg {
+  display: block;
+  filter: drop-shadow(0 2px 3px #162c4066);
+}
+dialog[open]:has(#signup) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(94dvh, var(--visible-height, 94dvh));
+  padding-bottom: 0;
+}
+dialog:has(#signup) .progress {
+  margin: 8px 0 4px;
+  flex: none;
+}
 #signup {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  margin: 4px 0 0;
+}
+.signup-body {
+  display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 6px 14px;
+  margin-inline: -6px;
+  scroll-padding: 32px 0 14px;
+}
+#signup .actions {
+  justify-content: space-between;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 10px 0 max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+}
+#signup .actions .primary {
+  margin-left: auto;
+}
+#second-contact {
+  grid-column: 1/-1;
+  padding: 4px 0;
+}
+#second-contact summary {
+  padding: 7px 0;
+  color: var(--blue);
+}
+#second-contact .pair {
+  margin: 5px 0 8px;
+}
+#signup .map {
+  height: clamp(240px, 42dvh, 390px);
+}
+.marker-tools {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -6px;
+}
+.marker-tools button {
+  font-size: 0.83rem;
+}
+@media (max-width: 600px), (pointer: coarse) and (max-height: 620px) {
+  dialog[open]:has(#signup) {
+    position: fixed;
+    inset: var(--visible-top, 0) 0 auto;
+    margin: 0 auto;
+    max-width: 100%;
+    max-height: none;
+    height: var(--visible-height, 100dvh);
+    border: 0;
+    border-radius: 0;
+    padding: 10px 16px 0;
+  }
+  dialog:has(#signup) > .bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  dialog:has(#signup) h2 {
+    font-size: 1.1rem;
+  }
+  #signup {
+    flex: 1;
+  }
+  .signup-body {
+    flex: 1;
+    gap: 12px;
+  }
+  #signup .pair {
+    gap: 14px;
+  }
+  #signup .actions {
+    gap: 6px;
+  }
+  #signup .actions button {
+    min-height: 44px;
+    padding-inline: 9px;
+  }
+  #signup .map {
+    height: clamp(245px, 48dvh, 520px);
+  }
+  #signup .actions .primary {
+    flex: 1;
+  }
 }
 #signup .tick {
   display: grid;
@@ -879,13 +1007,6 @@ dialog textarea {
 #signup p {
   font-size: 0.9rem;
   margin: 0;
-}
-#signup .actions {
-  margin: 4px 0;
-  justify-content: space-between;
-}
-#signup .map.small {
-  height: clamp(170px, 30dvh, 290px);
 }
 @media (max-width: 1000px) {
   .row:not(.heading) {

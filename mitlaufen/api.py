@@ -37,7 +37,7 @@ def point(p):
         or len(p) != 2
         or not all(type(x) in (float, int) and abs(x) <= m for x, m in zip(p, (90, 180)))
     ):
-        abort(400)
+        invalid("point", "Bitte wählt einen gültigen Kartenpunkt.")
     return p
 
 
@@ -64,29 +64,40 @@ def public():
     )
 
 
-def phone(d, key, required):
+def phone(d, key, required, previous=None):
     raw = field(d, key, 35)
     if not raw:
         if required:
             invalid(key, "Bitte die Handynummer ergänzen.")
         return ""
+    if raw == previous:
+        return raw
+    message = "Bitte eine gültige Handynummer eingeben, z. B. 0171 1234567."
+    if not re.fullmatch(r"(?:0|\+)[0-9 ()/.-]+", raw):
+        invalid(key, message)
     try:
         n = phonenumbers.parse(raw, "DE")
+        if phonenumbers.number_type(n) != phonenumbers.PhoneNumberType.MOBILE:
+            invalid(key, message)
         if phonenumbers.is_valid_number(n):
             return phonenumbers.format_number(n, phonenumbers.PhoneNumberFormat.E164)
     except phonenumbers.NumberParseException:
         pass
-    invalid(key, "Bitte eine gültige Telefonnummer eingeben, z. B. 0171 1234567.")
+    invalid(key, message)
 
 
-def form(d, public=False):
+def form(d, public=False, previous=None):
+    previous = previous or {}
     result = {
         k: field(d, k, 200, public and k in ("first", "last", "parent"))
-        for k in ("first", "last", "parent", "second", "grade", "address")
+        for k in ("first", "last", "parent", "second", "grade")
     }
+    # Alte Anmeldungen mit Festnetznummer oder Adresse bleiben im Admin bearbeitbar.
+    if not public and d.get("address"):
+        result["address"] = field(d, "address", 200)
     result.update(
-        phone=phone(d, "phone", public),
-        phone2=phone(d, "phone2", bool(result["second"])),
+        phone=phone(d, "phone", public, previous.get("phone")),
+        phone2=phone(d, "phone2", bool(result["second"]), previous.get("phone2")),
         point=point(d.get("point")),
         message=field(d, "message", 1500),
         help=field(d, "help", 50),
@@ -97,8 +108,8 @@ def form(d, public=False):
     if public:
         if result["grade"] not in [*profile().profile["grades"], "Noch unbekannt"]:
             invalid("grade", "Die Klasse ist nicht mehr verfügbar. Bitte neu auswählen.")
-        if not result["address"] and not result["point"]:
-            invalid("address", "Bitte Adresse oder Kartenpunkt angeben.")
+        if result["point"] is None:
+            invalid("point", "Bitte setzt euren Startpunkt auf der Karte.")
         if d.get("consent") != True or d.get("website"):
             abort(400)
     return result
@@ -235,7 +246,7 @@ def child():
         c.status = field(d, "status")
         if c.status not in STATES:
             abort(400)
-        values = form(d)
+        values = form(d, previous=c.form)
         values["wish"] = c.form.get("wish", "")
         c.form = values
         c.notes = field(d, "notes", 4000)
