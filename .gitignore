@@ -13,3 +13,6 @@ data/*
 docker_compose_test.txt
 docker_compose_test_alt.txt
 walking-bus-organizer-companion-fix.tar.gz
+
+__pycache__/
+*.pyc

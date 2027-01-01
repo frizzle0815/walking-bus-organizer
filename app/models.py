@@ -474,3 +474,11 @@ class CompanionCustomSchedule(db.Model):
             return weeks_diff % self.interval_weeks == 0
         
         return False
+
+
+class RegistrationTransfer(db.Model):
+    """Quittung für wiederholbare Übernahmen und explizite Löschmeldungen."""
+    participant_id = db.Column(db.Integer, primary_key=True, autoincrement=False)
+    transfer = db.Column(db.String(36), unique=True)
+    deleted = db.Column(db.BigInteger)
+    snapshot = db.Column(db.JSON(none_as_null=True))

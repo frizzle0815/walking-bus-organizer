@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walking Bus · {{ 'Organisation' if admin else 'Gemeinsam zur Schule' }}</title>
+<link rel="stylesheet" href="/assets/vendor/leaflet-1.9.4/leaflet.css">
+<link rel="stylesheet" href="/assets/vendor/markercluster-1.5.3/MarkerCluster.css">
+<link rel="stylesheet" href="/assets/vendor/markercluster-1.5.3/MarkerCluster.Default.css">
+{% if not admin %}
+<link rel="stylesheet" href="/assets/css/walking-scene.css">
+<script defer src="/assets/js/walking-scene.js"></script>
+{% endif %}
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="/assets/vendor/leaflet-1.9.4/leaflet.js"></script>
+<script defer src="/assets/vendor/markercluster-1.5.3/leaflet.markercluster.js"></script>
+<script defer src="/static/common.js"></script>
+{% if admin %}
+<script defer src="/static/security.js"></script>
+<script defer src="/static/admin.js"></script>
+{% else %}
+<script defer src="/static/public.js"></script>
+{% endif %}
+</head>
+<body class="{{'admin' if admin else 'public'}}">
+<header><div class="wrap bar">
+<a class="brand" href="{{'/admin' if admin else '/'}}">
+<svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true"><rect width="48" height="48" rx="16" fill="#ffd356"/>
+<g fill="#163e39" transform="rotate(19 24 24)"><path d="M12 30Q4 14 14 13Q23 13 21 29Z M13 33L21 32Q24 44 15 40Z"/><path d="M27 21Q23 6 33 6Q43 8 35 23Z M27 24L35 26Q33 37 26 31Z"/></g></svg>
+<span>Walking Bus<small id="school">{{'Organisation' if admin else 'Von Eltern für Eltern'}}</small></span></a>
+<nav id="nav"></nav></div></header>
+{% if not admin %}<div id="walking-scene" role="img" aria-label="Sechs Schulkinder laufen gemeinsam zur Schule"></div>{% endif %}<main id="root" class="wrap"><p>Ein Moment …</p><noscript>Bitte aktiviere JavaScript in deinem Browser.</noscript></main>
+<footer class="wrap bar"><strong>Von Eltern für Eltern</strong><nav id="foot"><a href="/admin">Organisation</a></nav></footer>
+<dialog id="modal"></dialog><div role="alert" id="notice" hidden></div>
+</body></html>

@@ -31,3 +31,4 @@ docker
 docker-compose*.yml
 AGENT.md
 README.md
+registration_app

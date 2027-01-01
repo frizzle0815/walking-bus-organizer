@@ -149,47 +149,7 @@ Für Ferien und Feiertage ist **Nordrhein-Westfalen** voreingestellt. Ändere da
 | `AUTH_TOKEN_RETENTION_DAYS` | Deaktivierte Zugänge werden nach `90` Tagen gelöscht. |
 | `IMAGE_CONTEXT` | Ohne Angabe verwendet der Stack die zuletzt veröffentlichte Version (`latest`). |
 
-<details>
-<summary>Optional – Registrierungs-App für interessierte Familien einrichten</summary>
-
-Füge den Block unter `services:` direkt vor dem Datenbankdienst (`db:` mit `image: postgres:15`) ein. Behalte die Einrückung bei. Richte eine zweite HTTPS-Adresse für Port `8112` ein. Anmeldungen und Routen liegen in der gemeinsamen Datenbank.
-
-```yaml
-  registration:
-    image: ${IMAGE_CONTEXT:-ghcr.io/frizzle0815/walking-bus-organizer:latest}
-    command: ["python", "registration_app/run.py"]
-    ports:
-      - "8112:5001"
-    environment:
-      # Schule und Einzugsgebiet
-      SCHOOL_NAME: ${SCHOOL_NAME}
-      SCHOOL_ADDRESS: ${SCHOOL_ADDRESS}
-      SCHOOL_PRINCIPAL: ${SCHOOL_PRINCIPAL}
-      SCHOOL_COORDINATES: ${SCHOOL_COORDINATES}
-      SCHOOL_RADIUS: ${SCHOOL_RADIUS:-30}
-
-      # Kontakt für Impressum und Datenschutz
-      CONTACT_NAME: ${CONTACT_NAME}
-      CONTACT_ADDRESS: ${CONTACT_ADDRESS}
-      CONTACT_PHONE: ${CONTACT_PHONE}
-      CONTACT_EMAIL: ${CONTACT_EMAIL}
-
-      # Zugang und Verbindung
-      SECRET_KEY: ${SECRET_KEY}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      DATABASE_URL: postgresql://walkingbus:${POSTGRES_PASSWORD}@db:5432/walkingbus
-      PORT: "5001"
-    depends_on:
-      web:
-        condition: service_healthy
-    restart: unless-stopped
-```
-
-Ergänze die Schul- und Kontaktdaten in Portainer. Gib unter `SCHOOL_COORDINATES` die Schulkoordinaten ein, z. B. `50.65333,6.78200`.
-
-Mit `SCHOOL_RADIUS` legst du fest, wie weit die angegebene Adresse für eine Registrierung höchstens von der Schule entfernt sein darf. Standardmäßig sind das **30 Kilometer Luftlinie**.
-
-</details>
+Die [optionale Registrierungs-App](docs/mitlaufen.md) erhält eine eigene HTTPS-Adresse, persönliche Admin-Konten mit Passkeys und eine getrennte Datenbank.
 
 ### 4. Starten und Eltern einladen
 

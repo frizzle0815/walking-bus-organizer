@@ -50,3 +50,12 @@ Werkzeug==3.1.9
 yarl==1.25.1
 zope.event==6.2
 zope.interface==8.6
+
+# Registrierung, Passkeys und Mobilnummern
+webauthn==3.1.0
+PyOTP==2.12.5
+phonenumberslite==9.0.46
+cbor2==6.4.0
+pyasn1==0.6.5
+pyasn1_modules==0.4.2
+pyOpenSSL==26.5.1
