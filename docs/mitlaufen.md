@@ -2,11 +2,13 @@
 
 Die Seite richtet sich an Familien. Die Elterninitiative betreibt die Anmeldung, verwaltet die Standorte und spricht Familien an. Pro Installation gibt es ein Schulprofil. Für den täglichen Walking Bus allein braucht ihr keinen der folgenden Schritte.
 
-## Update für E-Mail und Spam-Schutz
+## Update für E-Mail und optionales Turnstile
 
-Wer die eigenständige Registrierung bereits nutzt, sichert die Datenbank und behält `REGISTRATION_SECRET` unverändert bei. Zieht in Portainer das aktuelle Image mit Tag `registration` und erstellt den Dienst neu. Der bestehende Startbefehl legt die zusätzlichen Tabellen an. Der Spam-Schutz ist sofort aktiv. Der Mailversand bleibt bis zur Einrichtung ausgeschaltet. Es kommt kein weiterer Container hinzu.
+Wer die eigenständige Registrierung bereits nutzt, sichert die Datenbank und behält `REGISTRATION_SECRET` unverändert bei. Zieht in Portainer das aktuelle Image mit Tag `registration` und erstellt den Dienst neu. Der bestehende Startbefehl legt die zusätzlichen Tabellen an. Der lokale Spam-Schutz ist sofort aktiv. Bereits eingerichteter Mailversand bleibt erhalten. Turnstile ist anfangs ausgeschaltet. Es kommt kein weiterer Container hinzu.
 
 Ergänzt hinter einem Reverse Proxy im Dienst `registration` die Variable `REGISTRATION_TRUSTED_PROXIES` aus dem Beispiel unten. Gebt nur die tatsächlichen Proxy-Adressen aus Sicht des Containers an. Der äußerste Proxy muss eingehende `X-Forwarded-For`-Angaben durch die tatsächliche Client-IP ersetzen. Weitere vertrauenswürdige Proxys hängen jeweils die Absender-IP an. Schützt den Container-Port vor direktem Zugriff. Ohne diese Einstellung teilen sich alle Familien hinter einem Proxy dessen Limits, auch beim Admin-Login.
+
+Enthält die Proxy-Liste einen ungültigen Eintrag oder ein Netz mit Präfixlänge null, ignoriert die App die gesamte Liste und startet mit der direkten Absender-IP. **Einstellungen → Spam-Schutz → Systemprüfung** zeigt an, ob bei eurem Besuch eine weitergeleitete IP erkannt wurde. Das ist ein Hinweis für die Einrichtung. Die App kann nicht feststellen, ob der Proxy vertrauenswürdig ist oder die richtige IP übermittelt. Ein Docker-Gateway ist nicht automatisch ein vertrauenswürdiger Proxy.
 
 ## Umstieg von der früheren Registrierung mit Synchronisation
 
@@ -35,7 +37,7 @@ REVOKE ALL ON DATABASE mitlaufen FROM PUBLIC;
 |---|---|
 | `REGISTRATION_ORIGIN` | Die öffentliche Adresse, z. B. `https://mitlaufen.beispiel.de`, ohne Pfad oder abschließenden Schrägstrich. Ein Domainwechsel kann die Passkeys unbrauchbar machen. |
 | `REGISTRATION_DB_PASSWORD` | Das neu vergebene Datenbankpasswort |
-| `REGISTRATION_SECRET` | Dauerhafter eigener Zufallswert für Sitzungen, Wiederherstellungscodes und SMTP-Verschlüsselung. Bei Erstinstallation mit `openssl rand -hex 32` erzeugen und getrennt vom Datenbankbackup sichern. |
+| `REGISTRATION_SECRET` | Dauerhafter eigener Zufallswert für Sitzungen, Wiederherstellungscodes sowie die Verschlüsselung der SMTP- und Turnstile-Zugangsdaten. Bei Erstinstallation mit `openssl rand -hex 32` erzeugen und getrennt vom Datenbankbackup sichern. |
 | `REGISTRATION_TRUSTED_PROXIES` | Optional. Kommagetrennte Liste vertrauenswürdiger Proxy-IPs oder enger CIDR-Netze, zum Beispiel `172.20.0.4/32`. Ohne Proxy leer lassen. |
 
 5. Fügt in Portainer unter `services` den folgenden Dienst ein. `db` bezeichnet den PostgreSQL-Dienst des Basisstacks.
@@ -75,11 +77,25 @@ REVOKE ALL ON DATABASE mitlaufen FROM PUBLIC;
 
 Die Datenbank speichert die Versandaufträge gemeinsam mit der Anmeldung. Der Registrierungsdienst prüft sie alle zehn Sekunden. Nach fünf Einzelmeldungen je Empfänger in 15 Minuten sammelt er weitere Meldungen für 15 Minuten. Bei Störungen wiederholt er den Versand nach einer Minute, dann mit wachsendem Abstand bis zu einer Stunde. Bei einem Abbruch nach SMTP-Annahme kann eine Nachricht doppelt ankommen. Erfolgreiche Aufträge werden nach 24 Stunden entfernt. Ausschalten pausiert offene Aufträge. Entfernen oder Wechseln der Adresse, Zurücksetzen oder Deaktivieren des Kontos löscht die zugehörigen Aufträge.
 
+Geht eine verdächtige Anmeldung ein, erhalten bestätigte Admins bei aktiviertem Versand sofort einen Prüfhinweis. Der Link öffnet nach der Anmeldung **Interessenten → Prüfen**. Weitere Hinweise werden pro Empfänger für 24 Stunden gebündelt. Nach sieben Tagen gibt es einmalig eine Erinnerung für weiterhin ungeprüfte Einträge. Reguläre Benachrichtigungen laufen unabhängig davon weiter.
+
+## Optionales Cloudflare Turnstile
+
+Für wenige Anmeldungen im Monat reicht oft der lokale Schutz. Wenn ihr Turnstile nutzen möchtet, benötigt ihr ein [vorhandenes Widget](https://developers.cloudflare.com/turnstile/get-started/) mit Site Key und Secret Key. Die eigene Domain kann weiter über den Synology-Reverse-Proxy laufen. Cloudflare muss weder DNS noch Proxy übernehmen.
+
+1. Meldet euch an und öffnet **Einstellungen → Spam-Schutz**. Wählt **Erweitert** für auffällige Anmeldungen oder **Streng** für jede Anmeldung. Der lokale Schutz bleibt aktiv.
+2. Prüft im Cloudflare-Dashboard, dass der angezeigte Hostname beim Widget hinterlegt ist, z. B. `mitlaufen.beispiel.de` ohne Protokoll, Pfad oder Port. Verwendet die öffentliche Adresse aus `REGISTRATION_ORIGIN`. Für eine weitere Schule eigene Schlüssel verwenden.
+3. Tragt beide Schlüssel in der App ein und klickt auf **Schutz speichern**. Der Site Key ist öffentlich. Der Secret Key wird verschlüsselt gespeichert und beim Bearbeiten nicht angezeigt. Bei geändertem Site Key beide neu eintragen. Das Speichern ist innerhalb von fünf Minuten nach Anmeldung möglich.
+4. Klickt auf **Funktion testen**. Der Test lädt das Widget und prüft auf dem Server sowohl die Antwort als auch die Ablehnung eines zweiten Einlöseversuchs. Dabei entstehen keine Familienanmeldung und keine Mail. Bei Problemen prüft Schlüssel, Hostnamen und die Erreichbarkeit von `challenges.cloudflare.com` aus Browser und Container. Ein zusätzlicher Sicherheitsheader im Reverse Proxy darf Skript und Frame auf der Widget-Seite nicht blockieren. **Standard** schaltet Turnstile wieder aus und behält die Schlüssel.
+5. Ergänzt vor der Aktivierung eure Datenschutzhinweise und prüft Rechtsgrundlage und Verträge. Beim Laden verarbeitet Cloudflare unter anderem IP-Adresse, Browserdaten und Herkunft der Anfrage. Siehe [Cloudflare-Datenschutzhinweise](https://www.cloudflare.com/turnstile-privacy-policy/). Die App lädt das externe Skript erst bei der nötigen Prüfung beim Absenden oder beim Funktionstest. Der Server sendet an [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) nur den Prüfcode und das Secret. Anmeldedaten und die optionale Besucher-IP werden nicht mitgeschickt.
+
+Nur erfolgreiche Antworten für den konfigurierten Hostnamen und die richtige Aktion (`signup` oder `setup`) gelten als bestätigt. Ungültige Antworten werden abgewiesen. Abgelaufene Codes versucht das Formular einmal zu erneuern. Bei Netzproblemen, blockiertem Widget oder ungültigem Secret bleiben Anmeldungen zur manuellen Prüfung erhalten. Auch eine erfolgreiche Cloudflare-Prüfung hebt lokale Warnsignale nicht auf.
+
 ## Spam-Schutz und Freigabe
 
-- Für Familien läuft die Prüfung automatisch und ohne externen CAPTCHA-Dienst. Ein unsichtbares Kontrollfeld, ein an den Browser gebundener Einmalcode und Anfragelimits erschweren automatische Einträge. Ein abgelaufenes Formular erneuert sich beim Absenden. Identische Eingaben innerhalb von 24 Stunden erzeugen keinen zweiten Eintrag.
+- Standardmäßig läuft die Prüfung automatisch und ohne externen CAPTCHA-Dienst. Ein unsichtbares Kontrollfeld, ein an den Browser gebundener Einmalcode und Anfragelimits erschweren automatische Einträge. Ein abgelaufenes Formular erneuert sich beim Absenden. Identische Eingaben innerhalb von 24 Stunden erzeugen keinen zweiten Eintrag.
 - Bei sehr schnellen Anmeldungen, ab der fünften Anmeldung einer IP in 15 Minuten oder bei anderen Auffälligkeiten führt der Browser eine zusätzliche lokale Berechnung aus. Pro IP gelten in fünf Minuten maximal 60 Formularstarts und 30 Sendeanfragen einschließlich der Antworten auf Browserprüfungen.
-- **Interessenten → Prüfen** zeigt Einträge mit Werbesignalen, Weblinks, auffällig schnellen Serien oder ab dem vierten unterschiedlichen Kind unter derselben Handynummer innerhalb von 24 Stunden. Prüft diese Liste regelmäßig. Auch echte Anmeldungen können betroffen sein. Erst **Freigeben** macht die Familie für Liste, Karte und Routenplanung sichtbar und löst den Versand aus. **Spam löschen** entfernt den Eintrag sofort. Ungeprüfte Einträge werden nach 14 Tagen gelöscht.
+- **Interessenten → Prüfen** zeigt Einträge mit Werbesignalen, Weblinks, auffällig schnellen Serien oder ab dem vierten unterschiedlichen Kind unter derselben Handynummer innerhalb von 24 Stunden. Prüft diese Liste regelmäßig. Auch echte Anmeldungen können betroffen sein. Erst **Freigeben** macht die Familie für Liste, Karte und Routenplanung sichtbar und beendet ausstehende Prüfhinweise. Beim Freigeben wird keine neue Mail verschickt. **Spam löschen** entfernt den Eintrag sofort. Ungeprüfte Einträge werden nach 14 Tagen gelöscht.
 - Ergänzt eure Datenschutzhinweise um Mailanbieter, Empfänger und Schutzmaßnahmen. Der technische Formular-Cookie gilt zwei Stunden. Die App löscht Formularcodes nach einer Stunde, Anfragelimits nach fünf Minuten und pseudonymisierte Vergleichswerte für IP, Telefonnummern, Namen und Formularinhalt nach 24 Stunden. Protokolle des Reverse Proxys separat prüfen. Die Handynummer wird formal geprüft, die Inhaberschaft bleibt ungeprüft.
 
 ## Betrieb
@@ -109,4 +125,4 @@ PYTHONPATH=. python tests/browser/check_registration.py
 PYTHONPATH=. python tests/browser/check_smtp.py
 ```
 
-Der SMTP-Test prüft beide TLS-Varianten gegen einen lokalen Testserver. Der Browsertest nutzt eine temporäre HTTPS-Seite auf localhost, einen virtuellen Passkey, fiktive Familien und SQLite im Arbeitsspeicher. Er lädt keine Kartenkacheln. Die regulären Tests stehen in [AGENT.md](../AGENT.md).
+Der SMTP-Test prüft beide TLS-Varianten gegen einen lokalen Testserver. Der Browsertest simuliert die Cloudflare-Antworten und nutzt eine temporäre HTTPS-Seite auf localhost, einen virtuellen Passkey, fiktive Familien und SQLite im Arbeitsspeicher. Er lädt keine Kartenkacheln. Die regulären Tests stehen in [AGENT.md](../AGENT.md).

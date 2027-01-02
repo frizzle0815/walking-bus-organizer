@@ -159,8 +159,9 @@ function review() {
     ]) +
     area('Nachricht an das Organisationsteam (optional)', 'message', f.message, 2) +
     `<p>Die Anmeldung ist unverbindlich. Wir Eltern melden uns bei euch, meist per WhatsApp.</p>
+    ${state.turnstile ? '<small>Zum Schutz vor Spam kann beim Absenden Cloudflare Turnstile zum Einsatz kommen. Cloudflare verarbeitet dabei IP-Adresse und Browserinformationen. <a href="https://www.cloudflare.com/turnstile-privacy-policy/" target="_blank" rel="noopener noreferrer">Mehr erfahren</a></small>' : ''}
     <details><summary>Datenschutz lesen</summary><p class="pre">${esc(state.profile.privacy)}</p></details>
-    ${tick('Ich habe die Datenschutzinformationen gelesen und bin mit der Verarbeitung und Kontaktaufnahme einverstanden.', 'consent', f.consent)}`
+    ${tick('Ich habe die Datenschutzinformationen gelesen und bin mit der Verarbeitung und Kontaktaufnahme einverstanden.', 'consent', f.consent)}<div id="signup-widget"></div>`
   );
 }
 
@@ -374,7 +375,16 @@ async function sendSignup(data) {
         256,
       );
       const proof = Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('');
-      const result = await api('apply', { ...data, ticket, proof });
+      if (!modal.open || !$('#signup-widget')) throw new DOMException('Abgebrochen', 'AbortError');
+      if (answer.turnstile && !state.turnstile) {
+        state.turnstile = true;
+        entry.consent = false;
+        wizard(3);
+        throw Error('Der Spam-Schutz wurde geändert. Bitte prüft den Datenschutzhinweis erneut.');
+      }
+      const extra = answer.turnstile ? await checkWidget($('#signup-widget')) : {};
+      if (!modal.open || !$('#signup-widget')) return;
+      const result = await api('apply', { ...data, ticket, proof, ...extra });
       if (result.ok) return;
       throw Error('Bitte die Anmeldung erneut abschicken.');
     } catch (error) {
@@ -413,9 +423,16 @@ async function submit(form, data) {
   Object.assign(entry, data);
   if (step < 3) return wizard(editing ? 3 : step + 1);
   try {
-    await sendSignup({ ...entry });
+    const controls = [...form.querySelectorAll('button:not(:disabled), textarea, input')];
+    controls.forEach((el) => (el.disabled = true));
+    try {
+      await sendSignup({ ...entry });
+    } finally {
+      controls.forEach((el) => (el.disabled = false));
+    }
     if (!form.isConnected || !modal.open) return;
   } catch (error) {
+    if (error.name === 'AbortError') return;
     const index = fields.findIndex((group) => group.includes(error.field));
     if (index < 0) throw error;
     if (!form.isConnected || !modal.open) return;

@@ -25,6 +25,11 @@ async function reload(next = page) {
     }
     throw e;
   }
+  if (location.hash === '#pruefen') {
+    filters = { status: reviewStatus };
+    next = 'Interessenten';
+    history.replaceState(null, '', '/admin');
+  }
   render(next);
 }
 function render(next) {
@@ -36,7 +41,7 @@ function render(next) {
         btn(
           t,
           'page',
-          t === (['Sicherheit', 'Kommunikation'].includes(page) ? 'Einstellungen' : page)
+          t === (['Sicherheit', 'Kommunikation', 'Spam-Schutz'].includes(page) ? 'Einstellungen' : page)
             ? 'selected'
             : 'link',
           i,
@@ -50,6 +55,8 @@ function render(next) {
     range = null;
   }
   root.innerHTML = `<div class="bar"><h1>${page}</h1>${btn('Aktualisieren', 'refresh', 'soft')}</div>`;
+  if (page === 'Einstellungen' && state.protection.proxy)
+    root.insertAdjacentHTML('beforeend', `<p class="banner">${esc(state.protection.proxy)}</p>`);
   if (!state.profile.online && page === 'Interessenten')
     root.insertAdjacentHTML(
       'beforeend',
@@ -57,13 +64,14 @@ function render(next) {
     );
   if (['Karte', 'Interessenten', 'Historie'].includes(page)) directory();
   if (page === 'Buslinien') root.insertAdjacentHTML('beforeend', routes());
-  if (['Sicherheit', 'Kommunikation', 'Einstellungen'].includes(page)) {
+  if (['Sicherheit', 'Kommunikation', 'Spam-Schutz', 'Einstellungen'].includes(page)) {
     root.insertAdjacentHTML(
       'beforeend',
-      `<div class="actions">${btn('Schule & Webseite', 'page', page === 'Einstellungen' ? 'selected' : 'soft', 4)}${btn('Kommunikation', 'communication', page === 'Kommunikation' ? 'selected' : 'soft')}${btn('Sicherheit & Zugänge', 'security', page === 'Sicherheit' ? 'selected' : 'soft')}</div>`,
+      `<div class="actions">${btn('Schule & Webseite', 'page', page === 'Einstellungen' ? 'selected' : 'soft', 4)}${btn('Kommunikation', 'communication', page === 'Kommunikation' ? 'selected' : 'soft')}${btn('Spam-Schutz', 'protection', page === 'Spam-Schutz' ? 'selected' : 'soft')}${btn('Sicherheit & Zugänge', 'security', page === 'Sicherheit' ? 'selected' : 'soft')}</div>`,
     );
     if (page === 'Sicherheit') root.insertAdjacentHTML('beforeend', securityView());
     else if (page === 'Kommunikation') communication();
+    else if (page === 'Spam-Schutz') protectionPanel();
     else settings();
   }
 }
@@ -265,6 +273,10 @@ async function action(op, id, button) {
     case 'security':
       render('Sicherheit');
       break;
+    case 'protection':
+      return render('Spam-Schutz');
+    case 'test-widget':
+      return protect('test');
     case 'mail-test':
       return mailAction('test');
     case 'mail-remove':
@@ -334,6 +346,8 @@ async function submit(f, d, b) {
     case 'settings':
       await api('admin/profile', { ...d, version: state.version, point: pick() });
       break;
+    case 'protection':
+      return protect('save', d);
     case 'smtp':
       return mailAction('save', d);
     case 'verify-email':
@@ -360,4 +374,13 @@ async function submit(f, d, b) {
   modal.close();
   notify('Gespeichert.');
 }
+window.addEventListener(
+  'hashchange',
+  safe(async () => {
+    if (state.admin && location.hash === '#pruefen') {
+      await flushNotes();
+      await reload();
+    }
+  }),
+);
 safe(() => reload())();

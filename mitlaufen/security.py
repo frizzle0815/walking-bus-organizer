@@ -55,6 +55,17 @@ def client_ip():
     return str(peer)
 
 
+def proxy_status():
+    if current_app.config["PROXY_ERROR"]:
+        return "Ungültige Proxy-Einstellung. Die App verwendet die direkte Verbindung. In Portainer nur Proxy-IP oder CIDR eintragen."
+    forwarded = bool(request.headers.get("X-Forwarded-For"))
+    if client_ip() != str(ip_address(request.remote_addr)):
+        return ""
+    if forwarded or current_app.config["TRUSTED_PROXIES"]:
+        return "Keine nutzbare Weiterleitung der Besucher-IP erkannt. Proxy-Adresse und X-Forwarded-For prüfen. Mehrere Familien können sich ein Limit teilen."
+    return None
+
+
 def limit(kind, count=12, *, identity=None):
     bucket = digest(kind + ":" + (identity or client_ip()))
     if db.engine.dialect.name == "postgresql":

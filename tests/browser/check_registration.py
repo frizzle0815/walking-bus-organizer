@@ -295,7 +295,8 @@ def browser(invite, send):
         )
 
         assert "Prüfkind" not in page.locator("#list").inner_text()
-        click("Prüfen · 1")
+        visit("/admin#pruefen")
+        page.wait_for_selector(".review-item")
         assert "Weblink" in page.locator("#list").inner_text()
         click("Spam löschen")
         page.wait_for_selector("text=Keine offenen Prüfungen.")
@@ -453,6 +454,64 @@ def browser(invite, send):
         page.wait_for_timeout(350)  # Auch Fehler einer noch laufenden Leaflet-Animation erfassen.
         assert not errors, errors
         assert "Testkind" not in page.content()
+        visit("/admin")
+        click("Einstellungen")
+        click("Spam-Schutz")
+        page.locator("#protection [name=mode]").select_option("always")
+        field("sitekey", "public-widget-key")
+        field("secret", "test-only-secret")
+        click("Schutz speichern")
+        page.wait_for_selector("[data-action=test-widget]")
+        assert page.locator("#protection [name=secret]").input_value() == ""
+        scripts = []
+
+        def script(route):
+            scripts.append(route.request.url)
+            route.fulfill(
+                content_type="text/javascript",
+                body="""
+                window.turnstile={
+                  render(box,opts) {
+                    if(opts.sitekey!=='public-widget-key') throw Error('sitekey');
+                    opts.callback(opts.action+'-tok');
+                    return 'id';
+                  },
+                  remove(id){}
+                }
+            """,
+            )
+
+        page.route("https://challenges.cloudflare.com/**", script)
+        with patch("mitlaufen.turnstile.requests.post") as check:
+            check.return_value.status_code = 200
+            check.return_value.json.side_effect = [
+                dict(success=True, hostname="localhost", action="setup"),
+                {"success": False, "error-codes": ["timeout-or-duplicate"]},
+                dict(success=True, hostname="localhost", action="signup"),
+            ]
+            click("Funktion testen")
+            page.wait_for_selector("text=Turnstile funktioniert.")
+            assert len(scripts) == 1 and check.call_count == 2
+            visit("/")
+            click("Mitlaufen →")
+            field("first", "Lina")
+            field("last", "Beispiel")
+            page.locator("[name=grade]").select_option("1a")
+            click("Weiter →")
+            field("parent", "Anna")
+            field("phone", "01711234567")
+            click("Weiter →")
+            click("Kartenmitte wählen")
+            click("Weiter →")
+            page.locator("[name=consent]").check()
+            assert len(scripts) == 1
+            page.locator("#signup button.primary").click()
+            click("Schön, dass ihr mitlaufen möchtet!")
+            assert len(scripts) == 2 and check.call_count == 3
+            assert check.call_args.kwargs["data"] == dict(
+                secret="test-only-secret", response="signup-tok"
+            )
+            assert not errors, errors
         print("browser ok")
         b.close()
 

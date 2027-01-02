@@ -6,6 +6,7 @@ import json
 import re
 from flask import Blueprint, abort, jsonify, request
 
+from . import turnstile
 from .models import Settings, SignupEvent, SignupTicket, db, now, token
 from .security import client_ip, digest, limit
 
@@ -67,6 +68,25 @@ def screen(item, values):
             db.session.delete(item)
             db.session.commit()
             abort(400, "Browserprüfung fehlgeschlagen. Bitte erneut versuchen.")
+    cfg = turnstile.config()
+    checked = verified and item.challenge.startswith("cf-") and cfg.mode != "local"
+    review = None
+    if checked:
+        # Keine gemeinsame Sperre während des externen Requests halten.
+        unavailable = request.json.get("turnstileUnavailable") is True
+        error = (
+            turnstile.BLOCKED
+            if unavailable
+            else turnstile.verify(cfg, request.json.get("cf-turnstile-response"), "signup")
+        )
+        if error in (turnstile.INVALID, turnstile.REPLAY, turnstile.DOMAIN_ERROR):
+            db.session.delete(item)
+            db.session.commit()
+            abort(410 if error == turnstile.REPLAY else 400, error)
+        if error:
+            review = "Zusatzprüfung nicht verfügbar"
+            if not unavailable:
+                cfg.error = error
     # Kurze Serialisierung pro Installation verhindert parallele Doubletten.
     db.session.get(Settings, 1, with_for_update=True)
     if item.fast is None:
@@ -91,11 +111,15 @@ def screen(item, values):
     if count_ip >= 4 and item.fast:
         reasons.append("Viele sehr schnelle Anmeldungen im selben Netz")
     # Nur bei Auffälligkeiten muss der Browser lokal eine zusätzliche Berechnung ausführen.
-    if not verified and (item.challenge or reasons or item.fast or count_ip >= 4):
-        item.challenge = token()
+    suspicious = bool(reasons or item.fast or count_ip >= 4)
+    require_cloud = cfg.mode == "always" or (cfg.mode == "auto" and suspicious)
+    if (not verified and (item.challenge or suspicious)) or (require_cloud and not checked):
+        item.challenge = ("cf-" if require_cloud else "") + token()
         item.submission = fingerprint
         db.session.commit()
-        return ({"challenge": item.challenge, "iterations": ROUNDS}, 202), []
+        return ({"challenge": item.challenge, "iterations": ROUNDS, "turnstile": require_cloud}, 202), []
+    if review:
+        reasons.append(review)
     db.session.delete(item)
     prior = db.session.get(SignupEvent, fingerprint)
     if prior and prior.created > stamp - 86400:

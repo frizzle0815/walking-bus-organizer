@@ -8,7 +8,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .models import db, Settings, Admin, LoginPolicy, MailConfig
+from .models import db, Settings, Admin, LoginPolicy, MailConfig, Protection
 
 
 def create_app(config=None):
@@ -23,9 +23,20 @@ def create_app(config=None):
         SQLALCHEMY_ENGINE_OPTIONS={"hide_parameters": True, "pool_pre_ping": True},
     )
     app.config.update(config or {})
-    app.config["TRUSTED_PROXIES"] = tuple(
-        ip_network(cidr.strip()) for cidr in app.config["TRUSTED_PROXIES"].split(",") if cidr.strip()
-    )
+    app.config["PROXY_ERROR"] = False
+    try:
+        networks = tuple(
+            ip_network(c.strip()) for c in app.config["TRUSTED_PROXIES"].split(",") if c.strip()
+        )
+        if any(n.prefixlen == 0 for n in networks):
+            raise ValueError
+    except ValueError:
+        networks = ()
+        app.config["PROXY_ERROR"] = True
+        app.logger.warning(
+            "REGISTRATION_TRUSTED_PROXIES ungültig. Weitergeleitete IP-Adressen werden ignoriert."
+        )
+    app.config["TRUSTED_PROXIES"] = networks
     origin = urlparse(app.config["ORIGIN"])
     if (
         origin.scheme != "https"
@@ -40,12 +51,13 @@ def create_app(config=None):
         raise ValueError("REGISTRATION_ORIGIN (HTTPS), REGISTRATION_SECRET und MAP_TILES prüfen.")
     app.config["RP_ID"] = origin.hostname
     db.init_app(app)
-    from . import security, api, mail, spam
+    from . import security, api, mail, spam, turnstile
 
     app.register_blueprint(security.bp)
     app.register_blueprint(api.bp)
     app.register_blueprint(mail.bp)
     app.register_blueprint(spam.bp)
+    app.register_blueprint(turnstile.bp)
 
     @app.before_request
     def guard():
@@ -70,6 +82,13 @@ def create_app(config=None):
                 "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; form-action 'self'",
             }
         )
+        if request.endpoint == "turnstile.widget":
+            r.headers["X-Frame-Options"] = "SAMEORIGIN"
+            r.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; "
+                "frame-src https://challenges.cloudflare.com; frame-ancestors 'self'; "
+                "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+            )
         return r
 
     @app.errorhandler(HTTPException)
@@ -130,6 +149,8 @@ def initialize():
 
     db.create_all()
     upgrade()
+    if not db.session.get(Protection, 1):
+        db.session.add(Protection(id=1))
     if not db.session.get(MailConfig, 1):
         db.session.add(MailConfig(id=1))
     if not db.session.get(LoginPolicy, 1):

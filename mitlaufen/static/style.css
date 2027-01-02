@@ -1303,3 +1303,16 @@ dialog:has(#signup) .progress {
 .admin .tabs [data-action='review']::before {
   background: #c93742;
 }
+.turnstile-frame {
+  display: block;
+  width: 100%;
+  height: 80px;
+  border: 0;
+}
+#cloud-settings[hidden],
+#signup-widget:empty {
+  display: none;
+}
+#cloud-settings label {
+  margin-bottom: 10px;
+}

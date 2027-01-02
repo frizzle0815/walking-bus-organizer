@@ -15,7 +15,7 @@ import pyotp
 from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from mitlaufen import create_app, initialize, mail, maintenance, security
+from mitlaufen import create_app, initialize, mail, maintenance, security, turnstile
 from mitlaufen.models import (
     Admin,
     Child,
@@ -23,6 +23,7 @@ from mitlaufen.models import (
     MailAccount,
     MailConfig,
     MailJob,
+    Protection,
     Settings,
     SignupEvent,
     SignupTicket,
@@ -345,10 +346,16 @@ class Families(unittest.TestCase):
         self.post("apply", 201, **FORM)
         db.session.remove()
         with db.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE mail_account DROP COLUMN last_review")
+            conn.exec_driver_sql("ALTER TABLE mail_job DROP COLUMN review")
+            conn.exec_driver_sql("DROP TABLE protection")
             conn.exec_driver_sql("ALTER TABLE child DROP COLUMN symbol")
             conn.exec_driver_sql("ALTER TABLE settings DROP COLUMN whatsapp")
         initialize()
         initialize()
+        self.assertEqual(Protection.query.one().mode, "local")
+        self.assertEqual(MailJob.query.all(), [])
+        self.assertEqual(MailAccount.query.all(), [])
         self.assertIsNone(Child.query.one().symbol)
         self.assertEqual(Child.query.one().form["phone"], "+491711234567")
         self.assertIsNone(Settings.query.one().whatsapp)
@@ -546,14 +553,22 @@ class Families(unittest.TestCase):
         self.post("apply", 201, **FORM, message="www.example.org", wish="Keine passende Linie")
         child = Child.query.one()
         self.assertEqual(child.status, "Prüfen")
-        self.assertEqual(MailJob.query.count(), 0)
+        self.assertEqual(MailJob.query.one().review, "new")
+        with patch.object(mail, "send") as sent:
+            mail.dispatch()
+            sent.assert_called_once()
+            self.assertIn("/admin#pruefen", sent.call_args.args[3])
+            self.assertNotIn("Ella", sent.call_args.args[3])
         self.update_child(child, 400, status="Neu")
         data = dict(id=child.id, version=child.version)
         self.post("admin/group", 409, children=[data], symbol="star")
         self.post("admin/child", op="approve", **data)
         self.assertIsNone(child.expires)
         self.assertEqual(child.status, "Warteliste")
-        self.assertEqual(MailJob.query.count(), 1)
+        self.assertEqual(MailJob.query.count(), 0)
+        with patch.object(mail, "send") as sent:
+            mail.dispatch()
+            sent.assert_not_called()
         self.post("apply", 201, **FORM, message="Casino")
         self.assertEqual(Child.query.filter_by(status="Prüfen").count(), 1)
         with patch.object(maintenance, "now", return_value=now() + 14 * 86400 + 1):
@@ -639,3 +654,148 @@ class Families(unittest.TestCase):
         self.assertEqual(Child.query.filter_by(status="Neu").count(), 5)
         self.post("apply", 201, **(FORM | dict(first="Karl")))
         self.assertIn("Netz", Child.query.filter_by(status="Prüfen").one().history[-1]["action"])
+
+    def test_review_digest_reminder_and_regular_delivery(self):
+        self.verify_mail()
+        with patch.object(mail, "send") as send:
+            self.post("apply", 201, **FORM, message="www.example.org")
+            mail.dispatch()
+            send.assert_called_once()
+            self.post("apply", 201, **FORM, message="Casino")
+            self.post("apply", 201, **FORM, message="www.example.de")
+            self.post("apply", 201, **FORM)
+            mail.dispatch()
+            self.assertEqual(send.call_count, 2)
+            self.assertIn("Neue Anmeldung beim", send.call_args.args[2])
+            with patch.object(mail, "now", return_value=now() + 86401):
+                mail.dispatch()
+            self.assertEqual(send.call_count, 3)
+            self.assertIn("(2)", send.call_args.args[3])
+            with patch.object(mail, "now", return_value=now() + 7 * 86400 + 60):
+                mail.dispatch()
+                mail.dispatch()
+            self.assertEqual(send.call_count, 4)
+            self.assertIn("Erinnerung", send.call_args.args[2])
+            self.assertIn("(3)", send.call_args.args[3])
+
+    def test_bad_proxy_config_is_safe(self):
+        for bad in ("https://synology.example", "0.0.0.0/0", "::/0", "127.0.0.1,invalid"):
+            app = create_app(
+                dict(
+                    SECRET_KEY="s" * 32,
+                    ORIGIN=ORIGIN,
+                    TESTING=True,
+                    SQLALCHEMY_DATABASE_URI="sqlite://",
+                    TRUSTED_PROXIES=bad,
+                )
+            )
+            self.assertEqual(app.config["TRUSTED_PROXIES"], ())
+            with app.test_request_context(
+                "/", environ_base={"REMOTE_ADDR": "10.1.1.1"}, headers={"X-Forwarded-For": "1.2.3.4"}
+            ):
+                self.assertEqual(security.client_ip(), "10.1.1.1")
+                self.assertIn("Ungültig", security.proxy_status())
+
+    widget = dict(
+        op="save", revision=0, mode="always", sitekey="public-widget-key", secret="test-only-secret"
+    )
+
+    def test_protection_private_and_test(self):
+        self.post("admin/protection", 401, **self.widget)
+        self.setup_factor()
+        self.assertFalse(self.client.get("/api/public").json["turnstile"])
+        self.assertEqual(self.client.get("/turnstile-widget").status_code, 404)
+        self.post("admin/protection", 400, **(self.widget | dict(secret="")))
+        self.post("admin/protection", **self.widget)
+        self.assertNotIn(b"test-only-secret", Protection.query.one().encrypted)
+        for path in ("/api/public", "/api/admin/state", "/turnstile-widget"):
+            self.assertNotIn("test-only-secret", self.client.get(path).text)
+        self.assertNotIn(
+            "challenges.cloudflare.com", self.client.get("/admin").headers["Content-Security-Policy"]
+        )
+        self.assertIn(
+            "challenges.cloudflare.com",
+            self.client.get("/turnstile-widget").headers["Content-Security-Policy"],
+        )
+        self.post("admin/protection", 409, **self.widget)
+        self.post(
+            "admin/protection",
+            400,
+            **(self.widget | dict(revision=1, sitekey="another-widget", secret="")),
+        )
+        with patch.object(turnstile.requests, "post") as check:
+            check.return_value.status_code = 200
+            check.return_value.json.side_effect = [
+                dict(success=True, hostname="familien.example", action="setup"),
+                {"success": False, "error-codes": ["timeout-or-duplicate"]},
+            ]
+            result = self.post(
+                "admin/protection", op="test", revision=1, **{"cf-turnstile-response": "abc"}
+            )
+            self.assertIsNotNone(result["protection"]["tested"])
+            self.assertEqual(check.call_count, 2)
+        self.assertEqual(Child.query.count(), 0)
+        self.post("admin/protection", op="save", revision=1, mode="local")
+        self.assertFalse(self.client.get("/api/public").json["turnstile"])
+
+    def cf_submit(self, expected, **payload):
+        data = FORM | self.post("signup/start") | payload
+        answer = self.post("apply", 202, **data)
+        self.assertTrue(answer["turnstile"])
+        proof = hashlib.pbkdf2_hmac(
+            "sha256", data["ticket"].encode(), answer["challenge"].encode(), answer["iterations"]
+        ).hex()
+        self.post("apply", expected, **data, proof=proof)
+
+    def test_turnstile_server_validation_and_fallback(self):
+        self.setup_factor()
+        self.post("admin/protection", **self.widget)
+        token = {"cf-turnstile-response": "test-token"}
+        valid = dict(success=True, action="signup", hostname="familien.example")
+        with patch.object(turnstile.requests, "post") as check:
+            self.cf_submit(400)
+            self.cf_submit(400, **{"cf-turnstile-response": "a" * 2049})
+            check.assert_not_called()
+            check.return_value.status_code = 200
+            for bad in (
+                dict(success=False),
+                dict(success=1),
+                dict(hostname="evil.example"),
+                dict(action="setup"),
+            ):
+                check.return_value.json.return_value = valid | bad
+                self.cf_submit(400, **token)
+            self.assertEqual(Child.query.count(), 0)
+            check.return_value.json.return_value = valid
+            self.cf_submit(201, **token)
+            self.assertEqual(Child.query.one().status, "Neu")
+            self.assertEqual(
+                check.call_args.kwargs["data"], dict(secret="test-only-secret", response="test-token")
+            )
+            self.assertFalse(check.call_args.kwargs["allow_redirects"])
+            check.return_value.json.return_value = {
+                "success": False,
+                "error-codes": ["timeout-or-duplicate"],
+            }
+            self.cf_submit(410, first="Hans", **token)
+            check.side_effect = turnstile.requests.Timeout()
+            self.cf_submit(201, first="Hans", **token)
+            self.cf_submit(201, first="Anita", turnstileUnavailable=True)
+            self.assertEqual(Child.query.filter_by(status="Prüfen").count(), 2)
+            self.assertEqual(Protection.query.one().error, turnstile.UNAVAILABLE)
+
+    def test_turnstile_only_for_suspicious_attempts(self):
+        self.setup_factor()
+        self.post("admin/protection", **(self.widget | dict(mode="auto")))
+        ticket = self.post("signup/start")
+        SignupTicket.query.update({"created": now() - 30})
+        db.session.commit()
+        with patch.object(turnstile.requests, "post") as check:
+            self.post("apply", 201, **FORM, **ticket)
+            check.assert_not_called()
+            check.return_value.status_code = 200
+            check.return_value.json.return_value = dict(
+                success=True, action="signup", hostname="familien.example"
+            )
+            self.cf_submit(201, message="www.example.org", **{"cf-turnstile-response": "abc"})
+            self.assertEqual(Child.query.filter_by(status="Prüfen").count(), 1)

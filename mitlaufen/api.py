@@ -6,7 +6,7 @@ import phonenumbers
 from flask import abort, Blueprint, current_app, make_response, request, g
 from .models import db, Settings, Child, Admin, Line, LoginPolicy, MailJob, now
 from .security import limit
-from . import mail, spam
+from . import mail, spam, turnstile
 
 bp = Blueprint("api", __name__)
 SYMBOLS = {
@@ -77,6 +77,7 @@ def public():
         return {"online": False}
     return dict(
         online=True,
+        turnstile=turnstile.config().mode != "local",
         profile=p,
         tiles=current_app.config["TILES"],
         lines=[dict(id=l.id, **l.published) for l in Line.query.all() if l.published],
@@ -151,8 +152,7 @@ def apply():
         child.status = spam.REVIEW
         child.expires = now() + 14 * 86400
         child.log(" · ".join(reasons), "Spam-Schutz")
-    else:
-        mail.enqueue(child)
+    mail.enqueue(child, review=bool(reasons))
     db.session.commit()
     return {"ok": True}, 201
 
@@ -167,6 +167,7 @@ def state():
         tiles=current_app.config["TILES"],
         states=STATES,
         mail=mail.settings(a.id),
+        protection=turnstile.settings(),
         symbols=SYMBOLS,
         whatsapp=p.whatsapp or GREETING,
         defaultWhatsapp=GREETING,
@@ -335,7 +336,7 @@ def child():
         c.status = "Warteliste" if c.form.get("wish") == "Keine passende Linie" else "Neu"
         c.expires = None
         c.log("Freigegeben", actor)
-        mail.enqueue(c)
+        MailJob.query.filter_by(child_id=c.id).delete()
     elif op == "restore" and c.archived is not None:
         c.status = "Neu"
         c.line = c.closed_line = c.archived = c.expires = None

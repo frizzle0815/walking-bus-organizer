@@ -118,6 +118,7 @@ class MailAccount(db.Model):
     proof = db.Column(db.String(64))
     expires = db.Column(db.BigInteger)
     lease = db.Column(db.String(64))
+    last_review = db.Column(db.BigInteger)
     locked_until = db.Column(db.BigInteger, nullable=False, default=0)
 
 
@@ -128,6 +129,7 @@ class MailJob(db.Model):
     child_id = db.Column(db.Integer, db.ForeignKey("child.id", ondelete="CASCADE"), primary_key=True)
     due = db.Column(db.BigInteger, default=now, nullable=False, index=True)
     attempts = db.Column(db.Integer, default=0, nullable=False)
+    review = db.Column(db.String(12))
     summary = db.Column(db.Boolean, default=False, nullable=False)
     sent = db.Column(db.BigInteger)
 
@@ -150,3 +152,15 @@ class SignupEvent(db.Model):
     phone2 = db.Column(db.String(64))
     child_key = db.Column(db.String(64), nullable=False)
     created = db.Column(db.BigInteger, default=now, nullable=False)
+
+
+class Protection(db.Model):
+    """Optionale Turnstile-Konfiguration pro Installation."""
+
+    id = db.Column(db.Integer, primary_key=True)
+    revision = db.Column(db.Integer, default=0, nullable=False)
+    mode = db.Column(db.String(12), nullable=False, default="local")
+    sitekey = db.Column(db.String(128))
+    encrypted = db.Column(db.LargeBinary)
+    tested = db.Column(db.BigInteger)
+    error = db.Column(db.String(240))

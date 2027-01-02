@@ -27,8 +27,8 @@ from .security import digest, fresh, limit
 bp = Blueprint("mail", __name__)
 
 
-def cipher():
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"mitlaufen/smtp/v1").derive(
+def cipher(purpose=b"mitlaufen/smtp/v1"):
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=purpose).derive(
         current_app.secret_key.encode()
     )
     return Fernet(base64.urlsafe_b64encode(key))
@@ -83,7 +83,9 @@ def settings(owner):
         address=account.address if account else None,
         pending=account.pending if account and account.expires and account.expires > now() else None,
         verified=MailAccount.query.filter(MailAccount.address.isnot(None)).count(),
-        queued=MailJob.query.filter_by(sent=None).count(),
+        queued=MailJob.query.filter(
+            MailJob.sent.is_(None), db.or_(MailJob.review.is_(None), MailJob.review != "reminder")
+        ).count(),
         success=cfg.last_success,
         failure=cfg.last_failure,
         error=cfg.error,
@@ -274,7 +276,7 @@ def manage():
     return {"ok": True, "mail": settings(owner)}
 
 
-def enqueue(child):
+def enqueue(child, review=False):
     """In derselben Transaktion wie die Anmeldung oder Freigabe aufrufen."""
     if not db.session.get(MailConfig, 1).enabled:
         return
@@ -283,7 +285,7 @@ def enqueue(child):
         Admin.active.is_(True), Admin.invite.is_(None), MailAccount.address.isnot(None)
     )
     for account in accounts:
-        db.session.add(MailJob(owner=account.owner, child_id=child.id))
+        db.session.add(MailJob(owner=account.owner, child_id=child.id, review="new" if review else None))
 
 
 def notification(rows):
@@ -325,25 +327,63 @@ def send_next(owner):
     if not first or first.due > stamp:
         db.session.rollback()
         return False
-    # Auch während einer Störung nur eine Sammelmail je Zeitfenster vorbereiten.
-    batch = pending.filter(MailJob.summary.is_(True)).first()
-    if batch and batch.due > stamp:
-        pending.filter(MailJob.due <= stamp).order_by(None).update({"due": batch.due, "summary": True})
-        db.session.commit()
-        return False
-    if not batch and jobs.filter(MailJob.sent > stamp - 900, MailJob.summary.is_(False)).count() >= 5:
-        pending.filter(MailJob.due <= stamp).order_by(None).update({"due": stamp + 900, "summary": True})
-        db.session.commit()
-        return False
-    chosen = pending.filter(MailJob.due <= stamp).all() if batch else [first]
+    review = first.review is not None
+    batch = None
+    if review:
+        # Die erste Nachricht sofort, weitere Hinweise und Erinnerungen zusammenfassen.
+        waiting = pending.filter(MailJob.review.isnot(None), MailJob.due <= stamp)
+        if account.last_review and account.last_review + 86400 > stamp:
+            waiting.order_by(None).update({"due": account.last_review + 86400})
+            db.session.commit()
+            return True
+        chosen = waiting.all()
+    else:
+        pending = pending.filter(MailJob.review.is_(None))
+        # Auch während einer Störung nur eine Sammelmail je Zeitfenster vorbereiten.
+        batch = pending.filter(MailJob.summary.is_(True)).first()
+        if batch and batch.due > stamp:
+            pending.filter(MailJob.due <= stamp).order_by(None).update(
+                {"due": batch.due, "summary": True}
+            )
+            db.session.commit()
+            return False
+        if (
+            not batch
+            and jobs.filter(
+                MailJob.review.is_(None), MailJob.sent > stamp - 900, MailJob.summary.is_(False)
+            ).count()
+            >= 5
+        ):
+            pending.filter(MailJob.due <= stamp).order_by(None).update(
+                {"due": stamp + 900, "summary": True}
+            )
+            db.session.commit()
+            return False
+        chosen = pending.filter(MailJob.due <= stamp).all() if batch else [first]
     ids = [job.child_id for job in chosen]
     rows = Child.query.filter(Child.id.in_(ids)).all()
     if not rows:
         jobs.filter(MailJob.child_id.in_(ids)).delete()
         db.session.commit()
         return True
-    subject, body = notification(rows)
-    identifier = digest(f"mail-job:{owner}:{sorted(ids)}:{min(c.created for c in rows)}")
+    if review:
+        school = db.session.get(Settings, 1).profile.get("school") or "Walking Bus"
+        label = (
+            "Neue Anmeldung zur Prüfung"
+            if any(job.review == "new" for job in chosen)
+            else "Erinnerung an offene Prüfung"
+        )
+        subject = f"Walking Bus · {label}"
+        body = (
+            f"Hallo!\n\n{school} · Anmeldungen zur Prüfung ({len(rows)})\n\n"
+            "Bitte prüft, ob die Einträge von echten Familien stammen. "
+            "Die App löscht ungeprüfte Anmeldungen 14 Tage nach Eingang.\n\n"
+            f"Jetzt prüfen\n{current_app.config['ORIGIN']}/admin#pruefen\n\nViele Grüße\nEuer Walking Bus"
+        )
+    else:
+        subject, body = notification(rows)
+    identifier = digest(f"mail-job:{first.review}:{owner}:{sorted(ids)}:{min(c.created for c in rows)}")
+    stamp_created = {r.id: r.created for r in rows}
     recipient = account.address
     lease = account.lease = token()
     account.locked_until = stamp + 180
@@ -363,12 +403,18 @@ def send_next(owner):
         return False
     account.locked_until = 0
     account.lease = None
+    if review and not error:
+        account.last_review = now()
     record(db.session.get(MailConfig, 1), error)
     for job in jobs.filter(MailJob.child_id.in_(ids)).all():
         job.summary = bool(batch)
         if error:
             job.attempts += 1
             job.due = now() + min(3600, 60 * 2 ** min(6, job.attempts - 1))
+        elif job.review == "new" and now() < stamp_created[job.child_id] + 7 * 86400:
+            job.review = "reminder"
+            job.attempts = 0
+            job.due = stamp_created[job.child_id] + 7 * 86400
         else:
             job.sent = now()
     db.session.commit()

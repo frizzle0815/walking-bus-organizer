@@ -250,7 +250,7 @@ function fill(fit, keep = false) {
   updateTabs();
   if (filters.status === reviewStatus) {
     $('#list').innerHTML = reviewList(rows);
-    $('#count').textContent = 'Ungeprüfte Anmeldungen · Keine Benachrichtigung vor der Freigabe';
+    $('#count').textContent = 'Ungeprüfte Anmeldungen · Freigeben verschickt keine weitere E-Mail';
     return;
   }
   const ids = new Set(rows.map((c) => c.id));

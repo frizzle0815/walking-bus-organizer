@@ -22,6 +22,12 @@ def upgrade():
     """Nur die alte Registrierungsdatenbank lesen, niemals die Betriebsdatenbank."""
     with db.engine.begin() as conn:
         ops = Operations(MigrationContext.configure(conn))
+        for table, field, kind in (
+            ("mail_account", "last_review", sa.BigInteger()),
+            ("mail_job", "review", sa.String(12)),
+        ):
+            if field not in {col["name"] for col in sa.inspect(conn).get_columns(table)}:
+                ops.add_column(table, sa.Column(field, kind))
         columns = {col["name"] for col in sa.inspect(conn).get_columns("child")}
         if "symbol" not in columns:
             ops.add_column("child", sa.Column("symbol", sa.String(16)))
